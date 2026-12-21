@@ -44,6 +44,7 @@ func _initialize() -> void:
 	# editor UI, so they wait for the first frame, when the scene tree is live.
 	await process_frame
 	load("res://tests/test_tracker.gd").new().run(check, root, func(n): _current = n)
+	await load("res://tests/test_teaser.gd").new().run(check, root, func(n): _current = n)
 	print("\n%d checks, %d failures" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -312,7 +313,7 @@ func test_wave_references_checked() -> void:
 	def = _wave_def()
 	def["rules"].append({"event": "wave_escaped", "condition": {"block": "wave_is", "params": {"wave": "gone"}}, "actions": [{"block": "reset_multiplier"}]})
 	errors = "\n".join(ArcadeFormat.validate_definition(def))
-	check(errors.contains("Rule 8 names a wave"), "rule names the missing wave: %s" % errors)
+	check(errors.contains("Rule %d names a wave" % def["rules"].size()), "rule names the missing wave: %s" % errors)
 
 
 # --- Shooter blocks (format v4) -------------------------------------------------

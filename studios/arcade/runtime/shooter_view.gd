@@ -95,7 +95,8 @@ func _draw() -> void:
 		draw_rect(r, Color(c, blink), false, 1.0)
 		draw_string(_font, r.position + Vector2(2, 8), PICKUP_LETTERS.get(pk["kind"], "?"), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, c)
 	for e in sim.enemies:
-		PixelSprites.draw(self, e["type"], e["pos"])
+		var tint := Color(3, 3, 3) if e.get("hit", 0) > 0 and (e.get("hit", 0) % 2 == 1) else Color.WHITE
+		PixelSprites.draw(self, e["type"], e["pos"], 1.0, tint)
 	for b in sim.enemy_bullets:
 		draw_rect(Rect2(b["pos"] - Vector2(1, 1), Vector2(2, 2)), Color("ff8fab"))
 	if sim.player_lives > 0 and (sim.player_invulnerable == 0 or (sim.tick / 4) % 2 == 0):
@@ -113,6 +114,14 @@ func _draw() -> void:
 		draw_string(_font, Vector2(84, 9), "x%s" % str(snappedf(sim.multiplier, 0.01)), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("ffd166"))
 	for i in mini(sim.player_lives, 8):
 		PixelSprites.draw(self, "player", Vector2(232 - i * 10, 6), 1.0, Color(1, 1, 1, 0.9))
+	var bar_y := 14
+	for e in sim.enemies:
+		if e.get("boss", false) and e.get("arrived", false):
+			var frac := clampf(float(e["hp"]) / maxf(1.0, float(e["max_hp"])), 0.0, 1.0)
+			draw_rect(Rect2(20, bar_y, 200, 4), Color(0, 0, 0, 0.7))
+			draw_rect(Rect2(20, bar_y, 200 * frac, 4), Color("f15bb5") if e["phase"] < 3 else Color("ff5a5a"))
+			draw_rect(Rect2(20, bar_y, 200, 4), Color(1, 1, 1, 0.5), false, 1.0)
+			bar_y += 7
 	var progress := sim.distance / maxf(sim.level_length, 1.0)
 	draw_rect(Rect2(237, 14, 2, 300), Color(1, 1, 1, 0.15))
 	draw_rect(Rect2(237, 14 + 300 * (1.0 - progress), 2, 2), Color("5fd3f3"))

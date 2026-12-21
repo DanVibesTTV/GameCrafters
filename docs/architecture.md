@@ -83,6 +83,16 @@ Songs are shared assets with their own format version (`SongFormat`). A song has
 
 A game names its song in `definition.music` (`{"song": id, "start_section": name}`, arcade format 5) and carries the song in the package under `assets/songs/<id>.json`. `ArcadeFormat.prepare` checks that the song exists and is valid, that the start section exists, and that every music block names a section the song has. Hosts pass the package assets to the runtime with `runtime.assets` before `load_game`.
 
+## Bosses (format 6)
+
+A boss is an enemy type with `"boss": true` in `ShooterBlocks.ENEMY_TYPES`. Its default path, `strafe`, brings it down to the top fifth of the screen and sways it from side to side, so it never escapes and the level cannot finish until it is destroyed. Damage goes through `ShooterSim._damage()`, which sends "Boss phase begins" (`boss_phase`, with `phase` 2 or 3) as health crosses `BOSS_PHASES`, in order, even when one hit crosses both. "Boss fires", "Set boss attack" and "Set boss speed" act on every boss on screen. `ShooterView` draws one health bar per boss.
+
+Waves also got `shot_speed` (percent of `ENEMY_BULLET_SPEED`). The v5 to v6 migration gives older waves 100.
+
+## Teasers
+
+A teaser is a design file plus a scene that sets `app/teaser/teaser_player.gd`'s `design_path`. Each teaser has an export preset with its own feature tag (for Comet Crown, `teaser_comet_crown`), which picks the main scene (`run/main_scene.<tag>`), the page title (`config/name.<tag>`) and turns off canvas stretching so the player can scale by whole numbers. The preset's `include_filter` adds the `.gwgame` to the pack, because the exporter only packs Godot resources by default.
+
 ## Not built yet
 
 These come later on the roadmap: pinball and board-game studios, more package assets (sprites, sound effects, thumbnail), the asset browser, multiple block sets per arcade genre (beat 'em ups), and standalone per-genre export templates. Café integration comes later too.

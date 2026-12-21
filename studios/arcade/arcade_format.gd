@@ -10,20 +10,24 @@ extends RefCounted
 ##      enemies, "on cue" waves sent by a rule) and the ship's starting weapon.
 ##   5  Music: "music" names the game's song (a TrackerStudio song stored in the
 ##      package's assets) and the section it starts with.
+##   6  Bosses: the "boss" enemy type, the "strafe" movement path, and the boss
+##      blocks (Boss arrives, Boss phase begins, Boss phase is, A boss is on
+##      screen, Boss fires, Set boss attack, Set boss speed). Waves get a
+##      "shot_speed" (percent of the normal enemy shot speed).
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
 ## old migration once it has shipped.
 
 const GENRE := "arcade.shooter"
-const CURRENT_VERSION := 5
+const CURRENT_VERSION := 6
 const MAX_WAVES := 64
 const FIELD_WIDTH := 240
 const FIELD_HEIGHT := 320
 
 
 static func migrations() -> Dictionary:
-	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5}
+	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6}
 
 
 static func new_document(title: String = "Untitled shooter") -> Dictionary:
@@ -55,7 +59,7 @@ static func no_music() -> Dictionary:
 static func default_rules() -> Array:
 	var rules := []
 	for type in ShooterBlocks.enemy_type_ids():
-		var points: int = {"grunt": 100, "zigzag": 150, "diver": 200, "tank": 500}.get(type, 100)
+		var points: int = {"grunt": 100, "zigzag": 150, "diver": 200, "tank": 500, "boss": 10000}.get(type, 100)
 		rules.append(_points_rule(type, points))
 	rules.append({"event": ShooterBlocks.EVENT_LEVEL_COMPLETE, "actions": [{"block": "win_game"}]})
 	return rules
@@ -211,6 +215,9 @@ static func _check_wave_settings(w: Dictionary) -> PackedStringArray:
 	var gap = w.get("gap", 0.0)
 	if not typeof(gap) in [TYPE_INT, TYPE_FLOAT] or gap < 0 or gap > 10:
 		errors.append("Wave \"%s\" gap must be between 0 and 10 seconds." % name)
+	var shot_speed = w.get("shot_speed", 100)
+	if not typeof(shot_speed) in [TYPE_INT, TYPE_FLOAT] or shot_speed < 50 or shot_speed > 250:
+		errors.append("Wave \"%s\" shot speed must be between 50%% and 250%%." % name)
 	if typeof(w.get("on_cue", false)) != TYPE_BOOL:
 		errors.append("Wave \"%s\" has a broken \"on cue\" setting." % name)
 	return errors
@@ -258,6 +265,17 @@ static func _migrate_v4_to_v5(doc: Dictionary) -> Dictionary:
 	var def: Dictionary = doc.get("definition", {})
 	if not def.has("music"):
 		def["music"] = no_music()
+	doc["definition"] = def
+	return doc
+
+
+## v6 adds bosses as new block and enemy choices, and a shot speed per wave.
+## Older waves keep the normal shot speed.
+static func _migrate_v5_to_v6(doc: Dictionary) -> Dictionary:
+	var def: Dictionary = doc.get("definition", {})
+	for w in def.get("waves", []):
+		if typeof(w) == TYPE_DICTIONARY and not w.has("shot_speed"):
+			w["shot_speed"] = 100
 	doc["definition"] = def
 	return doc
 

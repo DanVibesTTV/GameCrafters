@@ -52,7 +52,7 @@ var outcome := ""
 var level_complete_sent := false
 
 ## {type, pos: Vector2, hp, age, base_x, fire_timer, radius, wave, path, speed,
-##  fire, fire_every, heading, turned, hold, spin}
+##  fire, fire_every, heading, turned, hold, spin, max_hp, boss, phase, arrived, hit}
 var enemies: Array[Dictionary] = []
 ## {pos: Vector2, vel: Vector2}
 var player_bullets: Array[Dictionary] = []
@@ -236,21 +236,30 @@ func _spawn(type: String, x: float, y: float = -8.0, wave: String = "") -> void:
 	var path: String = settings.get("path", "default")
 	if path == "default":
 		path = spec["move"]
-	var fire: String = settings.get("fire", "default")
-	var fire_every := int(spec["fire_every"])
+	var e := {
+		"type": type, "pos": Vector2(x, y), "hp": int(spec["hp"]), "age": 0,
+		"base_x": x, "fire_timer": int(spec["fire_every"]) / 2 + rng.randi_range(0, 30),
+		"radius": float(spec["radius"]), "wave": wave,
+		"path": path, "speed": float(spec["speed"]) * float(settings.get("speed", 100)) / 100.0,
+		"fire": "none", "fire_every": 0, "heading": PI / 2, "turned": 0.0, "hold": 0, "spin": 0.0, "spin_x": 0.0,
+		"shot_speed": ENEMY_BULLET_SPEED * float(settings.get("shot_speed", 100)) / 100.0,
+		"max_hp": int(spec["hp"]), "boss": spec.get("boss", false), "phase": 1, "arrived": false, "hit": 0,
+	}
+	_set_attack(e, settings.get("fire", "default"))
+	enemies.append(e)
+
+
+## Sets an enemy's shot pattern and how often it fires.
+func _set_attack(e: Dictionary, fire: String) -> void:
+	var fire_every := int(ShooterBlocks.ENEMY_TYPES[e["type"]]["fire_every"])
 	if fire == "default":
 		fire = "aimed" if fire_every > 0 else "none"
 	elif fire != "none" and fire_every == 0:
 		fire_every = 90
 	if fire == "spiral":
 		fire_every = maxi(8, fire_every / 5)
-	enemies.append({
-		"type": type, "pos": Vector2(x, y), "hp": int(spec["hp"]), "age": 0,
-		"base_x": x, "fire_timer": int(spec["fire_every"]) / 2 + rng.randi_range(0, 30),
-		"radius": float(spec["radius"]), "wave": wave,
-		"path": path, "speed": float(spec["speed"]) * float(settings.get("speed", 100)) / 100.0,
-		"fire": fire, "fire_every": fire_every, "heading": PI / 2, "turned": 0.0, "hold": 0, "spin": 0.0,
-	})
+	e["fire"] = fire
+	e["fire_every"] = fire_every
 
 
 func _move_enemies() -> void:
@@ -258,7 +267,13 @@ func _move_enemies() -> void:
 	while i >= 0:
 		var e: Dictionary = enemies[i]
 		e["age"] += 1
+		if e["hit"] > 0:
+			e["hit"] -= 1
 		_move_on_path(e)
+		if not e["arrived"] and e["pos"].y > 0:
+			e["arrived"] = true
+			if e["boss"]:
+				_dispatch(ShooterBlocks.EVENT_BOSS_ARRIVES, {"wave": e["wave"], "pos": e["pos"]})
 		var free: bool = e["path"] in FREE_PATHS
 		if not free:
 			e["pos"].x = clampf(e["pos"].x, 4, field.x - 4)
@@ -268,10 +283,11 @@ func _move_enemies() -> void:
 				e["fire_timer"] = e["fire_every"]
 				if e["fire"] == "spiral":
 					e["spin"] += 0.45
-					_fire_pattern("spiral", e["pos"], ENEMY_BULLET_SPEED, e["spin"])
+					_fire_pattern("spiral", e["pos"], e["shot_speed"], e["spin"])
 				else:
-					_fire_pattern(e["fire"], e["pos"], ENEMY_BULLET_SPEED)
-		var out: bool = e["pos"].y > field.y + 12 or (free and (e["pos"].x < -12 or e["pos"].x > field.x + 12))
+					_fire_pattern(e["fire"], e["pos"], e["shot_speed"])
+		var out: bool = e["pos"].y > field.y + 12 or (free and (e["pos"].x < -12 or e["pos"].x > field.x + 12 \
+			or (e["arrived"] and e["pos"].y < -24)))
 		if out:
 			enemies.remove_at(i)
 			_dispatch(ShooterBlocks.EVENT_ENEMY_ESCAPED, {"enemy_type": e["type"], "wave": e["wave"]})
@@ -296,8 +312,12 @@ func _move_on_path(e: Dictionary) -> void:
 				e["heading"] = move_toward(e["heading"], target, 1.6 * DT)
 			e["pos"] += Vector2.from_angle(e["heading"]) * speed * DT
 		"loop":
-			# Come down, fly one full circle, then carry on down.
-			if e["pos"].y > field.y * 0.35 and e["turned"] < TAU:
+			# Come down, fly one full circle, then carry on down. Once the
+			# circle has begun it is finished, even where it rises above
+			# the line it started on.
+			if e["hold"] == 0 and e["pos"].y > field.y * 0.35:
+				e["hold"] = 1
+			if e["hold"] == 1 and e["turned"] < TAU:
 				var turn := 2.4 * DT
 				e["heading"] += turn
 				e["turned"] += turn
@@ -310,6 +330,18 @@ func _move_on_path(e: Dictionary) -> void:
 				e["hold"] += 1
 			else:
 				e["pos"].y += speed * DT
+		"strafe":
+			# Come down to the top fifth, then sway from side to side until destroyed.
+			var top := field.y * 0.2
+			if e["hold"] == 0:
+				e["pos"].y += speed * DT
+				if e["pos"].y >= top:
+					e["hold"] = 1
+					e["spin_x"] = asin(clampf((e["pos"].x - field.x / 2) / (field.x / 2 - 30.0), -1.0, 1.0))
+			else:
+				e["spin_x"] += speed / 30.0 * 0.9 * DT
+				e["pos"].x = field.x / 2 + sin(e["spin_x"]) * (field.x / 2 - 30.0)
+				e["pos"].y = top + sin(e["spin_x"] * 2.0) * 8.0
 		_:
 			e["pos"].y += speed * DT
 
@@ -380,7 +412,7 @@ func _apply_powerup(kind: String) -> void:
 			enemy_bullets.clear()
 			for e in enemies:
 				if e["pos"].y > 0:
-					e["hp"] -= 3
+					_damage(e, 3)
 			_event(&"bomb", {"pos": player_pos})
 		_:
 			if kind in ShooterBlocks.WEAPONS:
@@ -395,7 +427,7 @@ func _collide() -> void:
 		var hit := false
 		for e in enemies:
 			if e["hp"] > 0 and player_bullets[bi]["pos"].distance_to(e["pos"]) <= e["radius"] + 2.0:
-				e["hp"] -= 1
+				_damage(e, 1)
 				hit = true
 				_event(&"enemy_damaged", {"pos": e["pos"], "enemy_type": e["type"]})
 				break
@@ -411,6 +443,11 @@ func _collide() -> void:
 			_dispatch(ShooterBlocks.EVENT_ENEMY_DESTROYED, {"enemy_type": e["type"], "wave": e["wave"], "pos": e["pos"]})
 			_resolve_wave(e, false)
 		elif player_invulnerable == 0 and e["pos"].distance_to(player_pos) <= e["radius"] + PLAYER_RADIUS:
+			if e["boss"]:
+				# Bosses survive ramming; the ship does not.
+				_hit_player()
+				ei -= 1
+				continue
 			enemies.remove_at(ei)
 			_event(&"explosion", {"pos": e["pos"], "size": e["radius"]})
 			_resolve_wave(e, false)  # rammed: gone, and it did not escape
@@ -422,6 +459,25 @@ func _collide() -> void:
 				enemy_bullets.remove_at(i)
 				_hit_player()
 				break
+
+
+func _damage(e: Dictionary, amount: int) -> void:
+	e["hp"] -= amount
+	e["hit"] = 4
+	if not e["boss"] or e["hp"] <= 0:
+		return
+	var fraction := float(e["hp"]) / maxf(1.0, float(e["max_hp"]))
+	var phase := 1
+	for limit in ShooterBlocks.BOSS_PHASES:
+		if fraction <= limit:
+			phase += 1
+	while e["phase"] < phase:
+		e["phase"] += 1
+		_dispatch(ShooterBlocks.EVENT_BOSS_PHASE, {"phase": e["phase"], "wave": e["wave"], "pos": e["pos"]})
+
+
+func _bosses() -> Array:
+	return enemies.filter(func(e): return e["boss"] and e["arrived"])
 
 
 ## Counts one wave member as gone. When the last one is gone, the wave is
@@ -482,6 +538,8 @@ func _queries() -> Dictionary:
 		"powerup_is": func(p, ctx): return ctx.get("powerup", "") == p["kind"],
 		"chance": func(p, _ctx): return rng.randi_range(1, 100) <= int(p["percent"]),
 		"weapon_is": func(p, _ctx): return weapon == p["weapon"],
+		"boss_phase_is": func(p, ctx): return int(ctx.get("phase", 0)) == int(p["phase"]),
+		"boss_on_screen": func(_p, _ctx): return not _bosses().is_empty(),
 	}
 
 
@@ -510,6 +568,15 @@ func _actions() -> Dictionary:
 		"set_weapon": func(p, _ctx): weapon = String(p["weapon"]),
 		"fire_bullets": func(p, ctx):
 			_fire_pattern(String(p["pattern"]), ctx.get("pos", Vector2(field.x / 2, 16)), float(p["speed"])),
+		"boss_fires": func(p, _ctx):
+			for b in _bosses():
+				_fire_pattern(String(p["pattern"]), b["pos"], float(p["speed"])),
+		"set_boss_attack": func(p, _ctx):
+			for b in _bosses():
+				_set_attack(b, String(p["fire"])),
+		"set_boss_speed": func(p, _ctx):
+			for b in _bosses():
+				b["speed"] = float(ShooterBlocks.ENEMY_TYPES[b["type"]]["speed"]) * int(p["percent"]) / 100.0,
 		"clear_bullets": func(_p, _ctx): enemy_bullets.clear(),
 		"send_wave": func(p, _ctx): _send_wave(String(p["wave"])),
 		"set_scroll_speed": func(p, _ctx): scroll_speed = float(p["speed"]),
