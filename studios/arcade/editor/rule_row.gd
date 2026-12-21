@@ -1,12 +1,16 @@
 class_name RuleRow
 extends PanelContainer
-## One rule in the editor: "When <event> [if <condition>] do <action>".
-## Edits the rule's block graph in place. Rules with a shape this simple
-## editor cannot show (nested conditions, several actions) stay intact and are
-## shown read-only.
+## One rule in the editor: "When <event> [if <conditions>] do <actions>".
+## Edits the rule's block graph in place. Conditions can be combined with
+## "All of", "Any of" and "Not" (nested), a rule can have several actions, and
+## the variable blocks are offered too. Only a rule naming a block this studio
+## does not know is shown read-only, so nothing in it is lost.
 
 signal changed
 signal remove_requested
+
+const GROUPS := ["all", "any", "not"]
+const INDENT := 18
 
 var rule: Dictionary
 var library: BlockLibrary
@@ -17,14 +21,8 @@ var waves: Array = []
 var music_sections: Array = []
 
 var _body: VBoxContainer
-var _event_pick: OptionButton
-var _cond_pick: OptionButton
-var _cond_params: HBoxContainer
-var _action_pick: OptionButton
-var _action_params: HBoxContainer
+var _content: VBoxContainer
 var _event_ids: Array = []
-var _cond_ids: Array = []
-var _action_ids: Array = []
 
 
 func setup(p_rule: Dictionary, p_library: BlockLibrary, p_index: int, p_waves: Array = []) -> void:
@@ -35,15 +33,31 @@ func setup(p_rule: Dictionary, p_library: BlockLibrary, p_index: int, p_waves: A
 	_build()
 
 
-static func is_simple(r: Dictionary, lib: BlockLibrary) -> bool:
-	var actions = r.get("actions", [])
-	if typeof(actions) != TYPE_ARRAY or actions.size() != 1:
+## True when every block in the rule is one this editor can show.
+static func can_show(r: Dictionary, lib: BlockLibrary) -> bool:
+	if not lib.events.has(r.get("event", "")):
 		return false
+	var actions = r.get("actions", [])
+	if typeof(actions) != TYPE_ARRAY or actions.is_empty():
+		return false
+	for a in actions:
+		if typeof(a) != TYPE_DICTIONARY or not lib.actions.has(a.get("block", "")):
+			return false
 	var cond = r.get("condition", null)
-	if cond == null:
-		return true
-	return typeof(cond) == TYPE_DICTIONARY and lib.conditions.has(cond.get("block", "")) \
-		and not lib.is_builtin_condition(cond.get("block", ""))
+	return cond == null or _condition_known(cond, lib, 0)
+
+
+static func _condition_known(node, lib: BlockLibrary, depth: int) -> bool:
+	if typeof(node) != TYPE_DICTIONARY or depth > BlockCompiler.MAX_DEPTH or not lib.conditions.has(node.get("block", "")):
+		return false
+	if node["block"] in GROUPS:
+		var children = node.get("children", [])
+		if typeof(children) != TYPE_ARRAY:
+			return false
+		for c in children:
+			if not _condition_known(c, lib, depth + 1):
+				return false
+	return true
 
 
 func _build() -> void:
@@ -67,116 +81,231 @@ func _build() -> void:
 	remove.tooltip_text = "Delete this rule"
 	remove.pressed.connect(func(): remove_requested.emit())
 	header.add_child(remove)
-	if not is_simple(rule, library):
+	if not can_show(rule, library):
 		var note := Label.new()
-		note.text = "Advanced rule (kept as is; this editor can't show it yet)."
+		note.text = "This rule uses blocks this editor doesn't know (kept as is)."
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD
 		_body.add_child(note)
 		return
-	_event_pick = _option_row("When", library.events, func(id): return library.events[id]["label"])
+	_content = VBoxContainer.new()
+	_body.add_child(_content)
 	_event_ids = library.events.keys()
-	_event_pick.select(maxi(0, _event_ids.find(rule.get("event", ""))))
-	_event_pick.item_selected.connect(_on_event_selected)
-	var cond_row := _row("If")
-	_cond_pick = OptionButton.new()
-	_cond_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cond_row.add_child(_cond_pick)
-	_cond_params = HBoxContainer.new()
-	cond_row.add_child(_cond_params)
-	_cond_pick.item_selected.connect(_on_condition_selected)
-	var action_row := _row("Do")
-	_action_pick = OptionButton.new()
-	_action_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_action_ids = []
-	for id in library.actions:
-		if library.is_builtin_action(id):
-			continue
-		_action_ids.append(id)
-		_action_pick.add_item(library.actions[id]["label"])
-	action_row.add_child(_action_pick)
-	_action_params = HBoxContainer.new()
-	_body.add_child(_action_params)
-	var action: Dictionary = rule["actions"][0]
-	_action_pick.select(maxi(0, _action_ids.find(action.get("block", ""))))
-	_action_pick.item_selected.connect(_on_action_selected)
-	_fill_conditions()
-	_build_params(_action_params, library.actions[_action_ids[_action_pick.selected]], action)
+	_rebuild()
 
 
-func _row(label_text: String) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	var label := Label.new()
-	label.text = label_text
-	label.custom_minimum_size.x = 44
-	row.add_child(label)
-	_body.add_child(row)
-	return row
+## Rebuilds the rule's controls after a change to its shape (a block added,
+## removed or swapped). Value edits change the rule in place without this.
+func _rebuild() -> void:
+	for c in _content.get_children():
+		_content.remove_child(c)
+		c.queue_free()
+	var event_line := _line(_content, "When", 0)
+	var event_pick := _pick(event_line)
+	for id in _event_ids:
+		event_pick.add_item(library.events[id]["label"])
+	event_pick.select(maxi(0, _event_ids.find(rule.get("event", ""))))
+	event_pick.item_selected.connect(_on_event_selected)
+	_condition_ui(_content, rule.get("condition", null),
+		func(n):
+			if n == null:
+				rule.erase("condition")
+			else:
+				rule["condition"] = n,
+		0, null)
+	var actions: Array = rule["actions"]
+	for i in actions.size():
+		_action_ui(actions, i)
+	var add := _small_button("+ Action", "Add another action to this rule")
+	add.pressed.connect(func():
+		var id: String = _action_ids()[0]
+		actions.append(_new_block(id, library.actions[id]))
+		_changed_shape())
+	_indented(_content, 1).add_child(add)
 
 
-func _option_row(label_text: String, items: Dictionary, label_of: Callable) -> OptionButton:
-	var row := _row(label_text)
-	var pick := OptionButton.new()
-	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for id in items:
-		pick.add_item(label_of.call(id))
-	row.add_child(pick)
-	return pick
+func _changed_shape() -> void:
+	_rebuild.call_deferred()
+	changed.emit()
 
 
-## Conditions offered depend on the event (only enemy events know the enemy type).
-func _fill_conditions() -> void:
-	_cond_pick.clear()
-	_cond_ids = [""]
-	_cond_pick.add_item("Always")
+# --- Conditions --------------------------------------------------------------------
+
+## Condition ids offered under this rule's event. Groups come last.
+func _condition_ids(depth: int) -> Array:
+	var ids := []
 	for id in library.conditions:
 		if library.is_builtin_condition(id) or not library.condition_fits(id, rule["event"]):
 			continue
-		_cond_ids.append(id)
-		_cond_pick.add_item(library.conditions[id]["label"])
-	var cond = rule.get("condition", null)
-	var current: String = cond.get("block", "") if cond is Dictionary else ""
-	if not current in _cond_ids:
-		rule.erase("condition")
-		current = ""
-	_cond_pick.select(_cond_ids.find(current))
-	_rebuild_condition_params()
+		ids.append(id)
+	ids.append("var_compare")
+	if depth < BlockCompiler.MAX_DEPTH:
+		ids.append_array(GROUPS)
+	return ids
 
 
-func _rebuild_condition_params() -> void:
-	for c in _cond_params.get_children():
-		c.queue_free()
-	var cond = rule.get("condition", null)
-	if cond is Dictionary:
-		_build_params(_cond_params, library.conditions[cond["block"]], cond)
+## One condition line, and the lines of the conditions inside it.
+## [param set_node] stores a new node (null removes it); [param on_remove] is
+## null for the top condition, which becomes "Always" instead.
+func _condition_ui(box: VBoxContainer, node, set_node: Callable, depth: int, on_remove) -> void:
+	var line := _line(box, "If" if depth == 0 else "", depth)
+	var ids := _condition_ids(depth)
+	var labels := []
+	if depth == 0:
+		ids.push_front("")
+	var current: String = node.get("block", "") if node is Dictionary else ""
+	if not current in ids:
+		ids.append(current)  # kept, so a condition that doesn't fit the event still shows
+	for id in ids:
+		labels.append("Always" if id == "" else library.conditions[id]["label"] + (" ..." if id in GROUPS else ""))
+	var pick := _pick(line)
+	for l in labels:
+		pick.add_item(l)
+	pick.select(ids.find(current))
+	pick.item_selected.connect(func(i):
+		set_node.call(_new_condition(ids[i], depth))
+		_changed_shape())
+	# The remove button sits right after the block, so it stays on the first
+	# line when the settings wrap.
+	if on_remove != null:
+		var x := _small_button("x", "Remove this condition")
+		x.pressed.connect(func():
+			on_remove.call()
+			_changed_shape())
+		line.add_child(x)
+	if node is Dictionary and not current in GROUPS:
+		_build_params(line, library.conditions[current], node)
+	if not (node is Dictionary and current in GROUPS):
+		return
+	var children: Array = node["children"]
+	for i in children.size():
+		var child_remove = null
+		if current != "not":
+			child_remove = func(): children.remove_at(i)
+		_condition_ui(box, children[i], func(n): children[i] = n, depth + 1, child_remove)
+	if current != "not":
+		var add := _small_button("+ Condition", "Add a condition inside \"%s\"" % library.conditions[current]["label"])
+		add.pressed.connect(func():
+			children.append(_new_condition(_condition_ids(depth + 1)[0], depth + 1))
+			_changed_shape())
+		_indented(box, depth + 1).add_child(add)
+
+
+## A new condition block with default settings. Groups start with one
+## condition inside, so they compile at once.
+func _new_condition(id: String, depth: int):
+	if id == "":
+		return null
+	if id in GROUPS:
+		return {"block": id, "children": [_new_condition(_condition_ids(depth + 1)[0], depth + 1)]}
+	return _new_block(id, library.conditions[id])
+
+
+## Drops conditions that need a value the event doesn't give, after the event
+## changes. Returns the node to keep, or null.
+func _prune(node):
+	if not node is Dictionary:
+		return null
+	var id: String = node.get("block", "")
+	if id in GROUPS:
+		var kept := []
+		for c in node.get("children", []):
+			var k = _prune(c)
+			if k != null:
+				kept.append(k)
+		node["children"] = kept
+		return null if id == "not" and kept.size() != 1 else node
+	return node if library.condition_fits(id, rule["event"]) else null
 
 
 func _on_event_selected(i: int) -> void:
 	rule["event"] = _event_ids[i]
-	_fill_conditions()
-	changed.emit()
-
-
-func _on_condition_selected(i: int) -> void:
-	var id: String = _cond_ids[i]
-	if id.is_empty():
+	var kept = _prune(rule.get("condition", null))
+	if kept == null:
 		rule.erase("condition")
 	else:
-		rule["condition"] = {"block": id, "params": _defaults(library.conditions[id], waves)}
-	_rebuild_condition_params()
-	changed.emit()
+		rule["condition"] = kept
+	_changed_shape()
 
 
-func _on_action_selected(i: int) -> void:
-	var id: String = _action_ids[i]
-	var spec: Dictionary = library.actions[id]
-	var action := {"block": id}
+# --- Actions -----------------------------------------------------------------------
+
+func _action_ids() -> Array:
+	var ids := []
+	for id in library.actions:
+		if not library.is_builtin_action(id):
+			ids.append(id)
+	for id in library.actions:
+		if library.is_builtin_action(id):
+			ids.append(id)
+	return ids
+
+
+func _action_ui(actions: Array, i: int) -> void:
+	var line := _line(_content, "Do" if i == 0 else "and", 0)
+	var ids := _action_ids()
+	var pick := _pick(line)
+	for id in ids:
+		pick.add_item(library.actions[id]["label"])
+	var action: Dictionary = actions[i]
+	pick.select(maxi(0, ids.find(action.get("block", ""))))
+	pick.item_selected.connect(func(k):
+		actions[i] = _new_block(ids[k], library.actions[ids[k]])
+		_changed_shape())
+	if actions.size() > 1:
+		var x := _small_button("x", "Remove this action")
+		x.pressed.connect(func():
+			actions.remove_at(i)
+			_changed_shape())
+		line.add_child(x)
+	_build_params(line, library.actions[action["block"]], action)
+
+
+func _new_block(id: String, spec: Dictionary) -> Dictionary:
+	var block := {"block": id}
 	if not spec.get("params", {}).is_empty():
-		action["params"] = _defaults(spec, waves)
-	rule["actions"] = [action]
-	for c in _action_params.get_children():
-		c.queue_free()
-	_build_params(_action_params, spec, action)
-	changed.emit()
+		block["params"] = _defaults(spec, waves)
+	return block
+
+
+# --- Layout helpers ----------------------------------------------------------------
+
+## A line of controls, indented by [param depth], with a label in front.
+## Returns the part after the label, which wraps under the block's picker.
+func _line(box: VBoxContainer, label_text: String, depth: int) -> HFlowContainer:
+	var row := HBoxContainer.new()
+	var label := Label.new()
+	label.text = label_text
+	label.custom_minimum_size.x = 44 if depth == 0 else 12
+	label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	row.add_child(label)
+	var line := HFlowContainer.new()
+	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(line)
+	_indented(box, depth).add_child(row)
+	return line
+
+
+func _indented(box: VBoxContainer, depth: int) -> MarginContainer:
+	var m := MarginContainer.new()
+	m.add_theme_constant_override("margin_left", 32 + depth * INDENT if depth > 0 else 0)
+	box.add_child(m)
+	return m
+
+
+func _pick(line: Control) -> OptionButton:
+	var pick := OptionButton.new()
+	pick.custom_minimum_size.x = 140
+	line.add_child(pick)
+	return pick
+
+
+func _small_button(text: String, tip: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.flat = true
+	b.tooltip_text = tip
+	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	return b
 
 
 static func _defaults(spec: Dictionary, p_waves: Array = []) -> Dictionary:
@@ -190,12 +319,12 @@ static func _defaults(spec: Dictionary, p_waves: Array = []) -> Dictionary:
 			"float": out[name] = float(p.get("default", clampf(1.0, float(p.get("min", 0)), float(p.get("max", 1)))))
 			"bool": out[name] = false
 			"wave": out[name] = p_waves[0]["id"] if not p_waves.is_empty() else ""
-			_: out[name] = p.get("default", "Nice!")
+			_: out[name] = p.get("default", "counter" if name == "var" else "Nice!")
 	return out
 
 
 ## Builds one input per block parameter, from the block's spec.
-func _build_params(container: HBoxContainer, spec: Dictionary, block: Dictionary) -> void:
+func _build_params(container: Control, spec: Dictionary, block: Dictionary) -> void:
 	var params: Dictionary = spec.get("params", {})
 	if params.is_empty():
 		block.erase("params")
