@@ -1,0 +1,92 @@
+class_name ShooterView
+extends Node2D
+## Presentation for [ShooterSim]: draws the current state and reacts to the
+## simulation's events (explosions, floating scores, messages). It never
+## changes the simulation.
+
+var sim: ShooterSim
+var _stars: Array[Vector3] = []
+## {pos, vel, life, color}
+var _particles: Array[Dictionary] = []
+## {pos, text, life}
+var _floaters: Array[Dictionary] = []
+var _message := ""
+var _message_life := 0
+var _font: Font
+
+
+func _ready() -> void:
+	_font = ThemeDB.fallback_font
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	for i in 60:
+		_stars.append(Vector3(rng.randf_range(0, 240), rng.randf_range(0, 320), rng.randf_range(0.3, 1.0)))
+
+
+func on_event(event: GameEvent) -> void:
+	match event.type:
+		&"explosion":
+			for i in int(6 + event.data.get("size", 6.0)):
+				var angle := randf() * TAU
+				_particles.append({
+					"pos": event.data["pos"], "vel": Vector2.from_angle(angle) * randf_range(20, 70),
+					"life": randi_range(12, 30), "color": [Color("ffd166"), Color("ef476f"), Color.WHITE].pick_random(),
+				})
+		&"score_changed":
+			if event.data.get("amount", 0) != 0:
+				_floaters.append({"pos": event.data.get("pos", Vector2(120, 160)), "text": "%+d" % event.data["amount"], "life": 40})
+		&"message":
+			_message = event.data.get("text", "")
+			_message_life = 90
+		&"game_over":
+			_message = "STAGE CLEAR" if event.data.get("outcome") == "win" else "GAME OVER"
+			_message_life = 1 << 30
+
+
+func advance_effects() -> void:
+	for i in range(_particles.size() - 1, -1, -1):
+		var p := _particles[i]
+		p["pos"] += p["vel"] / 60.0
+		p["life"] -= 1
+		if p["life"] <= 0:
+			_particles.remove_at(i)
+	for i in range(_floaters.size() - 1, -1, -1):
+		var f := _floaters[i]
+		f["pos"].y -= 0.5
+		f["life"] -= 1
+		if f["life"] <= 0:
+			_floaters.remove_at(i)
+	if _message_life > 0:
+		_message_life -= 1
+	queue_redraw()
+
+
+func _draw() -> void:
+	draw_rect(Rect2(0, 0, 240, 320), Color("0b0d1f"))
+	if sim == null:
+		return
+	for s in _stars:
+		var y := fposmod(s.y + sim.distance * s.z * 1.5, 320.0)
+		draw_rect(Rect2(floorf(s.x), floorf(y), 1, 1), Color(1, 1, 1, s.z * 0.8))
+	for b in sim.player_bullets:
+		draw_rect(Rect2(b.x - 0.5, b.y - 3, 1, 4), Color("fff3b0"))
+	for e in sim.enemies:
+		PixelSprites.draw(self, e["type"], e["pos"])
+	for b in sim.enemy_bullets:
+		draw_rect(Rect2(b["pos"] - Vector2(1, 1), Vector2(2, 2)), Color("ff8fab"))
+	if sim.player_lives > 0 and (sim.player_invulnerable == 0 or (sim.tick / 4) % 2 == 0):
+		PixelSprites.draw(self, "player", sim.player_pos)
+	for p in _particles:
+		draw_rect(Rect2(p["pos"].floor(), Vector2.ONE), p["color"])
+	for f in _floaters:
+		draw_string(_font, f["pos"] - Vector2(8, 0), f["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("ffd166"))
+	# HUD
+	draw_rect(Rect2(0, 0, 240, 12), Color(0, 0, 0, 0.6))
+	draw_string(_font, Vector2(4, 9), "SCORE %07d" % sim.score, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color.WHITE)
+	for i in mini(sim.player_lives, 8):
+		PixelSprites.draw(self, "player", Vector2(232 - i * 10, 6), 1.0, Color(1, 1, 1, 0.9))
+	var progress := sim.distance / maxf(sim.level_length, 1.0)
+	draw_rect(Rect2(237, 14, 2, 300), Color(1, 1, 1, 0.15))
+	draw_rect(Rect2(237, 14 + 300 * (1.0 - progress), 2, 2), Color("5fd3f3"))
+	if _message_life > 0 and not _message.is_empty():
+		draw_string(_font, Vector2(0, 160), _message, HORIZONTAL_ALIGNMENT_CENTER, 240, 16, Color.WHITE)

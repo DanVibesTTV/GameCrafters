@@ -1,0 +1,22 @@
+{
+	"format_version": 1,
+	"manifest": {
+		"format": "gamecrafters.game",
+		"game_id": "game-fixture-v1",
+		"title": "Old format shooter",
+		"genre": "arcade.shooter",
+		"game_version": "0.1.0",
+		"min_runtime_version": "0.1.0",
+		"required_features": [],
+		"player_modes": ["solo"]
+	},
+	"definition": {
+		"level_length": 900,
+		"player": {"x": 120, "y": 290, "lives": 2, "speed": 100},
+		"enemies": [
+			{"type": "grunt", "x": 120, "at": 340},
+			{"type": "tank", "x": 60, "at": 500}
+		],
+		"points_per_enemy": {"grunt": 250, "tank": 1000}
+	}
+}
