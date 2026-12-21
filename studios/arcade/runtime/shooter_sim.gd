@@ -73,6 +73,12 @@ var _broken: Array[Vector2] = []
 var _scrolled := 0.0
 ## The furthest level distance the ship itself has reached.
 var ship_reach := 0.0
+## Sections of blocks: section id -> level distance at which the ship has passed it.
+var _section_ends: Dictionary = {}
+## Sections the ship has passed (id -> true).
+var _sections_passed: Dictionary = {}
+## Wave id -> level distance the wave waits for (only waves that wait).
+var _wait_distances: Dictionary = {}
 ## Ticks until being crushed can cost another life.
 var _crush_grace := 0
 ## Enemies from the definition not yet spawned, sorted by "at".
@@ -112,6 +118,16 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 	for b in definition.get("blocks", []):
 		var cell := Vector2i(int(b["x"]), int(b["at"])) / ShooterBlocks.BLOCK_SIZE
 		blocks[cell] = {"type": b["type"], "hp": int(ShooterBlocks.BLOCK_TYPES[b["type"]]["hp"]), "hit": 0}
+	# The scroll always takes the ship to the level end, so nothing waits for a
+	# place beyond it.
+	for s in definition.get("sections", []):
+		var end := ArcadeFormat.section_end(definition, s["id"])
+		if end >= 0:
+			_section_ends[s["id"]] = minf(end + PLAYER_HALF, level_length)
+	for w in definition.get("waves", []):
+		var wait := ArcadeFormat.wait_distance(definition, w)
+		if wait > 0:
+			_wait_distances[w["id"]] = minf(wait + (PLAYER_HALF if w.get("wait_section", "") != "" else 0.0), level_length)
 	_pending = definition["enemies"].duplicate(true)
 	_pending.sort_custom(func(a, b): return float(a.get("at", 0)) < float(b.get("at", 0)))
 	for w in definition.get("waves", []):
@@ -147,6 +163,7 @@ func step(controls: Dictionary) -> void:
 	_scrolled = distance - before
 	_move_player(controls)
 	ship_reach = maxf(ship_reach, distance + field.y - player_pos.y)
+	_report_passed_sections()
 	_release_waiting()
 	_spawn_due_enemies()
 	_move_enemies()
@@ -270,11 +287,17 @@ func _spawn_due_enemies() -> void:
 		_spawn(String(q["enemy"]["type"]), float(q["enemy"].get("x", field.x / 2)), -8.0, String(q["enemy"].get("wave", "")))
 
 
-## True while a wave holds its place until the ship passes its "wait_at" distance.
+## Sends "Section passed" once for each section, when the whole ship is above it.
+func _report_passed_sections() -> void:
+	for id in _section_ends:
+		if not _sections_passed.has(id) and ship_reach >= _section_ends[id] and not is_over():
+			_sections_passed[id] = true
+			_dispatch(ShooterBlocks.EVENT_SECTION_PASSED, {"section": id, "pos": player_pos})
+
+
+## True while a wave holds its place until the ship passes its distance or section.
 func _wave_waits(wave_id: String) -> bool:
-	var settings: Dictionary = _waves.get(wave_id, {})
-	var wait_at := minf(float(settings.get("wait_at", 0)), level_length)
-	return wait_at > 0.0 and not settings.get("on_cue", false) and ship_reach < wait_at
+	return ship_reach < float(_wait_distances.get(wave_id, 0.0))
 
 
 ## Lets waiting enemies go once the ship has passed their wave's distance, one
@@ -745,6 +768,8 @@ func _queries() -> Dictionary:
 		"lives_at_most": func(p, _ctx): return player_lives <= int(p["amount"]),
 		"powerup_is": func(p, ctx): return ctx.get("powerup", "") == p["kind"],
 		"chance": func(p, _ctx): return rng.randi_range(1, 100) <= int(p["percent"]),
+		"section_is": func(p, ctx): return ctx.get("section", "") == p["section"],
+		"section_was_passed": func(p, _ctx): return _sections_passed.has(p["section"]),
 		"ship_passed": func(p, _ctx): return ship_reach >= float(p["distance"]),
 		"weapon_is": func(p, _ctx): return weapon == p["weapon"],
 		"boss_phase_is": func(p, ctx): return int(ctx.get("phase", 0)) == int(p["phase"]),

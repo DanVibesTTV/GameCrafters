@@ -60,14 +60,20 @@ func test_v6_design_migrates() -> void:
 	var doc := ArcadeFormat.new_document("Old")
 	doc["format_version"] = 6
 	doc["definition"].erase("blocks")
+	doc["definition"].erase("sections")
 	var wave := ShooterBlocks.default_wave("w1", "Row")
 	wave.erase("terrain")
 	wave.erase("wait_at")
+	wave.erase("wait_section")
 	doc["definition"]["waves"] = [wave]
 	var r := ArcadeFormat.prepare(doc)
 	check.call(r.ok() and r.from_version == 6, "v6 design upgrades: %s" % ", ".join(r.errors))
 	var def: Dictionary = r.document["definition"]
-	check.call(def["blocks"] == [], "it gets an empty block list")
+	check.call(def["blocks"] == [] and def["sections"] == [], "it gets empty block and section lists")
+	doc["format_version"] = 7
+	doc["definition"]["blocks"] = [{"type": "steel", "x": 0, "at": 480}]
+	r = ArcadeFormat.prepare(doc)
+	check.call(r.ok() and r.document["definition"]["blocks"].size() == 1, "a v7 design keeps its blocks: %s" % ", ".join(r.errors))
 	check.call(def["waves"][0]["terrain"] == "blocked" and def["waves"][0]["wait_at"] == 0, "waves get the default terrain settings")
 
 
@@ -270,6 +276,118 @@ func test_ship_passed_condition() -> void:
 	check.call(sim.enemies.size() == 1, "sent once it has passed")
 
 
+func _section_def(rules: Array) -> Dictionary:
+	var def := _def(rules)
+	_wall(def, "steel", 160, [7])
+	_wall(def, "brick", 208, [7])
+	def["sections"] = [{"id": "s1", "name": "Gate"}, {"id": "s2", "name": "Second"}]
+	for b in def["blocks"]:
+		b["section"] = "s1" if b["at"] == 160 else "s2"
+	return def
+
+
+func test_section_passed_rule() -> void:
+	var def := _section_def([
+		{"event": "section_passed", "condition": {"block": "section_is", "params": {"section": "s1"}},
+			"actions": [{"block": "add_score", "params": {"amount": 50}}]},
+		{"event": "every_second", "condition": {"block": "section_was_passed", "params": {"section": "s2"}},
+			"actions": [{"block": "add_score", "params": {"amount": 1}}]},
+	])
+	var sim := _sim(def)
+	var seen := _run(sim, 60 * 5, UP, func(): return sim.score > 0)
+	check.call(seen.count("section_passed") == 1 and sim.score == 50, "passing Gate runs its rule (score %d)" % sim.score)
+	var ship_at := sim.distance + 320.0 - sim.player_pos.y
+	check.call(ship_at >= 176 and ship_at < 185, "once the ship is above its highest block (at %s)" % ship_at)
+	seen = _run(sim, 60, STILL)
+	check.call(not "section_passed" in seen, "going on sends nothing until the next section")
+	seen = _run(sim, 60 * 3, UP)
+	check.call(seen.count("section_passed") == 1, "the second section is passed once")
+	check.call(sim.score > 50 and sim.score < 60, "\"Section was passed\" stays true under other events (score %d)" % sim.score)
+
+
+func test_wave_waits_for_section() -> void:
+	var def := _section_def([])
+	var w := ShooterBlocks.default_wave("w1", "Ambush")
+	w["wait_section"] = "s1"
+	def["waves"] = [w]
+	def["enemies"] = [{"type": "grunt", "x": 40, "at": 340, "wave": "w1"}]
+	var sim := _sim(def)
+	_run(sim, 60 * 3, {"x": -1.0, "y": 0.0})
+	check.call(sim.enemies.size() == 1 and sim.enemies[0]["waiting"], "the wave waits for the section")
+	sim.player_pos = Vector2(120, 280)
+	_run(sim, 60 * 3, UP, func(): return not sim._sections_passed.is_empty())
+	_run(sim, 2, STILL)
+	check.call(not sim.enemies[0]["waiting"], "and goes once the ship has passed it")
+
+
+func test_section_references_checked() -> void:
+	var def := _section_def([{"event": "section_passed", "condition": {"block": "section_is", "params": {"section": "gone"}},
+		"actions": [{"block": "win_game"}]}])
+	def["blocks"][0]["section"] = "gone"
+	var w := ShooterBlocks.default_wave("w1", "Row")
+	w["wait_section"] = "gone"
+	def["waves"] = [w]
+	var errors := "\n".join(ArcadeFormat.validate_definition(def))
+	for bit in ["Block 1 belongs to a section", "Rule 1 names a section", "waits for a section that no longer exists"]:
+		check.call(errors.contains(bit), "reports: %s" % bit)
+	def = _def()
+	def["sections"] = [{"id": "s1", "name": "Empty"}]
+	check.call("\n".join(ArcadeFormat.hints(def)).contains("\"Empty\" has no blocks"), "an empty section is a hint")
+
+
+func test_canvas_selects_and_moves_blocks() -> void:
+	var canvas := LevelCanvas.new()
+	canvas.size = Vector2(600, 700)
+	root.add_child(canvas)
+	var def := _def()
+	for col in [2, 3, 6]:
+		def["blocks"].append({"type": "steel", "x": col * 16, "at": 320})
+	def["enemies"] = [{"type": "grunt", "x": 40, "at": 372}]
+	canvas.set_definition(def)
+	_drag(canvas, Vector2(20, 390), Vector2(70, 310))
+	check.call(canvas.selected == [0] and canvas.selected_blocks == [0, 1], "a box selects enemies and blocks (%s, %s)" % [canvas.selected, canvas.selected_blocks])
+	_drag(canvas, Vector2(40, 328), Vector2(40, 362))
+	check.call(def["blocks"][0]["at"] == 352 and def["blocks"][1]["at"] == 352 and def["enemies"][0]["at"] == 404, "they move together in block steps")
+	_drag(canvas, Vector2(104, 328), Vector2(104, 328))
+	check.call(canvas.selected.is_empty() and canvas.selected_blocks == [2], "a click selects one block")
+	_drag(canvas, Vector2(104, 328), Vector2(56, 360))
+	check.call(def["blocks"][2]["x"] == 96 and def["blocks"][2]["at"] == 320, "a block cannot be dropped on another one")
+	_drag(canvas, Vector2(104, 328), Vector2(900, 328))
+	check.call(def["blocks"][2]["x"] == 224, "blocks stop at the edge of the level")
+	_drag(canvas, Vector2(40, 360), Vector2(40, 360))
+	_drag(canvas, Vector2(56, 360), Vector2(56, 360), true)
+	check.call(canvas.selected_blocks == [0, 1], "shift+click adds a block")
+	canvas.delete_selected()
+	check.call(def["blocks"].size() == 1 and def["enemies"].size() == 1, "delete removes the selected blocks only")
+	check.call(ArcadeFormat.validate_definition(def).is_empty(), "the level is still valid")
+	canvas.free()
+
+
+func test_editor_makes_sections() -> void:
+	var editor: Control = load("res://studios/arcade/editor/arcade_editor.gd").new()
+	root.add_child(editor)
+	await root.get_tree().process_frame
+	var def: Dictionary = editor.document["definition"]
+	editor._canvas._set_selection([], [0, 1])
+	editor._make_section()
+	check.call(def["sections"].size() == 2 and def["blocks"][0]["section"] == "section-2" and def["blocks"][2]["section"] == "section-1", "selected blocks become a new section")
+	def["waves"][0]["wait_section"] = "section-2"
+	check.call(editor._validate().is_empty(), "and the design is valid: %s" % ", ".join(editor._validate()))
+	var rule := {"event": "section_passed", "actions": [{"block": "win_game"}]}
+	def["rules"].append(rule)
+	editor._rebuild_rules()
+	await root.get_tree().process_frame
+	var row: RuleRow = editor._rules_box.get_children().back()
+	var block := row._new_block("section_is", ShooterBlocks.library().conditions["section_is"])
+	check.call(block["params"]["section"] == "section-1", "\"Section is\" starts with the first section")
+	editor._remove_from_section()
+	check.call(not def["blocks"][0].has("section"), "blocks can be taken out")
+	editor._delete_section("section-2")
+	check.call(def["sections"].size() == 1 and def["waves"][0]["wait_section"] == "" and editor._validate().is_empty(), "deleting a section keeps its blocks and frees waiting waves")
+	editor.queue_free()
+	await root.get_tree().process_frame
+
+
 func test_canvas_paints_blocks() -> void:
 	var canvas := LevelCanvas.new()
 	canvas.size = Vector2(600, 700)
@@ -294,10 +412,11 @@ func test_canvas_paints_blocks() -> void:
 	canvas.free()
 
 
-func _drag(canvas: LevelCanvas, from: Vector2, to: Vector2) -> void:
+func _drag(canvas: LevelCanvas, from: Vector2, to: Vector2, shift := false) -> void:
 	var press := InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_LEFT
 	press.pressed = true
+	press.shift_pressed = shift
 	press.position = canvas.level_to_screen(from.x, from.y)
 	canvas._gui_input(press)
 	var move := InputEventMouseMotion.new()

@@ -38,7 +38,11 @@ var _selection_label: Label
 var _waves_box: VBoxContainer
 var _make_wave_button: Button
 var _unwave_button: Button
+var _sections_box: VBoxContainer
+var _make_section_button: Button
+var _unsection_button: Button
 var _selection: Array = []
+var _block_selection: Array = []
 ## Waves whose settings are unfolded in the waves panel (id -> true).
 var _open_waves := {}
 var _weapon_pick: OptionButton
@@ -91,10 +95,15 @@ func _new_document() -> void:
 		"condition": {"block": "enemy_type_is", "params": {"type": "tank"}},
 		"actions": [{"block": "fire_bullets", "params": {"pattern": "ring8", "speed": 90}}]})
 	# A wall across the level: steel at the sides with spikes at its ends, and
-	# bricks in the middle to shoot a way through.
+	# bricks in the middle to shoot a way through. It is a named section, and
+	# passing it scores.
+	def["sections"].append({"id": "section-1", "name": "First wall"})
+	def["rules"].append({"event": ShooterBlocks.EVENT_SECTION_PASSED,
+		"condition": {"block": "section_is", "params": {"section": "section-1"}},
+		"actions": [{"block": "add_score", "params": {"amount": 500}}, {"block": "show_message", "params": {"text": "WALL CLEARED"}}]})
 	for col in 15:
 		var type := "brick" if col >= 5 and col <= 9 else ("spikes" if col in [4, 10] else "steel")
-		def["blocks"].append({"type": type, "x": col * ShooterBlocks.BLOCK_SIZE, "at": 1312})
+		def["blocks"].append({"type": type, "x": col * ShooterBlocks.BLOCK_SIZE, "at": 1312, "section": "section-1"})
 	MusicPanel.apply_default(document)
 	_load_into_ui("New design")
 	dirty = false
@@ -114,7 +123,7 @@ func _load_into_ui(status: String) -> void:
 	_weapon_pick.select(maxi(0, ShooterBlocks.WEAPONS.find(def["player"].get("weapon", "single"))))
 	_music_panel.set_document(document)
 	_rebuild_rules()
-	_on_selection([])
+	_on_selection([], [])
 	_on_changed(false)
 	_set_status(status)
 
@@ -125,6 +134,7 @@ func _on_changed(mark_dirty: bool = true) -> void:
 	_refresh_title()
 	_enemy_count.text = "%d enemies, %d blocks placed" % [document["definition"]["enemies"].size(), document["definition"]["blocks"].size()]
 	_rebuild_waves()
+	_rebuild_sections()
 	_canvas_scroll.max_value = _canvas.max_view_bottom()
 	_canvas_scroll.set_value_no_signal(_canvas.max_view_bottom() - _canvas.view_bottom)
 	_canvas.queue_redraw()
@@ -240,13 +250,18 @@ static func _is_editable(doc: Dictionary) -> bool:
 		return false
 	return typeof(def.get("field")) == TYPE_DICTIONARY and typeof(def.get("player")) == TYPE_DICTIONARY \
 		and typeof(def.get("enemies")) == TYPE_ARRAY and typeof(def.get("rules")) == TYPE_ARRAY \
-		and typeof(def.get("blocks")) == TYPE_ARRAY and def["blocks"].all(_is_block)
+		and typeof(def.get("blocks")) == TYPE_ARRAY and def["blocks"].all(_is_block) \
+		and typeof(def.get("sections")) == TYPE_ARRAY and def["sections"].all(_is_section)
 
 
 ## The level map can only show blocks it knows.
 static func _is_block(b) -> bool:
 	return typeof(b) == TYPE_DICTIONARY and ShooterBlocks.BLOCK_TYPES.has(b.get("type", "")) \
 		and typeof(b.get("x")) in [TYPE_INT, TYPE_FLOAT] and typeof(b.get("at")) in [TYPE_INT, TYPE_FLOAT]
+
+
+static func _is_section(s) -> bool:
+	return typeof(s) == TYPE_DICTIONARY and typeof(s.get("id")) == TYPE_STRING and typeof(s.get("name")) == TYPE_STRING
 
 
 func _export() -> void:
@@ -429,13 +444,22 @@ static func _short(data: Dictionary) -> String:
 	return " ".join(parts)
 
 
-# --- Selection and waves ------------------------------------------------------------
+# --- Selection, waves and sections ------------------------------------------------------------
 
-func _on_selection(indices: Array) -> void:
+func _on_selection(indices: Array, block_indices: Array) -> void:
 	_selection = indices
+	_block_selection = block_indices
 	var n := indices.size()
-	_selection_label.text = "Nothing selected. Shift+click or drag a box to pick enemies." if n == 0 else "%d enem%s selected." % [n, "y" if n == 1 else "ies"]
+	var b := block_indices.size()
+	var parts := PackedStringArray()
+	if n > 0:
+		parts.append("%d enem%s" % [n, "y" if n == 1 else "ies"])
+	if b > 0:
+		parts.append("%d block%s" % [b, "" if b == 1 else "s"])
+	_selection_label.text = "Nothing selected. Shift+click or drag a box to pick enemies and blocks." if parts.is_empty() else "%s selected." % " and ".join(parts)
 	_make_wave_button.disabled = n == 0
+	_make_section_button.disabled = b == 0
+	_unsection_button.disabled = not block_indices.any(func(i): return document["definition"]["blocks"][i].has("section"))
 	var any_in_wave := false
 	for i in indices:
 		if document["definition"]["enemies"][i].has("wave"):
@@ -457,14 +481,14 @@ func _make_wave() -> void:
 	def["waves"].append(ShooterBlocks.default_wave(id, "Wave %d" % n))
 	for i in _selection:
 		def["enemies"][i]["wave"] = id
-	_after_wave_change()
+	_after_group_change()
 	_set_status("Made \"Wave %d\" from %d enemies. Use it in rules with \"Wave destroyed\" or \"Wave escapes\"." % [n, _selection.size()])
 
 
 func _remove_from_wave() -> void:
 	for i in _selection:
 		document["definition"]["enemies"][i].erase("wave")
-	_after_wave_change()
+	_after_group_change()
 
 
 func _delete_wave(id: String) -> void:
@@ -476,13 +500,94 @@ func _delete_wave(id: String) -> void:
 	for e in def["enemies"]:
 		if e.get("wave", "") == id:
 			e.erase("wave")
-	_after_wave_change()
+	_after_group_change()
 
 
-func _after_wave_change() -> void:
+## Turns the selected blocks into a new named section. Blocks that were in
+## another section move to the new one.
+func _make_section() -> void:
+	var def: Dictionary = document["definition"]
+	if _block_selection.is_empty() or def["sections"].size() >= ArcadeFormat.MAX_SECTIONS:
+		return
+	var used := {}
+	for s in def["sections"]:
+		used[s["id"]] = true
+	var n: int = def["sections"].size() + 1
+	while used.has("section-%d" % n):
+		n += 1
+	var id := "section-%d" % n
+	def["sections"].append({"id": id, "name": "Section %d" % n})
+	for i in _block_selection:
+		def["blocks"][i]["section"] = id
+	_after_group_change()
+	_set_status("Made \"Section %d\" from %d blocks. Use it in rules with \"Section passed\"." % [n, _block_selection.size()])
+
+
+func _remove_from_section() -> void:
+	for i in _block_selection:
+		document["definition"]["blocks"][i].erase("section")
+	_after_group_change()
+
+
+func _delete_section(id: String) -> void:
+	var def: Dictionary = document["definition"]
+	def["sections"].assign(def["sections"].filter(func(s): return s["id"] != id))
+	for b in def["blocks"]:
+		if b.get("section", "") == id:
+			b.erase("section")
+	for w in def["waves"]:
+		if w.get("wait_section", "") == id:
+			w["wait_section"] = ""
+	_after_group_change()
+
+
+func _after_group_change() -> void:
 	_rebuild_rules()
-	_on_selection(_selection)
+	_on_selection(_selection, _block_selection)
 	_on_changed()
+
+
+func _rebuild_sections() -> void:
+	for c in _sections_box.get_children():
+		c.queue_free()
+	var def: Dictionary = document["definition"]
+	var members := {}  # section id -> block indices
+	for i in def["blocks"].size():
+		if def["blocks"][i].has("section"):
+			members.get_or_add(def["blocks"][i]["section"], []).append(i)
+	for i in def["sections"].size():
+		var section: Dictionary = def["sections"][i]
+		var own: Array = members.get(section["id"], [])
+		var row := _group_row(section, LevelCanvas.section_color(i), "Section", own.size(),
+			func(): _canvas.select_blocks(own), "Select this section's blocks")
+		row.add_child(_button("x", func(): _delete_section(section["id"]), "Delete this section (its blocks stay)"))
+		_sections_box.add_child(row)
+
+
+## A row for a wave or a section: colour, name, and a button with the number of
+## members that selects them.
+func _group_row(group: Dictionary, color: Color, kind: String, count: int, on_select: Callable, select_tip: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	var swatch := ColorRect.new()
+	swatch.color = color
+	swatch.custom_minimum_size = Vector2(6, 0)
+	row.add_child(swatch)
+	var name_edit := LineEdit.new()
+	name_edit.text = group["name"]
+	name_edit.max_length = 24
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.tooltip_text = "%s name" % kind
+	name_edit.text_changed.connect(func(t):
+		group["name"] = t if not t.strip_edges().is_empty() else kind
+		_canvas.queue_redraw()
+		dirty = true
+		_refresh_title())
+	name_edit.focus_exited.connect(_rebuild_rules)
+	row.add_child(name_edit)
+	var pick := _button("%d" % count, on_select, select_tip)
+	pick.custom_minimum_size.x = 32
+	row.add_child(pick)
+	return row
 
 
 func _rebuild_waves() -> void:
@@ -495,26 +600,8 @@ func _rebuild_waves() -> void:
 		for i in def["enemies"].size():
 			if def["enemies"][i].get("wave", "") == wave["id"]:
 				members.append(i)
-		var row := HBoxContainer.new()
-		var swatch := ColorRect.new()
-		swatch.color = LevelCanvas.WAVE_COLORS[w % LevelCanvas.WAVE_COLORS.size()]
-		swatch.custom_minimum_size = Vector2(6, 0)
-		row.add_child(swatch)
-		var name_edit := LineEdit.new()
-		name_edit.text = wave["name"]
-		name_edit.max_length = 24
-		name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_edit.tooltip_text = "Wave name"
-		name_edit.text_changed.connect(func(t):
-			wave["name"] = t if not t.strip_edges().is_empty() else "Wave"
-			_canvas.queue_redraw()
-			dirty = true
-			_refresh_title())
-		name_edit.focus_exited.connect(_rebuild_rules)
-		row.add_child(name_edit)
-		var pick := _button("%d" % members.size(), func(): _canvas.select_enemies(members), "Select this wave's enemies")
-		pick.custom_minimum_size.x = 32
-		row.add_child(pick)
+		var row := _group_row(wave, LevelCanvas.WAVE_COLORS[w % LevelCanvas.WAVE_COLORS.size()], "Wave", members.size(),
+			func(): _canvas.select_enemies(members), "Select this wave's enemies")
 		var is_open: bool = _open_waves.has(wave["id"])
 		row.add_child(_button("-" if is_open else "...", func():
 			if _open_waves.has(wave["id"]):
@@ -568,7 +655,24 @@ func _wave_settings(wave: Dictionary) -> Control:
 	spin_row.call("Speed %", "speed", 25, 300, 5, "Movement speed compared with the enemy type's normal speed")
 	spin_row.call("Shot speed %", "shot_speed", 50, 250, 5, "How fast this wave's shots fly, compared with normal")
 	spin_row.call("Gap (s)", "gap", 0, 10, 0.1, "Seconds between enemies entering one by one (0 = all as placed)")
-	spin_row.call("Wait until", "wait_at", 0, document["definition"]["field"]["level_length"], 16,
+	var wait_label := Label.new()
+	wait_label.text = "Wait for"
+	grid.add_child(wait_label)
+	var wait_pick := OptionButton.new()
+	wait_pick.tooltip_text = "The enemies hold their place on the map until the ship passes this section. Not used by waves that wait for \"Send wave\"."
+	wait_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wait_pick.add_item("A distance")
+	var section_ids := [""]
+	for s in document["definition"]["sections"]:
+		section_ids.append(s["id"])
+		wait_pick.add_item(s["name"])
+	wait_pick.select(maxi(0, section_ids.find(wave.get("wait_section", ""))))
+	wait_pick.item_selected.connect(func(i):
+		wave["wait_section"] = section_ids[i]
+		_on_changed())
+	grid.add_child(wait_pick)
+	if wave.get("wait_section", "") == "":
+		spin_row.call("Wait until", "wait_at", 0, document["definition"]["field"]["level_length"], 16,
 		"The enemies hold their place on the map until the ship passes this distance (0 = do not wait). Not used by waves that wait for \"Send wave\".")
 	var cue := CheckBox.new()
 	cue.text = "Wait for \"Send wave\""
@@ -589,6 +693,7 @@ func _rebuild_rules() -> void:
 	var rules: Array = document["definition"]["rules"]
 	for i in rules.size():
 		var row := RuleRow.new()
+		row.block_sections = document["definition"]["sections"]
 		row.music_sections = MusicPanel.section_names(document)
 		row.setup(rules[i], ShooterBlocks.library(), i, document["definition"]["waves"])
 		row.changed.connect(_on_changed)
@@ -717,6 +822,14 @@ func _build_left_panel() -> Control:
 	_waves_box = VBoxContainer.new()
 	panel.add_child(_waves_box)
 	panel.add_child(HSeparator.new())
+	panel.add_child(_heading("Sections"))
+	_make_section_button = _button("Make section from selection", _make_section, "Group the selected blocks into a named section for rules")
+	panel.add_child(_make_section_button)
+	_unsection_button = _button("Take out of section", _remove_from_section, "The selected blocks no longer belong to a section")
+	panel.add_child(_unsection_button)
+	_sections_box = VBoxContainer.new()
+	panel.add_child(_sections_box)
+	panel.add_child(HSeparator.new())
 	panel.add_child(_heading("Game"))
 	_title_edit = LineEdit.new()
 	_title_edit.placeholder_text = "Title"
@@ -751,7 +864,7 @@ func _build_left_panel() -> Control:
 		_on_changed())
 	panel.add_child(_music_panel)
 	var hint := Label.new()
-	hint.text = "Left click: place, select, drag\nShift+click: add to selection\nDrag with a block tool: paint blocks\nDrag on empty space: box select\nCtrl+A: select all enemies\nRight click: erase\nMouse wheel: scroll level\nDelete: remove selected"
+	hint.text = "Left click: place, select, drag\nShift+click: add to selection\nDrag with a block tool: paint blocks\nDrag on empty space: box select\nCtrl+A: select all\nRight click: erase\nMouse wheel: scroll level\nDelete: remove selected"
 	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
 	hint.add_theme_font_size_override("font_size", 12)
 	panel.add_child(hint)

@@ -60,6 +60,7 @@ const EVENT_POWERUP_COLLECTED := "powerup_collected"
 const EVENT_BOSS_ARRIVES := "boss_arrives"
 const EVENT_BOSS_PHASE := "boss_phase"
 const EVENT_BLOCK_DESTROYED := "block_destroyed"
+const EVENT_SECTION_PASSED := "section_passed"
 
 static var _library: BlockLibrary
 
@@ -82,10 +83,11 @@ static func is_boss(type: String) -> bool:
 ## Default settings of a wave. Format v4 fills these into older waves, and v6
 ## adds "shot_speed". Format v7 adds "terrain" (TERRAIN_MODES) and "wait_at": the
 ## wave holds its place on the map until the ship passes this level distance
-## (0 = does not wait).
+## (0 = does not wait). Format v8 adds "wait_section": wait for this section of
+## blocks instead ("" = none).
 static func default_wave(id: String, name: String) -> Dictionary:
 	return {"id": id, "name": name, "path": "default", "fire": "default", "speed": 100, "gap": 0.0, "on_cue": false, "shot_speed": 100,
-		"terrain": "blocked", "wait_at": 0}
+		"terrain": "blocked", "wait_at": 0, "wait_section": ""}
 
 
 static func library() -> BlockLibrary:
@@ -105,12 +107,16 @@ static func library() -> BlockLibrary:
 	lib.add_event(EVENT_BOSS_ARRIVES, "Boss arrives", ["wave"])
 	lib.add_event(EVENT_BOSS_PHASE, "Boss phase begins", ["phase", "wave"])
 	lib.add_event(EVENT_BLOCK_DESTROYED, "Block destroyed")
+	lib.add_event(EVENT_SECTION_PASSED, "Section passed", ["section"])
 	lib.add_condition("enemy_type_is", "Enemy is", {"type": {"type": "enum", "values": types}}, "enemy_type")
 	# "wave" params name a wave of this game; ArcadeFormat checks that it exists.
 	lib.add_condition("wave_is", "Wave is", {"wave": {"type": "wave"}}, "wave")
 	lib.add_condition("powerup_is", "Power-up is", {"kind": {"type": "enum", "values": POWERUPS}}, "powerup")
 	lib.add_condition("boss_phase_is", "Boss phase is", {"phase": {"type": "int", "min": 2, "max": 3, "default": 2}}, "phase")
 	lib.add_condition("boss_on_screen", "A boss is on screen")
+	# "block_section" params name a section of terrain blocks; ArcadeFormat checks that it exists.
+	lib.add_condition("section_is", "Section is", {"section": {"type": "block_section"}}, "section")
+	lib.add_condition("section_was_passed", "Section was passed", {"section": {"type": "block_section"}})
 	lib.add_condition("ship_passed", "Ship has passed distance", {"distance": {"type": "int", "min": 0, "max": 20000, "default": 600}})
 	lib.add_condition("chance", "Random chance (%)", {"percent": {"type": "int", "min": 1, "max": 100, "default": 25}})
 	lib.add_condition("weapon_is", "Ship weapon is", {"weapon": {"type": "enum", "values": WEAPONS}})

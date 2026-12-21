@@ -49,10 +49,10 @@ enemy_destroyed:
 ## Versioned format
 
 ```
-{ "format_version": 7,
+{ "format_version": 8,
   "manifest": { "format": "gamecrafters.game", "game_id", "title", "genre": "arcade.shooter",
                 "game_version", "min_runtime_version", "required_features", "player_modes" },
-  "definition": { "seed", "field", "player", "enemies", "waves", "blocks", "rules" } }
+  "definition": { "seed", "field", "player", "enemies", "waves", "blocks", "sections", "rules" } }
 ```
 
 Each enemy can name a wave by id (`"wave": "wave-1"`). A wave is "destroyed" when all of its enemies are gone and none escaped. It "escapes" when its last enemy is gone and at least one escaped. Validation reports enemies and rule blocks that point to a wave that no longer exists.
@@ -97,9 +97,10 @@ Waves also got `shot_speed` (percent of `ENEMY_BULLET_SPEED`). The v5 to v6 migr
 - **Shots:** blocks stop them all. Shots fired from inside a block (by an enemy flying through) leave it first.
 - **Enemies:** the wave setting `terrain` is `blocked` (default) or `pass`. Bosses always pass. Once the scroll has stopped at the level end, blocks no longer stop enemies, so an enemy behind a wall cannot keep the level from ending.
 - **Waiting waves:** with `wait_at` above 0, a wave's enemies hold their place on the map, without shooting, until the ship passes that distance. A `gap` then lets them go one by one. `on_cue` waves ignore `wait_at`; to send one at a distance, use "Ship has passed distance" under "Every second".
+- **Sections (format 8):** `definition.sections` lists `{"id", "name"}`, and a block names its section with `"section": id`. The ship has passed a section when all of it is above the section's highest block, whether or not bricks are still standing. The sim then sends "Section passed" (`section_passed`, with `section`) once. "Section is" reads that value, and "Section was passed" stays true for rules under any event. A wave's `wait_section` replaces its `wait_at`.
 - **Hints:** `ArcadeFormat.blocked_at` flood-fills the level row by row and reports where steel and spikes close the whole path. The design still plays, so it is a hint and not an error.
 
-The v6 to v7 migration adds an empty block list and the default wave settings, so older designs play exactly as before.
+The migrations to v7 and v8 add empty block and section lists and the default wave settings, so older designs play exactly as before.
 
 ## Teasers
 
