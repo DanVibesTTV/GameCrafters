@@ -40,6 +40,11 @@ var _file_dialog: FileDialog
 var _undo: Array = []
 var _redo: Array = []
 var _js_import_callback  # JavaScriptObject, kept alive while the browser file picker is open
+var _js_midi_callback  # the same, for the MIDI file picker
+var _midi_dialog: ConfirmationDialog
+var _midi_file: MidiFile
+var _midi_name := ""
+var _midi_picks := {}
 
 
 func _ready() -> void:
@@ -502,6 +507,11 @@ func _import() -> void:
 
 
 func _on_file_dialog_file(path: String) -> void:
+	if _file_dialog.has_meta("midi"):
+		_file_dialog.remove_meta("midi")
+		_file_dialog.filters = PackedStringArray(["*.gwsong ; GameCrafters song"])
+		_open_midi(FileAccess.get_file_as_bytes(path), path.get_file())
+		return
 	if _file_dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE:
 		var f := FileAccess.open(path, FileAccess.WRITE)
 		if f == null:
@@ -550,6 +560,141 @@ func _on_web_file(args: Array) -> void:
 	var text := String(args[0])
 	var name := String(args[1]) if args.size() > 1 else "file"
 	_ask_discard(func(): _import_text(text, name))
+
+
+# --- MIDI import ----------------------------------------------------------------------
+
+func _import_midi() -> void:
+	if OS.has_feature("web"):
+		_web_pick_midi()
+		return
+	_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_file_dialog.filters = PackedStringArray(["*.mid, *.midi ; MIDI file"])
+	_file_dialog.set_meta("midi", true)
+	_file_dialog.popup_centered_ratio(0.6)
+
+
+## Browser file picker for MIDI. The file comes back as base64 text, because
+## the JavaScript bridge passes strings, not byte arrays.
+func _web_pick_midi() -> void:
+	_js_midi_callback = JavaScriptBridge.create_callback(func(args: Array):
+		_open_midi(Marshalls.base64_to_raw(String(args[0])), String(args[1]) if args.size() > 1 else "file"))
+	JavaScriptBridge.get_interface("window").gcMidiImportCallback = _js_midi_callback
+	JavaScriptBridge.eval("""
+		(function () {
+			var input = document.createElement('input');
+			input.type = 'file';
+			input.accept = '.mid,.midi,audio/midi';
+			input.onchange = function () {
+				var file = input.files[0];
+				if (!file) { return; }
+				var reader = new FileReader();
+				reader.onload = function () {
+					var bytes = new Uint8Array(reader.result);
+					var text = '';
+					for (var i = 0; i < bytes.length; i += 0x8000) {
+						text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+					}
+					window.gcMidiImportCallback(btoa(text), file.name);
+				};
+				reader.readAsArrayBuffer(file);
+			};
+			input.click();
+		})();
+	""", true)
+
+
+## Reads a MIDI file and shows the import choices.
+func _open_midi(bytes: PackedByteArray, name: String) -> void:
+	var midi := MidiFile.parse(bytes)
+	if not midi.ok():
+		_set_status("Could not import %s: %s" % [name, " ".join(midi.errors)])
+		return
+	_midi_file = midi
+	_midi_name = name
+	for c in _midi_dialog.get_children():
+		if c is GridContainer:
+			_midi_dialog.remove_child(c)
+			c.queue_free()
+	var grid := GridContainer.new()
+	grid.columns = 2
+	_midi_dialog.add_child(grid)
+	_midi_picks.clear()
+	var add_pick := func(key: String, label: String, items: Array, selected: int, tip: String):
+		var l := Label.new()
+		l.text = label
+		grid.add_child(l)
+		var pick := OptionButton.new()
+		pick.tooltip_text = tip
+		for it in items:
+			pick.add_item(it)
+		pick.select(clampi(selected, 0, items.size() - 1))
+		grid.add_child(pick)
+		_midi_picks[key] = pick
+	var tracks := []
+	for i in midi.tracks.size():
+		tracks.append(midi.track_label(i))
+	add_pick.call("track", "MIDI track", tracks, 0, "The track to import. Tracks without notes are not listed.")
+	var channels := []
+	for c in int(song["channels"]):
+		channels.append("Channel %d" % (c + 1))
+	add_pick.call("channel", "Into channel", channels, _grid.cursor_ch, "Its notes in the patterns below are replaced")
+	var insts := []
+	for i in song["instruments"].size():
+		insts.append("%s  %s" % [SongFormat.hex2(i), song["instruments"][i]["name"]])
+	add_pick.call("instrument", "Instrument", insts, _grid.instrument, "Drum tracks (MIDI channel 10) use the song's kick, snare and hi-hat instruments instead")
+	var patterns := []
+	for i in song["patterns"].size():
+		patterns.append("%s  %s" % [SongFormat.hex2(i), song["patterns"][i].get("name", "")])
+	add_pick.call("pattern", "Start at pattern", patterns, _grid.pattern_index, "The track fills this pattern and the ones after it; new patterns are added if needed")
+	add_pick.call("keep", "Chords keep", ["Highest note", "Lowest note"], 0, "A channel plays one note at a time")
+	var octaves := ["-2 octaves", "-1 octave", "As written", "+1 octave", "+2 octaves"]
+	add_pick.call("transpose", "Transpose", octaves, 2, "Move the notes up or down")
+	var vel := CheckBox.new()
+	vel.text = "Note volumes from velocity"
+	vel.tooltip_text = "Writes volume effects (Cxx) where the MIDI velocity changes"
+	grid.add_child(vel)
+	_midi_picks["velocity"] = vel
+	var tempo := CheckBox.new()
+	tempo.text = "Use the MIDI tempo (%d BPM)" % roundi(midi.bpm)
+	tempo.tooltip_text = "Sets the song's tempo to the MIDI file's"
+	grid.add_child(tempo)
+	_midi_picks["tempo"] = tempo
+	_midi_dialog.popup_centered(Vector2i(620, 0))
+
+
+func _apply_midi() -> void:
+	if _midi_file == null:
+		return
+	var p := _midi_picks
+	var track: int = p["track"].selected
+	var channel: int = p["channel"].selected
+	_snapshot()
+	if p["tempo"].button_pressed:
+		song["bpm"] = clampi(roundi(_midi_file.bpm), SongFormat.MIN_BPM, SongFormat.MAX_BPM)
+		_bpm.set_value_no_signal(song["bpm"])
+	var converted := MidiImport.track_to_rows(_midi_file, track, song, {
+		"instrument": p["instrument"].selected,
+		"transpose": (p["transpose"].selected - 2) * 12,
+		"keep": "highest" if p["keep"].selected == 0 else "lowest",
+		"velocity": p["velocity"].button_pressed,
+	})
+	var result := MidiImport.write(song, converted["rows"], channel, p["pattern"].selected)
+	_grid.pattern_index = result["first"]
+	_grid.cursor_ch = channel
+	_player.open(song)
+	_changed(true)
+	var msg := "Imported \"%s\" into channel %d, patterns %s to %s" % [
+		_midi_file.tracks[track]["name"] if _midi_file.tracks[track]["name"] != "" else _midi_name, channel + 1,
+		SongFormat.hex2(result["first"]), SongFormat.hex2(result["last"])]
+	if result["created"] > 0:
+		msg += " (%d new; add them to a section to hear them in the song)" % result["created"]
+	msg += "."
+	if converted["dropped"] > 0:
+		msg += " %d notes left out (chords or out of range)." % converted["dropped"]
+	if result["cut"] > 0:
+		msg += " The end did not fit: a song has at most %d patterns." % SongFormat.MAX_PATTERNS
+	_set_status(msg + " Undo with Ctrl+Z.")
 
 
 func _ask_discard(then: Callable) -> void:
@@ -637,6 +782,7 @@ func _build_top_bar() -> Control:
 	row.add_child(VSeparator.new())
 	row.add_child(_button("Export file", _export, "Download this song as a .gwsong file to share"))
 	row.add_child(_button("Import file", _import, "Open a .gwsong file someone shared"))
+	row.add_child(_button("Import MIDI…", _import_midi, "Put one track of a .mid file into a channel of this song"))
 	return bar
 
 
@@ -783,6 +929,11 @@ func _build_dialogs() -> void:
 	_file_dialog.filters = PackedStringArray(["*.gwsong ; GameCrafters song"])
 	_file_dialog.file_selected.connect(_on_file_dialog_file)
 	add_child(_file_dialog)
+	_midi_dialog = ConfirmationDialog.new()
+	_midi_dialog.title = "Import MIDI track"
+	_midi_dialog.ok_button_text = "Import"
+	_midi_dialog.confirmed.connect(_apply_midi)
+	add_child(_midi_dialog)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
