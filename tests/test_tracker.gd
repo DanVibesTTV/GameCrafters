@@ -183,13 +183,13 @@ func _music_doc() -> Dictionary:
 	return doc
 
 
-func test_v3_design_upgrades_to_music_format() -> void:
+func test_v4_design_upgrades_to_music_format() -> void:
 	var doc := ArcadeFormat.new_document("Old")
-	doc["format_version"] = 3
+	doc["format_version"] = 4
 	doc["definition"].erase("music")
 	var r := ArcadeFormat.prepare(doc)
-	check.call(r.ok() and r.from_version == 3, "v3 design prepares: %s" % ", ".join(r.errors))
-	check.call(r.document["definition"]["music"] == ArcadeFormat.no_music(), "v4 adds empty music settings")
+	check.call(r.ok() and r.from_version == 4, "v4 design prepares: %s" % ", ".join(r.errors))
+	check.call(r.document["definition"]["music"] == ArcadeFormat.no_music(), "v5 adds empty music settings")
 
 
 func test_music_design_is_valid_and_packs_its_song() -> void:

@@ -34,6 +34,9 @@ var _waves_box: VBoxContainer
 var _make_wave_button: Button
 var _unwave_button: Button
 var _selection: Array = []
+## Waves whose settings are unfolded in the waves panel (id -> true).
+var _open_waves := {}
+var _weapon_pick: OptionButton
 var _open_dialog: AcceptDialog
 var _open_list: ItemList
 var _confirm: ConfirmationDialog
@@ -62,12 +65,26 @@ func _new_document() -> void:
 	def["enemies"].append({"type": "diver", "x": 180, "at": 820})
 	# The grunt row is a wave: clearing it raises the multiplier, letting
 	# anything escape resets it.
-	def["waves"].append({"id": "wave-1", "name": "Grunt row"})
+	def["waves"].append(ShooterBlocks.default_wave("wave-1", "Grunt row"))
 	for i in 5:
 		def["enemies"][i]["wave"] = "wave-1"
 	def["rules"].append({"event": ShooterBlocks.EVENT_WAVE_DESTROYED, "actions": [{"block": "add_multiplier", "params": {"value": 0.5}}]})
 	def["rules"].append({"event": ShooterBlocks.EVENT_ENEMY_ESCAPED, "actions": [{"block": "reset_multiplier"}]})
+	# Clearing the grunt row drops a spread-shot power-up.
+	def["rules"].append({"event": ShooterBlocks.EVENT_WAVE_DESTROYED,
+		"condition": {"block": "wave_is", "params": {"wave": "wave-1"}},
+		"actions": [{"block": "drop_powerup", "params": {"kind": "spread"}}]})
+	# Swoopers come in one by one, curve off to the right and shoot straight down.
+	var swoop := ShooterBlocks.default_wave("wave-2", "Swoopers")
+	swoop.merge({"path": "swoop_right", "fire": "down", "gap": 0.4}, true)
+	def["waves"].append(swoop)
+	for i in 4:
+		def["enemies"].append({"type": "grunt", "x": 50 + i * 20, "at": 960, "wave": "wave-2"})
 	def["enemies"].append({"type": "tank", "x": 120, "at": 1100})
+	# The tank fires a ring of shots when destroyed.
+	def["rules"].append({"event": ShooterBlocks.EVENT_ENEMY_DESTROYED,
+		"condition": {"block": "enemy_type_is", "params": {"type": "tank"}},
+		"actions": [{"block": "fire_bullets", "params": {"pattern": "ring8", "speed": 90}}]})
 	MusicPanel.apply_default(document)
 	_load_into_ui("New design")
 	dirty = false
@@ -84,6 +101,7 @@ func _load_into_ui(status: String) -> void:
 	_settings["fire_cooldown"].set_value_no_signal(def["player"]["fire_cooldown"])
 	_settings["level_length"].set_value_no_signal(def["field"]["level_length"])
 	_settings["scroll_speed"].set_value_no_signal(def["field"]["scroll_speed"])
+	_weapon_pick.select(maxi(0, ShooterBlocks.WEAPONS.find(def["player"].get("weapon", "single"))))
 	_music_panel.set_document(document)
 	_rebuild_rules()
 	_on_selection([])
@@ -106,8 +124,13 @@ func _on_changed(mark_dirty: bool = true) -> void:
 func _validate() -> PackedStringArray:
 	var result := ArcadeFormat.prepare(document)
 	if result.ok():
-		_problems.text = "No problems. Ready to playtest."
-		_problems.add_theme_color_override("font_color", Color("7ae582"))
+		var hints := ArcadeFormat.hints(result.document["definition"])
+		if hints.is_empty():
+			_problems.text = "No problems. Ready to playtest."
+			_problems.add_theme_color_override("font_color", Color("7ae582"))
+		else:
+			_problems.text = "Ready to playtest. Note:\n" + "\n".join(hints)
+			_problems.add_theme_color_override("font_color", Color("ffd166"))
 	else:
 		_problems.text = "\n".join(result.errors)
 		_problems.add_theme_color_override("font_color", Color("ff7b7b"))
@@ -414,7 +437,7 @@ func _make_wave() -> void:
 	while used.has("wave-%d" % n):
 		n += 1
 	var id := "wave-%d" % n
-	def["waves"].append({"id": id, "name": "Wave %d" % n})
+	def["waves"].append(ShooterBlocks.default_wave(id, "Wave %d" % n))
 	for i in _selection:
 		def["enemies"][i]["wave"] = id
 	_after_wave_change()
@@ -475,8 +498,66 @@ func _rebuild_waves() -> void:
 		var pick := _button("%d" % members.size(), func(): _canvas.select_enemies(members), "Select this wave's enemies")
 		pick.custom_minimum_size.x = 32
 		row.add_child(pick)
+		var is_open: bool = _open_waves.has(wave["id"])
+		row.add_child(_button("-" if is_open else "...", func():
+			if _open_waves.has(wave["id"]):
+				_open_waves.erase(wave["id"])
+			else:
+				_open_waves[wave["id"]] = true
+			_rebuild_waves.call_deferred(), "Show or hide how this wave moves and shoots"))
 		row.add_child(_button("x", func(): _delete_wave(wave["id"]), "Delete this wave (its enemies stay)"))
 		_waves_box.add_child(row)
+		if is_open:
+			_waves_box.add_child(_wave_settings(wave))
+
+
+## Path, shots, speed, gap and cue for one wave.
+func _wave_settings(wave: Dictionary) -> Control:
+	var box := VBoxContainer.new()
+	var grid := GridContainer.new()
+	grid.columns = 2
+	box.add_child(grid)
+	var pick_row := func(label: String, key: String, values: Array, tip: String):
+		var l := Label.new()
+		l.text = label
+		grid.add_child(l)
+		var pick := OptionButton.new()
+		pick.tooltip_text = tip
+		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for v in values:
+			pick.add_item(ShooterBlocks.value_label(v))
+		pick.select(maxi(0, values.find(wave.get(key, values[0]))))
+		pick.item_selected.connect(func(i):
+			wave[key] = values[i]
+			_on_changed())
+		grid.add_child(pick)
+	pick_row.call("Path", "path", ShooterBlocks.PATHS, "How this wave's enemies move")
+	pick_row.call("Shots", "fire", ShooterBlocks.FIRE_PATTERNS, "How this wave's enemies shoot")
+	var spin_row := func(label: String, key: String, lo: float, hi: float, step: float, tip: String):
+		var l := Label.new()
+		l.text = label
+		grid.add_child(l)
+		var spin := SpinBox.new()
+		spin.min_value = lo
+		spin.max_value = hi
+		spin.step = step
+		spin.tooltip_text = tip
+		spin.value = float(wave.get(key, lo))
+		spin.value_changed.connect(func(v):
+			wave[key] = int(v) if step >= 1.0 else v
+			_on_changed())
+		grid.add_child(spin)
+	spin_row.call("Speed %", "speed", 25, 300, 5, "Movement speed compared with the enemy type's normal speed")
+	spin_row.call("Gap (s)", "gap", 0, 10, 0.1, "Seconds between enemies entering one by one (0 = all as placed)")
+	var cue := CheckBox.new()
+	cue.text = "Wait for \"Send wave\""
+	cue.tooltip_text = "This wave stays off screen until a rule uses the \"Send wave\" block on it"
+	cue.button_pressed = wave.get("on_cue", false)
+	cue.toggled.connect(func(on):
+		wave["on_cue"] = on
+		_on_changed())
+	box.add_child(cue)
+	return box
 
 
 # --- Rules ------------------------------------------------------------------------
@@ -622,6 +703,20 @@ func _build_left_panel() -> Control:
 	_settings["fire_cooldown"] = _spin_setting(panel, "Fire delay (ticks)", 2, 30, 1, func(v): document["definition"]["player"]["fire_cooldown"] = int(v))
 	_settings["level_length"] = _spin_setting(panel, "Level length", 320, 20000, 80, func(v): document["definition"]["field"]["level_length"] = int(v))
 	_settings["scroll_speed"] = _spin_setting(panel, "Scroll speed", 5, 200, 5, func(v): document["definition"]["field"]["scroll_speed"] = int(v))
+	var weapon_row := HBoxContainer.new()
+	var weapon_label := Label.new()
+	weapon_label.text = "Start weapon"
+	weapon_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	weapon_row.add_child(weapon_label)
+	_weapon_pick = OptionButton.new()
+	_weapon_pick.tooltip_text = "The ship's gun at the start. Getting hit returns to it."
+	for w in ShooterBlocks.WEAPONS:
+		_weapon_pick.add_item(ShooterBlocks.value_label(w))
+	_weapon_pick.item_selected.connect(func(i):
+		document["definition"]["player"]["weapon"] = ShooterBlocks.WEAPONS[i]
+		_on_changed())
+	weapon_row.add_child(_weapon_pick)
+	panel.add_child(weapon_row)
 	panel.add_child(HSeparator.new())
 	_music_panel = MusicPanel.new()
 	_music_panel.changed.connect(func():

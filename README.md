@@ -14,7 +14,7 @@ This repository starts with the first roadmap step, **GameCrafters: Arcade**. It
   - `logic/` holds the visual-block pipeline. Each studio's blocks live in a `BlockLibrary`. The `BlockCompiler` validates rule graphs, gives readable errors and compiles them to a small instruction format (IR). The `BlockInterpreter` runs that IR with a step limit, and it can only call actions on the host's allowlist. User GDScript never runs.
   - `input/` holds the shared arcade controls: keyboard (arrows/WASD, Space, Esc) and gamepad.
 - **Arcade studio: space shooter** (`studios/arcade/`)
-  - `arcade_format.gd` is the versioned shooter definition, currently at format 3, with migrations from v1 and v2.
+  - `arcade_format.gd` is the versioned shooter definition, currently at format 5, with migrations from every older version.
   - `blocks/shooter_blocks.gd` holds the enemy catalog and the shooter's events, conditions and actions.
   - `runtime/` holds the fixed-timestep simulation (`ShooterSim`, pure logic), the presentation layer (`ShooterView`, which only reacts to events) and `ShooterRuntime`. The runtime renders into its own 240×320 SubViewport, so it can sit on a cabinet screen later.
   - `editor/` holds the editor. You place the player ship and enemies on a scrolling level map, select several enemies at once (shift-click or a box) and group them into waves, build scoring and game rules from blocks, and playtest right away. Wave blocks include "Wave destroyed", "Wave escapes", "Wave is", "Add to score multiplier" and "Reset score multiplier". The playtest panel shows a live log of events and fired rules. Designs can be saved, opened, exported and imported.

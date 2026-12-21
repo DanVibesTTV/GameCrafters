@@ -40,8 +40,10 @@ func add_event(id: String, label: String, provides: Array = []) -> BlockLibrary:
 	return self
 
 
-func add_condition(id: String, label: String, params: Dictionary = {}) -> BlockLibrary:
-	conditions[id] = {"label": label, "params": params}
+## [param needs] names a context value the condition reads (for example
+## "enemy_type"). Editors only offer it under events that provide that value.
+func add_condition(id: String, label: String, params: Dictionary = {}, needs: String = "") -> BlockLibrary:
+	conditions[id] = {"label": label, "params": params, "needs": needs}
 	return self
 
 
@@ -52,6 +54,12 @@ func add_action(id: String, label: String, params: Dictionary = {}) -> BlockLibr
 
 func is_builtin_condition(id: String) -> bool:
 	return BUILTIN_CONDITIONS.has(id)
+
+
+## True when condition [param id] can be used under event [param event_id].
+func condition_fits(id: String, event_id: String) -> bool:
+	var needs: String = conditions.get(id, {}).get("needs", "")
+	return needs.is_empty() or needs in events.get(event_id, {}).get("provides", [])
 
 
 func is_builtin_action(id: String) -> bool:

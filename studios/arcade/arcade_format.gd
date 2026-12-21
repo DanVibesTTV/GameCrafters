@@ -6,7 +6,9 @@ extends RefCounted
 ##   1  First draft format: fixed points per enemy type ("points_per_enemy").
 ##   2  Scoring and game rules as block graphs ("rules"); field and scroll settings.
 ##   3  Enemy waves: "waves" list, and an optional "wave" id on each enemy.
-##   4  Music: "music" names the game's song (a TrackerStudio song stored in the
+##   4  Wave behaviour (movement path, shot pattern, speed, gap between
+##      enemies, "on cue" waves sent by a rule) and the ship's starting weapon.
+##   5  Music: "music" names the game's song (a TrackerStudio song stored in the
 ##      package's assets) and the section it starts with.
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
@@ -14,14 +16,14 @@ extends RefCounted
 ## old migration once it has shipped.
 
 const GENRE := "arcade.shooter"
-const CURRENT_VERSION := 4
+const CURRENT_VERSION := 5
 const MAX_WAVES := 64
 const FIELD_WIDTH := 240
 const FIELD_HEIGHT := 320
 
 
 static func migrations() -> Dictionary:
-	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4}
+	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5}
 
 
 static func new_document(title: String = "Untitled shooter") -> Dictionary:
@@ -36,7 +38,7 @@ static func default_definition() -> Dictionary:
 	return {
 		"seed": 1,
 		"field": {"width": FIELD_WIDTH, "height": FIELD_HEIGHT, "level_length": 1600, "scroll_speed": 30},
-		"player": {"x": 120, "y": 290, "lives": 3, "speed": 100, "fire_cooldown": 8},
+		"player": {"x": 120, "y": 290, "lives": 3, "speed": 100, "fire_cooldown": 8, "weapon": "single"},
 		"enemies": [],
 		"waves": [],
 		"rules": default_rules(),
@@ -142,6 +144,8 @@ static func validate_definition(definition) -> PackedStringArray:
 	var player: Dictionary = definition["player"]
 	if int(player.get("lives", 0)) < 1:
 		errors.append("The player needs at least one life.")
+	if not player.get("weapon", "single") in ShooterBlocks.WEAPONS:
+		errors.append("The ship's starting weapon is unknown.")
 	var field: Dictionary = definition["field"]
 	if int(field.get("level_length", 0)) < FIELD_HEIGHT:
 		errors.append("The level must be at least %d pixels long." % FIELD_HEIGHT)
@@ -159,6 +163,7 @@ static func validate_definition(definition) -> PackedStringArray:
 		if wave_names.has(w["id"]):
 			errors.append("Two waves share the id \"%s\"." % w["id"])
 		wave_names[w["id"]] = w["name"]
+		errors.append_array(_check_wave_settings(w))
 	var enemies: Array = definition["enemies"]
 	for i in enemies.size():
 		var e = enemies[i]
@@ -193,10 +198,63 @@ static func _check_wave_refs(rules: Array, wave_names: Dictionary) -> PackedStri
 	return errors
 
 
+static func _check_wave_settings(w: Dictionary) -> PackedStringArray:
+	var errors := PackedStringArray()
+	var name: String = w["name"]
+	if not w.get("path", "default") in ShooterBlocks.PATHS:
+		errors.append("Wave \"%s\" has an unknown movement path." % name)
+	if not w.get("fire", "default") in ShooterBlocks.FIRE_PATTERNS:
+		errors.append("Wave \"%s\" has an unknown shot pattern." % name)
+	var speed = w.get("speed", 100)
+	if not typeof(speed) in [TYPE_INT, TYPE_FLOAT] or speed < 25 or speed > 300:
+		errors.append("Wave \"%s\" speed must be between 25%% and 300%%." % name)
+	var gap = w.get("gap", 0.0)
+	if not typeof(gap) in [TYPE_INT, TYPE_FLOAT] or gap < 0 or gap > 10:
+		errors.append("Wave \"%s\" gap must be between 0 and 10 seconds." % name)
+	if typeof(w.get("on_cue", false)) != TYPE_BOOL:
+		errors.append("Wave \"%s\" has a broken \"on cue\" setting." % name)
+	return errors
+
+
+## Waves that wait for a cue but no rule ever sends. Not an error (the design
+## still plays), so the editor shows these as hints.
+static func hints(definition: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray()
+	var sent := {}
+	for r in definition.get("rules", []):
+		for a in r.get("actions", []):
+			if a.get("block", "") == "send_wave":
+				sent[a.get("params", {}).get("wave", "")] = true
+	for w in definition.get("waves", []):
+		if w.get("on_cue", false) and not sent.has(w["id"]):
+			out.append("Wave \"%s\" waits for its cue, but no rule uses \"Send wave\" on it." % w["name"])
+	return out
+
+
 # --- Migrations ---------------------------------------------------------------
 
-## v4 adds music. Older designs have none.
+## v4 adds wave behaviour settings and the ship's starting weapon. Old waves
+## keep moving and shooting the way their enemy types always did.
 static func _migrate_v3_to_v4(doc: Dictionary) -> Dictionary:
+	var def: Dictionary = doc.get("definition", {})
+	var waves: Array = def.get("waves", [])
+	for i in waves.size():
+		var w = waves[i]
+		if typeof(w) != TYPE_DICTIONARY:
+			continue
+		var filled := ShooterBlocks.default_wave(String(w.get("id", "")), String(w.get("name", "")))
+		filled.merge(w, true)
+		waves[i] = filled
+	var player: Dictionary = def.get("player", {})
+	if not player.has("weapon"):
+		player["weapon"] = "single"
+	def["player"] = player
+	doc["definition"] = def
+	return doc
+
+
+## v5 adds music. Older designs have none.
+static func _migrate_v4_to_v5(doc: Dictionary) -> Dictionary:
 	var def: Dictionary = doc.get("definition", {})
 	if not def.has("music"):
 		def["music"] = no_music()
