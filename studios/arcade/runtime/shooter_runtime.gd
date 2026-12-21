@@ -1,0 +1,98 @@
+class_name ShooterRuntime
+extends GameRuntime
+## Arcade space-shooter runtime. Plays a definition without the editor: the
+## browser editor's playtest, standalone itch.io exports and (later) café
+## cabinets all host it the same way, through [GameRuntime].
+##
+## Renders into its own SubViewport at the game's native pixel resolution; the
+## host shows [method get_screen_texture] wherever it likes (a panel, a cabinet screen).
+
+## Debugger hooks: which rule ran, and rule programs stopped by the interpreter.
+signal rule_fired(event_id: String, rule_index: int)
+signal rule_error(message: String)
+
+## Controls source. Defaults to the shared input service; tests and replays swap it.
+var controls_provider: Callable = ArcadeControls.read_controls
+var sim: ShooterSim
+var program: Dictionary = {}
+var viewport: SubViewport
+var view: ShooterView
+
+
+func get_genre() -> String:
+	return ArcadeFormat.GENRE
+
+
+func get_screen_texture() -> ViewportTexture:
+	return viewport.get_texture() if viewport else null
+
+
+func _on_load(game_definition: Dictionary) -> PackedStringArray:
+	var errors := ArcadeFormat.validate_definition(game_definition)
+	if not errors.is_empty():
+		return errors
+	var compiled := BlockCompiler.new(ShooterBlocks.library()).compile(game_definition["rules"])
+	if not compiled.ok():
+		return compiled.errors
+	program = compiled.program
+	viewport = SubViewport.new()
+	viewport.size = Vector2i(ArcadeFormat.FIELD_WIDTH, ArcadeFormat.FIELD_HEIGHT)
+	viewport.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	viewport.snap_2d_transforms_to_pixel = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(viewport)
+	view = ShooterView.new()
+	viewport.add_child(view)
+	return PackedStringArray()
+
+
+func _on_initialize() -> PackedStringArray:
+	sim = ShooterSim.new()
+	sim.setup(definition, program)
+	sim.interpreter.rule_fired.connect(func(e, i): rule_fired.emit(e, i))
+	sim.interpreter.runtime_error.connect(func(m): rule_error.emit(m))
+	if view:
+		view.sim = sim
+	_flush_events()
+	return PackedStringArray()
+
+
+func _on_unload() -> void:
+	if viewport:
+		viewport.queue_free()
+	viewport = null
+	view = null
+	sim = null
+
+
+func _physics_process(_delta: float) -> void:
+	if not lifecycle.is_in(GameLifecycle.State.RUNNING):
+		return
+	step_once(controls_provider.call())
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("arcade_pause"):
+		if lifecycle.is_in(GameLifecycle.State.RUNNING):
+			pause()
+		elif lifecycle.is_in(GameLifecycle.State.PAUSED):
+			resume()
+		get_viewport().set_input_as_handled()
+
+
+## One fixed simulation tick. Public so tests and replays can drive it.
+func step_once(controls: Dictionary) -> void:
+	sim.step(controls)
+	_flush_events()
+	if view:
+		view.advance_effects()
+	if sim.is_over() and lifecycle.is_in(GameLifecycle.State.RUNNING):
+		_finish(sim.results())
+
+
+func _flush_events() -> void:
+	for ev in sim.events:
+		if view:
+			view.on_event(ev)
+		_emit_event(ev)
+	sim.events.clear()

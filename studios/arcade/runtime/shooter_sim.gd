@@ -1,0 +1,311 @@
+class_name ShooterSim
+extends RefCounted
+## Fixed-timestep space-shooter simulation. Pure logic: no nodes, no drawing,
+## no input reading. The runtime feeds it controls each tick and forwards the
+## events it produces to the presentation layer.
+##
+## Coordinates are field pixels (240 x 320, y grows downward). Enemies are
+## placed along the level by "at" (distance from the start, in pixels). An
+## enemy enters at the top of the screen when the scroll reaches it.
+
+const TICK_RATE := 60
+const DT := 1.0 / TICK_RATE
+const PLAYER_RADIUS := 4.0
+const PLAYER_BULLET_SPEED := 260.0
+const ENEMY_BULLET_SPEED := 110.0
+const INVULNERABLE_TICKS := 90
+const MAX_ENEMIES := 200
+const MAX_BULLETS := 400
+
+var definition: Dictionary
+var interpreter: BlockInterpreter
+var rng := RandomNumberGenerator.new()
+
+var tick := 0
+var distance := 0.0
+var level_length := 1600.0
+var scroll_speed := 30.0
+var field := Vector2(240, 320)
+
+var player_pos := Vector2.ZERO
+var player_speed := 100.0
+var player_lives := 3
+var player_invulnerable := 0
+var fire_cooldown := 8
+var _fire_timer := 0
+
+var score := 0
+var multiplier := 1.0
+## "" while playing, then "win" or "lose".
+var outcome := ""
+var level_complete_sent := false
+
+## {type, pos: Vector2, hp, age, base_x, fire_timer, radius}
+var enemies: Array[Dictionary] = []
+var player_bullets: Array[Vector2] = []
+## {pos: Vector2, vel: Vector2}
+var enemy_bullets: Array[Dictionary] = []
+## Enemies from the definition not yet spawned, sorted by "at".
+var _pending: Array = []
+## Waves: wave id -> enemies of that wave still to resolve (spawned or not).
+var _wave_left: Dictionary = {}
+## Waves: wave id -> how many of its enemies escaped.
+var _wave_escaped: Dictionary = {}
+## Events produced during the current tick. The runtime drains these.
+var events: Array[GameEvent] = []
+## Errors from the rule interpreter (shown in the editor).
+var rule_errors: PackedStringArray = PackedStringArray()
+
+
+func setup(p_definition: Dictionary, program: Dictionary) -> void:
+	definition = p_definition
+	rng.seed = int(definition.get("seed", 1))
+	var f: Dictionary = definition["field"]
+	field = Vector2(f.get("width", 240), f.get("height", 320))
+	level_length = float(f.get("level_length", 1600))
+	scroll_speed = float(f.get("scroll_speed", 30))
+	var p: Dictionary = definition["player"]
+	player_pos = Vector2(p.get("x", field.x / 2), p.get("y", field.y - 30))
+	player_speed = float(p.get("speed", 100))
+	player_lives = int(p.get("lives", 3))
+	fire_cooldown = maxi(2, int(p.get("fire_cooldown", 8)))
+	_pending = definition["enemies"].duplicate(true)
+	_pending.sort_custom(func(a, b): return float(a.get("at", 0)) < float(b.get("at", 0)))
+	for w in definition.get("waves", []):
+		_wave_left[w["id"]] = 0
+		_wave_escaped[w["id"]] = 0
+	for e in _pending:
+		if _wave_left.has(e.get("wave", "")):
+			_wave_left[e["wave"]] += 1
+	interpreter = BlockInterpreter.new(program, _queries(), _actions())
+	interpreter.runtime_error.connect(func(msg): rule_errors.append(msg))
+	_dispatch(ShooterBlocks.EVENT_GAME_START, {})
+
+
+func is_over() -> bool:
+	return outcome != ""
+
+
+## Advances the game by one fixed tick. [param controls]: {x: float, y: float, fire: bool}.
+func step(controls: Dictionary) -> void:
+	if is_over():
+		return
+	tick += 1
+	distance = minf(distance + scroll_speed * DT, level_length)
+	_move_player(controls)
+	_spawn_due_enemies()
+	_move_enemies()
+	_move_bullets()
+	_collide()
+	if tick % TICK_RATE == 0:
+		_dispatch(ShooterBlocks.EVENT_EVERY_SECOND, {"seconds": tick / TICK_RATE})
+	if not level_complete_sent and distance >= level_length and _pending.is_empty() and enemies.is_empty():
+		level_complete_sent = true
+		_dispatch(ShooterBlocks.EVENT_LEVEL_COMPLETE, {})
+		if not is_over():
+			_end("win")
+	if not is_over() and player_lives <= 0:
+		_end("lose")
+
+
+func results() -> Dictionary:
+	return {"score": score, "outcome": outcome, "ticks": tick}
+
+
+# --- Simulation ---------------------------------------------------------------
+
+func _move_player(controls: Dictionary) -> void:
+	var dir := Vector2(float(controls.get("x", 0.0)), float(controls.get("y", 0.0)))
+	if dir.length() > 1.0:
+		dir = dir.normalized()
+	player_pos += dir * player_speed * DT
+	player_pos.x = clampf(player_pos.x, 6, field.x - 6)
+	player_pos.y = clampf(player_pos.y, 20, field.y - 6)
+	if player_invulnerable > 0:
+		player_invulnerable -= 1
+	if _fire_timer > 0:
+		_fire_timer -= 1
+	if controls.get("fire", false) and _fire_timer == 0 and player_bullets.size() < MAX_BULLETS:
+		player_bullets.append(player_pos + Vector2(0, -6))
+		_fire_timer = fire_cooldown
+		_event(&"player_fired", {"pos": player_pos})
+
+
+func _spawn_due_enemies() -> void:
+	while not _pending.is_empty() and float(_pending[0].get("at", 0)) <= distance + field.y:
+		var e: Dictionary = _pending.pop_front()
+		var screen_y := field.y - (float(e.get("at", 0)) - distance)
+		_spawn(String(e["type"]), float(e.get("x", field.x / 2)), minf(screen_y, -8.0), String(e.get("wave", "")))
+
+
+func _spawn(type: String, x: float, y: float = -8.0, wave: String = "") -> void:
+	if enemies.size() >= MAX_ENEMIES or not ShooterBlocks.ENEMY_TYPES.has(type):
+		return
+	var spec: Dictionary = ShooterBlocks.ENEMY_TYPES[type]
+	enemies.append({
+		"type": type, "pos": Vector2(x, y), "hp": int(spec["hp"]), "age": 0,
+		"base_x": x, "fire_timer": int(spec["fire_every"]) / 2 + rng.randi_range(0, 30),
+		"radius": float(spec["radius"]), "wave": wave,
+	})
+
+
+func _move_enemies() -> void:
+	var i := enemies.size() - 1
+	while i >= 0:
+		var e: Dictionary = enemies[i]
+		var spec: Dictionary = ShooterBlocks.ENEMY_TYPES[e["type"]]
+		e["age"] += 1
+		var speed: float = spec["speed"]
+		match spec["move"]:
+			"zigzag":
+				e["pos"].y += speed * DT
+				e["pos"].x = e["base_x"] + sin(e["age"] * 0.05) * 40.0
+			"dive":
+				e["pos"].y += speed * DT
+				e["pos"].x = move_toward(e["pos"].x, player_pos.x, 30.0 * DT)
+			_:
+				e["pos"].y += speed * DT
+		e["pos"].x = clampf(e["pos"].x, 4, field.x - 4)
+		var fire_every := int(spec["fire_every"])
+		if fire_every > 0 and e["pos"].y > 0:
+			e["fire_timer"] -= 1
+			if e["fire_timer"] <= 0:
+				e["fire_timer"] = fire_every
+				if enemy_bullets.size() < MAX_BULLETS:
+					var aim: Vector2 = (player_pos - e["pos"]).normalized()
+					enemy_bullets.append({"pos": e["pos"], "vel": aim * ENEMY_BULLET_SPEED})
+		if e["pos"].y > field.y + 12:
+			enemies.remove_at(i)
+			_dispatch(ShooterBlocks.EVENT_ENEMY_ESCAPED, {"enemy_type": e["type"], "wave": e["wave"]})
+			_resolve_wave(e, true)
+		i -= 1
+
+
+func _move_bullets() -> void:
+	var i := player_bullets.size() - 1
+	while i >= 0:
+		player_bullets[i].y -= PLAYER_BULLET_SPEED * DT
+		if player_bullets[i].y < -8:
+			player_bullets.remove_at(i)
+		i -= 1
+	i = enemy_bullets.size() - 1
+	while i >= 0:
+		var b: Dictionary = enemy_bullets[i]
+		b["pos"] += b["vel"] * DT
+		if not Rect2(Vector2(-8, -8), field + Vector2(16, 16)).has_point(b["pos"]):
+			enemy_bullets.remove_at(i)
+		i -= 1
+
+
+func _collide() -> void:
+	# Player bullets vs enemies.
+	var bi := player_bullets.size() - 1
+	while bi >= 0:
+		var hit := false
+		for e in enemies:
+			if e["hp"] > 0 and player_bullets[bi].distance_to(e["pos"]) <= e["radius"] + 2.0:
+				e["hp"] -= 1
+				hit = true
+				_event(&"enemy_damaged", {"pos": e["pos"], "enemy_type": e["type"]})
+				break
+		if hit:
+			player_bullets.remove_at(bi)
+		bi -= 1
+	var ei := enemies.size() - 1
+	while ei >= 0:
+		var e: Dictionary = enemies[ei]
+		if e["hp"] <= 0:
+			enemies.remove_at(ei)
+			_event(&"explosion", {"pos": e["pos"], "size": e["radius"]})
+			_dispatch(ShooterBlocks.EVENT_ENEMY_DESTROYED, {"enemy_type": e["type"], "wave": e["wave"], "pos": e["pos"]})
+			_resolve_wave(e, false)
+		elif player_invulnerable == 0 and e["pos"].distance_to(player_pos) <= e["radius"] + PLAYER_RADIUS:
+			enemies.remove_at(ei)
+			_event(&"explosion", {"pos": e["pos"], "size": e["radius"]})
+			_resolve_wave(e, false)  # rammed: gone, and it did not escape
+			_hit_player()
+		ei -= 1
+	if player_invulnerable == 0:
+		for i in range(enemy_bullets.size() - 1, -1, -1):
+			if enemy_bullets[i]["pos"].distance_to(player_pos) <= PLAYER_RADIUS:
+				enemy_bullets.remove_at(i)
+				_hit_player()
+				break
+
+
+## Counts one wave member as gone. When the last one is gone, the wave is
+## "destroyed" if none escaped, otherwise it "escapes".
+func _resolve_wave(e: Dictionary, escaped: bool) -> void:
+	var wave: String = e.get("wave", "")
+	if not _wave_left.has(wave) or _wave_left[wave] <= 0:
+		return
+	_wave_left[wave] -= 1
+	if escaped:
+		_wave_escaped[wave] += 1
+	if _wave_left[wave] == 0:
+		var event_id := ShooterBlocks.EVENT_WAVE_ESCAPED if _wave_escaped[wave] > 0 else ShooterBlocks.EVENT_WAVE_DESTROYED
+		_dispatch(event_id, {"wave": wave, "escaped": _wave_escaped[wave], "pos": e["pos"]})
+
+
+func _hit_player() -> void:
+	if is_over():
+		return
+	player_lives -= 1
+	player_invulnerable = INVULNERABLE_TICKS
+	_event(&"explosion", {"pos": player_pos, "size": 10.0})
+	_dispatch(ShooterBlocks.EVENT_PLAYER_HIT, {"lives": player_lives})
+
+
+func _end(result: String) -> void:
+	if is_over():
+		return
+	outcome = result
+	_event(&"game_over", {"outcome": result, "score": score})
+
+
+func _event(type: StringName, data: Dictionary) -> void:
+	events.append(GameEvent.new(type, tick, data))
+
+
+## Sends a simulation event both to presentation and to the player's rules.
+func _dispatch(event_id: String, data: Dictionary) -> void:
+	_event(StringName(event_id), data)
+	if interpreter.has_handler(event_id):
+		interpreter.dispatch(event_id, data)
+
+
+# --- Block implementations (the allowlist handed to the interpreter) ---------
+
+func _queries() -> Dictionary:
+	return {
+		"enemy_type_is": func(p, ctx): return ctx.get("enemy_type", "") == p["type"],
+		"wave_is": func(p, ctx): return ctx.get("wave", "") == p["wave"],
+		"score_at_least": func(p, _ctx): return score >= int(p["amount"]),
+		"lives_at_most": func(p, _ctx): return player_lives <= int(p["amount"]),
+	}
+
+
+func _actions() -> Dictionary:
+	return {
+		"add_score": func(p, ctx):
+			var amount := int(roundf(int(p["amount"]) * multiplier))
+			score = maxi(0, score + amount)
+			_event(&"score_changed", {"amount": amount, "score": score, "pos": ctx.get("pos", player_pos)}),
+		"add_lives": func(p, _ctx):
+			player_lives = clampi(player_lives + int(p["amount"]), 0, 99)
+			_event(&"lives_changed", {"lives": player_lives}),
+		"add_multiplier": func(p, _ctx):
+			multiplier = clampf(multiplier + float(p["value"]), 0.0, 10.0)
+			_event(&"message", {"text": "x%s" % str(snappedf(multiplier, 0.01))}),
+		"reset_multiplier": func(_p, _ctx):
+			if not is_equal_approx(multiplier, 1.0):
+				multiplier = 1.0
+				_event(&"message", {"text": "x1"}),
+		"set_multiplier": func(p, _ctx):
+			multiplier = float(p["value"])
+			_event(&"message", {"text": "x%s" % str(multiplier)}),
+		"spawn_enemy": func(p, _ctx): _spawn(String(p["type"]), float(p["x"])),
+		"show_message": func(p, _ctx): _event(&"message", {"text": String(p["text"]).left(32)}),
+		"win_game": func(_p, _ctx): _end("win"),
+		"lose_game": func(_p, _ctx): _end("lose"),
+	}

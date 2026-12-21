@@ -1,0 +1,60 @@
+# Architecture
+
+This prototype follows the "Creation framework architecture" section of the design doc. The simulator owns the world, the framework owns the games, and each studio owns its editor and simulation.
+
+```
+framework/            shared by every studio, no genre code
+  lifecycle/          GameLifecycle (common states and allowed transitions)
+  runtime/            GameRuntime (interface), GameSession, GameEvent
+  format/             FormatMigrator (versioned documents and upgrade chain)
+  package/            GamePackage (.gwgame zip: manifest + definition)
+  logic/              BlockLibrary, BlockCompiler (graph -> IR), BlockInterpreter (IR VM)
+  input/              ArcadeControls (shared control actions)
+studios/arcade/       the arcade studio (space shooter for now)
+  arcade_format.gd    definition schema, validation, migrations
+  blocks/             shooter block set (events, conditions, actions, enemy catalog)
+  runtime/            ShooterSim (logic), ShooterView (presentation), ShooterRuntime
+  editor/             ArcadeEditor, LevelCanvas, RuleRow
+app/main.tscn         browser editor entry point
+tests/                headless test runner and fixtures
+```
+
+## How a game is played
+
+1. A host loads a `.gwgame` package with `GamePackage.read_file`. Today the host is the editor's playtest or a standalone export. Later it will be a café cabinet.
+2. `ArcadeFormat.prepare` upgrades the document to the current format and validates the manifest and definition. That includes compiling the rules, so broken rule graphs fail with readable errors before anything runs.
+3. The host creates a `ShooterRuntime` and calls `load_game(definition, session)`. The lifecycle moves Unloaded → Loading → Initializing → Ready.
+4. `start()` moves it to Running. Every physics tick (60 Hz), the runtime reads the controls and steps `ShooterSim` once. It then forwards the sim's events to `ShooterView` and to the host.
+5. When the sim ends, the runtime moves to Finished and reports results (score, outcome, ticks) on the session. `unload()` releases everything.
+
+## Rules: from blocks to IR
+
+A rule is a small graph made of one event, an optional condition tree (`all`, `any`, `not`, plus studio conditions) and a list of actions. `BlockCompiler` checks every block and parameter against the studio's `BlockLibrary`. It then emits plain-array instructions grouped by event:
+
+```
+enemy_destroyed:
+  ["RULE", 0]
+  ["QUERY", "enemy_type_is", {"type": "grunt"}]
+  ["JUMP_IF_FALSE", 5]
+  ["FIRED", 0]
+  ["ACTION", "add_score", {"amount": 100}]
+```
+
+`BlockInterpreter` runs these instructions with a step limit. It can only call the conditions and actions the runtime hands it, so a shared game cannot reach anything else. The IR is plain data, so the debugger, replays and later multiplayer sync can all read it. A sandboxed scripting language for advanced creators can compile to the same IR in a late phase.
+
+## Versioned format
+
+```
+{ "format_version": 3,
+  "manifest": { "format": "gamecrafters.game", "game_id", "title", "genre": "arcade.shooter",
+                "game_version", "min_runtime_version", "required_features", "player_modes" },
+  "definition": { "seed", "field", "player", "enemies", "waves", "rules" } }
+```
+
+Each enemy can name a wave by id (`"wave": "wave-1"`). A wave is "destroyed" when all of its enemies are gone and none escaped. It "escapes" when its last enemy is gone and at least one escaped. Validation reports enemies and rule blocks that point to a wave that no longer exists.
+
+`ArcadeFormat.migrations()` maps each version to the function that upgrades it to the next one. `tests/fixtures/shooter_v1.json` is a design in the old format, and a test checks that it still loads and scores the same after the upgrade.
+
+## Not built yet
+
+These come later on the roadmap: pinball and board-game studios, assets inside packages (sprites, audio, thumbnail), the asset browser, multiple block sets per arcade genre (beat 'em ups), and standalone per-genre export templates. Café integration comes later too.

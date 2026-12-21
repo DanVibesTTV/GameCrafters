@@ -1,0 +1,761 @@
+extends Control
+## GameCrafters: Arcade editor (space shooter).
+##
+## Place the player ship and enemies on the level map, set up scoring and game
+## rules from blocks, playtest without exporting, and save, open, export and
+## import designs. The editor only edits a definition; playtesting hosts the
+## same [ShooterRuntime] a standalone export or a café cabinet uses.
+
+const DESIGNS_DIR := "user://designs"
+const TOOLS := ["select", "player", "grunt", "zigzag", "diver", "tank", "erase"]
+const TOOL_LABELS := {"select": "Select / move", "player": "Player ship", "erase": "Erase"}
+
+var document: Dictionary
+var dirty := false
+
+var _title_label: Label
+var _status: Label
+var _canvas: LevelCanvas
+var _canvas_scroll: VScrollBar
+var _center: Control
+var _editor_area: HBoxContainer
+var _playtest_area: VBoxContainer
+var _playtest_screen: TextureRect
+var _playtest_info: Label
+var _playtest_log: ItemList
+var _playtest_button: Button
+var _rules_box: VBoxContainer
+var _problems: Label
+var _settings := {}
+var _title_edit: LineEdit
+var _enemy_count: Label
+var _selection_label: Label
+var _waves_box: VBoxContainer
+var _make_wave_button: Button
+var _unwave_button: Button
+var _selection: Array = []
+var _open_dialog: AcceptDialog
+var _open_list: ItemList
+var _confirm: ConfirmationDialog
+var _file_dialog: FileDialog
+var _runtime: ShooterRuntime
+var _js_import_callback  # JavaScriptObject, kept alive while the browser file picker is open
+
+
+func _ready() -> void:
+	DirAccess.make_dir_recursive_absolute(DESIGNS_DIR)
+	_build_ui()
+	_new_document()
+
+
+# --- Document -------------------------------------------------------------------
+
+func _new_document() -> void:
+	document = ArcadeFormat.new_document()
+	var def: Dictionary = document["definition"]
+	# A small starter level so a new design is playable at once.
+	for i in 5:
+		def["enemies"].append({"type": "grunt", "x": 40 + i * 40, "at": 420})
+	def["enemies"].append({"type": "zigzag", "x": 120, "at": 640})
+	def["enemies"].append({"type": "diver", "x": 60, "at": 820})
+	def["enemies"].append({"type": "diver", "x": 180, "at": 820})
+	# The grunt row is a wave: clearing it raises the multiplier, letting
+	# anything escape resets it.
+	def["waves"].append({"id": "wave-1", "name": "Grunt row"})
+	for i in 5:
+		def["enemies"][i]["wave"] = "wave-1"
+	def["rules"].append({"event": ShooterBlocks.EVENT_WAVE_DESTROYED, "actions": [{"block": "add_multiplier", "params": {"value": 0.5}}]})
+	def["rules"].append({"event": ShooterBlocks.EVENT_ENEMY_ESCAPED, "actions": [{"block": "reset_multiplier"}]})
+	def["enemies"].append({"type": "tank", "x": 120, "at": 1100})
+	_load_into_ui("New design")
+	dirty = false
+	_refresh_title()
+
+
+func _load_into_ui(status: String) -> void:
+	_stop_playtest()
+	_canvas.set_definition(document["definition"])
+	var def: Dictionary = document["definition"]
+	_title_edit.text = document["manifest"]["title"]
+	_settings["lives"].set_value_no_signal(def["player"]["lives"])
+	_settings["speed"].set_value_no_signal(def["player"]["speed"])
+	_settings["fire_cooldown"].set_value_no_signal(def["player"]["fire_cooldown"])
+	_settings["level_length"].set_value_no_signal(def["field"]["level_length"])
+	_settings["scroll_speed"].set_value_no_signal(def["field"]["scroll_speed"])
+	_rebuild_rules()
+	_on_selection([])
+	_on_changed(false)
+	_set_status(status)
+
+
+func _on_changed(mark_dirty: bool = true) -> void:
+	if mark_dirty:
+		dirty = true
+	_refresh_title()
+	_enemy_count.text = "%d enemies placed" % document["definition"]["enemies"].size()
+	_rebuild_waves()
+	_canvas_scroll.max_value = _canvas.max_view_bottom()
+	_canvas_scroll.set_value_no_signal(_canvas.max_view_bottom() - _canvas.view_bottom)
+	_canvas.queue_redraw()
+	_validate()
+
+
+func _validate() -> PackedStringArray:
+	var result := ArcadeFormat.prepare(document)
+	if result.ok():
+		_problems.text = "No problems. Ready to playtest."
+		_problems.add_theme_color_override("font_color", Color("7ae582"))
+	else:
+		_problems.text = "\n".join(result.errors)
+		_problems.add_theme_color_override("font_color", Color("ff7b7b"))
+	return result.errors
+
+
+func _refresh_title() -> void:
+	_title_label.text = "GameCrafters: Arcade  ·  %s%s" % [document["manifest"]["title"], "  *" if dirty else ""]
+
+
+func _set_status(text: String) -> void:
+	_status.text = text
+
+
+# --- Save, open, export, import ---------------------------------------------------
+
+func _design_path(game_id: String) -> String:
+	return DESIGNS_DIR.path_join("%s.%s" % [game_id, GamePackage.EXTENSION])
+
+
+func _save() -> void:
+	var path := _design_path(document["manifest"]["game_id"])
+	var err := GamePackage.write_file(path, document)
+	if err != OK:
+		_set_status("Could not save (error %d)." % err)
+		return
+	dirty = false
+	_refresh_title()
+	_set_status("Saved \"%s\" in your browser/user storage." % document["manifest"]["title"])
+
+
+func _show_open_dialog() -> void:
+	_open_list.clear()
+	var files := DirAccess.get_files_at(DESIGNS_DIR)
+	for f in files:
+		if not f.ends_with("." + GamePackage.EXTENSION):
+			continue
+		var path := DESIGNS_DIR.path_join(f)
+		var errors := PackedStringArray()
+		var doc := GamePackage.read_file(path, errors)
+		var title: String = doc.get("manifest", {}).get("title", f) if errors.is_empty() else "%s (unreadable)" % f
+		var modified := Time.get_datetime_string_from_unix_time(FileAccess.get_modified_time(path), true)
+		_open_list.add_item("%s   —   %s" % [title, modified])
+		_open_list.set_item_metadata(_open_list.item_count - 1, path)
+	if _open_list.item_count == 0:
+		_open_list.add_item("No saved designs yet.")
+		_open_list.set_item_disabled(0, true)
+	_open_dialog.popup_centered(Vector2i(520, 360))
+
+
+func _open_selected() -> void:
+	var sel := _open_list.get_selected_items()
+	if sel.is_empty() or _open_list.get_item_metadata(sel[0]) == null:
+		return
+	_open_dialog.hide()
+	_ask_discard(func(): _open_path(_open_list.get_item_metadata(sel[0])))
+
+
+func _open_path(path: String) -> void:
+	var errors := PackedStringArray()
+	var doc := GamePackage.read_file(path, errors)
+	_open_document(doc, errors)
+
+
+func _open_bytes(bytes: PackedByteArray, name: String) -> void:
+	var errors := PackedStringArray()
+	var doc := GamePackage.from_bytes(bytes, errors)
+	_open_document(doc, errors, name)
+
+
+func _open_document(doc: Dictionary, errors: PackedStringArray, name: String = "") -> void:
+	if not errors.is_empty():
+		_set_status("Could not open %s: %s" % [name, " ".join(errors)])
+		return
+	var result := ArcadeFormat.prepare(doc)
+	# A design that upgraded fine but has rule problems still opens, so the
+	# player can fix it; the problems panel lists them. Anything else is refused.
+	if not result.ok() and not _is_editable(result.document):
+		_set_status("Could not open: %s" % " ".join(result.errors))
+		return
+	document = result.document
+	var status := "Opened \"%s\"." % document["manifest"]["title"]
+	if result.was_migrated():
+		status += " Upgraded from format %d to %d; save to keep the upgrade." % [result.from_version, result.to_version]
+	_load_into_ui(status)
+	dirty = result.was_migrated()
+	_refresh_title()
+
+
+static func _is_editable(doc: Dictionary) -> bool:
+	if doc.is_empty() or typeof(doc.get("manifest")) != TYPE_DICTIONARY:
+		return false
+	if doc["manifest"].get("genre", "") != ArcadeFormat.GENRE or typeof(doc["manifest"].get("title")) != TYPE_STRING:
+		return false
+	var def = doc.get("definition")
+	if typeof(def) != TYPE_DICTIONARY:
+		return false
+	return typeof(def.get("field")) == TYPE_DICTIONARY and typeof(def.get("player")) == TYPE_DICTIONARY \
+		and typeof(def.get("enemies")) == TYPE_ARRAY and typeof(def.get("rules")) == TYPE_ARRAY
+
+
+func _export() -> void:
+	var bytes := GamePackage.to_bytes(document)
+	var file_name := "%s.%s" % [_safe_name(document["manifest"]["title"]), GamePackage.EXTENSION]
+	if OS.has_feature("web"):
+		JavaScriptBridge.download_buffer(bytes, file_name, "application/zip")
+		_set_status("Exported %s to your downloads." % file_name)
+		return
+	_file_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	_file_dialog.current_file = file_name
+	_file_dialog.set_meta("bytes", bytes)
+	_file_dialog.popup_centered_ratio(0.6)
+
+
+func _import() -> void:
+	if OS.has_feature("web"):
+		_web_pick_file()
+		return
+	_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_file_dialog.popup_centered_ratio(0.6)
+
+
+func _on_file_dialog_file(path: String) -> void:
+	if _file_dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE:
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		if f == null:
+			_set_status("Could not write %s." % path)
+			return
+		f.store_buffer(_file_dialog.get_meta("bytes"))
+		f.close()
+		_set_status("Exported to %s." % path)
+	else:
+		_ask_discard(func(): _open_path(path))
+
+
+## Browser file picker: itch.io cannot host player files, so designs travel as
+## exported .gwgame files.
+func _web_pick_file() -> void:
+	_js_import_callback = JavaScriptBridge.create_callback(_on_web_file)
+	JavaScriptBridge.get_interface("window").gcImportCallback = _js_import_callback
+	JavaScriptBridge.eval("""
+		(function () {
+			var input = document.createElement('input');
+			input.type = 'file';
+			input.accept = '.gwgame';
+			input.onchange = function () {
+				var file = input.files[0];
+				if (!file) { return; }
+				var reader = new FileReader();
+				reader.onload = function () {
+					var bytes = new Uint8Array(reader.result);
+					var bin = '';
+					for (var i = 0; i < bytes.length; i++) { bin += String.fromCharCode(bytes[i]); }
+					window.gcImportCallback(btoa(bin), file.name);
+				};
+				reader.readAsArrayBuffer(file);
+			};
+			input.click();
+		})();
+	""", true)
+
+
+func _on_web_file(args: Array) -> void:
+	var bytes := Marshalls.base64_to_raw(String(args[0]))
+	var name := String(args[1]) if args.size() > 1 else "file"
+	_ask_discard(func(): _open_bytes(bytes, name))
+
+
+func _ask_discard(then: Callable) -> void:
+	if not dirty:
+		then.call()
+		return
+	for c in _confirm.confirmed.get_connections():
+		_confirm.confirmed.disconnect(c["callable"])
+	_confirm.confirmed.connect(then, CONNECT_ONE_SHOT)
+	_confirm.popup_centered()
+
+
+static func _safe_name(title: String) -> String:
+	var out := ""
+	for ch in title.to_lower():
+		out += ch if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") else "-"
+	return out.strip_edges().trim_prefix("-").trim_suffix("-") if not out.is_empty() else "design"
+
+
+# --- Playtest -------------------------------------------------------------------
+
+func _toggle_playtest() -> void:
+	if _runtime:
+		_stop_playtest()
+	else:
+		_start_playtest()
+
+
+func _start_playtest() -> void:
+	var result := ArcadeFormat.prepare(document)
+	if not result.ok():
+		_set_status("Fix the problems on the right before playtesting.")
+		return
+	_runtime = ShooterRuntime.new()
+	add_child(_runtime)
+	_runtime.game_event.connect(_on_playtest_event)
+	_runtime.rule_fired.connect(func(e, i): _log("Rule %d fired (%s)" % [i + 1, e]))
+	_runtime.rule_error.connect(func(m): _log("RULE ERROR: " + m))
+	_runtime.finished.connect(_on_playtest_finished)
+	var errors := _runtime.load_game(result.document["definition"].duplicate(true), GameSession.new(document["manifest"]["game_id"], true))
+	if not errors.is_empty():
+		_set_status("Could not start: %s" % " ".join(errors))
+		_runtime.queue_free()
+		_runtime = null
+		return
+	_playtest_screen.texture = _runtime.get_screen_texture()
+	_playtest_log.clear()
+	_editor_area.visible = false
+	_playtest_area.visible = true
+	_playtest_button.text = "Stop playtest"
+	get_viewport().gui_release_focus()
+	_runtime.start()
+	_set_status("Playtesting. Arrows/WASD move, Space fires, Esc pauses.")
+
+
+func _restart_playtest() -> void:
+	if not _runtime:
+		return
+	# Restart picks up the latest edits: unload and load the current definition again.
+	_stop_playtest()
+	_start_playtest()
+
+
+func _stop_playtest() -> void:
+	if not _runtime:
+		return
+	_runtime.unload()
+	_runtime.queue_free()
+	_runtime = null
+	_playtest_screen.texture = null
+	_editor_area.visible = true
+	_playtest_area.visible = false
+	_playtest_button.text = "Playtest (F5)"
+	_set_status("Back in the editor.")
+
+
+func _process(_delta: float) -> void:
+	if _runtime and _runtime.sim:
+		var sim := _runtime.sim
+		_playtest_info.text = "State: %s\nScore: %d\nLives: %d\nMultiplier: x%s\nLevel: %d / %d\nEnemies on screen: %d\nTime: %ds" % [
+			GameLifecycle.state_name(_runtime.lifecycle.state), sim.score, sim.player_lives, str(sim.multiplier),
+			int(sim.distance), int(sim.level_length), sim.enemies.size(), sim.tick / ShooterSim.TICK_RATE]
+
+
+func _on_playtest_event(event: GameEvent) -> void:
+	match event.type:
+		&"player_fired", &"enemy_damaged", &"explosion", &"score_changed", &"every_second":
+			return
+	_log("%s %s" % [event.type, _short(event.data)])
+
+
+func _on_playtest_finished(results: Dictionary) -> void:
+	_log("FINISHED: %s with %d points" % [results.get("outcome", "?"), results.get("score", 0)])
+	_set_status("Playtest finished: %s, score %d. Restart or stop." % [results.get("outcome", "?"), results.get("score", 0)])
+
+
+func _log(text: String) -> void:
+	_playtest_log.add_item("%5.1fs  %s" % [(_runtime.sim.tick if _runtime and _runtime.sim else 0) / 60.0, text])
+	if _playtest_log.item_count > 200:
+		_playtest_log.remove_item(0)
+	_playtest_log.ensure_current_is_visible()
+	_playtest_log.select(_playtest_log.item_count - 1)
+
+
+static func _short(data: Dictionary) -> String:
+	var parts := PackedStringArray()
+	for k in data:
+		if k == "pos":
+			continue
+		parts.append("%s=%s" % [k, data[k]])
+	return " ".join(parts)
+
+
+# --- Selection and waves ------------------------------------------------------------
+
+func _on_selection(indices: Array) -> void:
+	_selection = indices
+	var n := indices.size()
+	_selection_label.text = "Nothing selected. Shift+click or drag a box to pick enemies." if n == 0 else "%d enem%s selected." % [n, "y" if n == 1 else "ies"]
+	_make_wave_button.disabled = n == 0
+	var any_in_wave := false
+	for i in indices:
+		if document["definition"]["enemies"][i].has("wave"):
+			any_in_wave = true
+	_unwave_button.disabled = not any_in_wave
+
+
+func _make_wave() -> void:
+	var def: Dictionary = document["definition"]
+	if _selection.is_empty() or def["waves"].size() >= ArcadeFormat.MAX_WAVES:
+		return
+	var used := {}
+	for w in def["waves"]:
+		used[w["id"]] = true
+	var n: int = def["waves"].size() + 1
+	while used.has("wave-%d" % n):
+		n += 1
+	var id := "wave-%d" % n
+	def["waves"].append({"id": id, "name": "Wave %d" % n})
+	for i in _selection:
+		def["enemies"][i]["wave"] = id
+	_after_wave_change()
+	_set_status("Made \"Wave %d\" from %d enemies. Use it in rules with \"Wave destroyed\" or \"Wave escapes\"." % [n, _selection.size()])
+
+
+func _remove_from_wave() -> void:
+	for i in _selection:
+		document["definition"]["enemies"][i].erase("wave")
+	_after_wave_change()
+
+
+func _delete_wave(id: String) -> void:
+	var def: Dictionary = document["definition"]
+	for w in def["waves"].size():
+		if def["waves"][w]["id"] == id:
+			def["waves"].remove_at(w)
+			break
+	for e in def["enemies"]:
+		if e.get("wave", "") == id:
+			e.erase("wave")
+	_after_wave_change()
+
+
+func _after_wave_change() -> void:
+	_rebuild_rules()
+	_on_selection(_selection)
+	_on_changed()
+
+
+func _rebuild_waves() -> void:
+	for c in _waves_box.get_children():
+		c.queue_free()
+	var def: Dictionary = document["definition"]
+	for w in def["waves"].size():
+		var wave: Dictionary = def["waves"][w]
+		var members := []
+		for i in def["enemies"].size():
+			if def["enemies"][i].get("wave", "") == wave["id"]:
+				members.append(i)
+		var row := HBoxContainer.new()
+		var swatch := ColorRect.new()
+		swatch.color = LevelCanvas.WAVE_COLORS[w % LevelCanvas.WAVE_COLORS.size()]
+		swatch.custom_minimum_size = Vector2(6, 0)
+		row.add_child(swatch)
+		var name_edit := LineEdit.new()
+		name_edit.text = wave["name"]
+		name_edit.max_length = 24
+		name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_edit.tooltip_text = "Wave name"
+		name_edit.text_changed.connect(func(t):
+			wave["name"] = t if not t.strip_edges().is_empty() else "Wave"
+			_canvas.queue_redraw()
+			dirty = true
+			_refresh_title())
+		name_edit.focus_exited.connect(_rebuild_rules)
+		row.add_child(name_edit)
+		var pick := _button("%d" % members.size(), func(): _canvas.select_enemies(members), "Select this wave's enemies")
+		pick.custom_minimum_size.x = 32
+		row.add_child(pick)
+		row.add_child(_button("x", func(): _delete_wave(wave["id"]), "Delete this wave (its enemies stay)"))
+		_waves_box.add_child(row)
+
+
+# --- Rules ------------------------------------------------------------------------
+
+func _rebuild_rules() -> void:
+	for c in _rules_box.get_children():
+		c.queue_free()
+	var rules: Array = document["definition"]["rules"]
+	for i in rules.size():
+		var row := RuleRow.new()
+		row.setup(rules[i], ShooterBlocks.library(), i, document["definition"]["waves"])
+		row.changed.connect(_on_changed)
+		row.remove_requested.connect(func():
+			rules.remove_at(i)
+			_rebuild_rules.call_deferred()
+			_on_changed())
+		_rules_box.add_child(row)
+
+
+func _add_rule() -> void:
+	document["definition"]["rules"].append({
+		"event": ShooterBlocks.EVENT_ENEMY_DESTROYED,
+		"actions": [{"block": "add_score", "params": {"amount": 100}}],
+	})
+	_rebuild_rules()
+	_on_changed()
+
+
+# --- UI construction ----------------------------------------------------------------
+
+func _build_ui() -> void:
+	var bg := ColorRect.new()
+	bg.color = Color("101225")
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	var root := VBoxContainer.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_theme_constant_override("separation", 0)
+	add_child(root)
+	root.add_child(_build_top_bar())
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(body)
+	var left_scroll := ScrollContainer.new()
+	left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_scroll.add_child(_margin(_build_left_panel(), 8))
+	body.add_child(left_scroll)
+	_center = MarginContainer.new()
+	_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_child(_center)
+	_editor_area = HBoxContainer.new()
+	_center.add_child(_editor_area)
+	_canvas = LevelCanvas.new()
+	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_canvas.changed.connect(_on_changed)
+	_canvas.selection_changed.connect(_on_selection)
+	_canvas.resized.connect(func(): _on_changed(false))
+	_editor_area.add_child(_canvas)
+	_canvas_scroll = VScrollBar.new()
+	_canvas_scroll.step = 4
+	_canvas_scroll.value_changed.connect(func(v):
+		_canvas.view_bottom = _canvas.max_view_bottom() - v
+		_canvas.queue_redraw())
+	_canvas.gui_input.connect(func(_e): _canvas_scroll.set_value_no_signal(_canvas.max_view_bottom() - _canvas.view_bottom))
+	_canvas.changed_view.connect(func(): _canvas_scroll.set_value_no_signal(_canvas.max_view_bottom() - _canvas.view_bottom))
+	_editor_area.add_child(_canvas_scroll)
+	_center.add_child(_build_playtest_area())
+	body.add_child(_margin(_build_right_panel(), 8))
+	var status_bar := PanelContainer.new()
+	_status = Label.new()
+	_status.text = ""
+	status_bar.add_child(_margin(_status, 4))
+	root.add_child(status_bar)
+	_build_dialogs()
+
+
+func _build_top_bar() -> Control:
+	var bar := PanelContainer.new()
+	var row := HBoxContainer.new()
+	bar.add_child(_margin(row, 6))
+	_title_label = Label.new()
+	_title_label.add_theme_font_size_override("font_size", 18)
+	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(_title_label)
+	row.add_child(_button("New", func(): _ask_discard(_new_document), "Start a new design"))
+	row.add_child(_button("Open…", _show_open_dialog, "Open a saved design"))
+	row.add_child(_button("Save", _save, "Save this design (Ctrl+S)"))
+	row.add_child(VSeparator.new())
+	row.add_child(_button("Export file", _export, "Download this design as a .gwgame file to share"))
+	row.add_child(_button("Import file", _import, "Open a .gwgame file someone shared"))
+	row.add_child(VSeparator.new())
+	_playtest_button = _button("Playtest (F5)", _toggle_playtest, "Play the game right here (F5)")
+	_playtest_button.custom_minimum_size.x = 140
+	row.add_child(_playtest_button)
+	return bar
+
+
+func _build_left_panel() -> Control:
+	var panel := VBoxContainer.new()
+	panel.custom_minimum_size.x = 210
+	panel.add_child(_heading("Tools"))
+	var group := ButtonGroup.new()
+	for t in TOOLS:
+		var b := Button.new()
+		b.toggle_mode = true
+		b.button_group = group
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.text = TOOL_LABELS.get(t, ShooterBlocks.ENEMY_TYPES.get(t, {}).get("label", t))
+		if PixelSprites.SPRITES.has(t):
+			b.icon = PixelSprites.make_texture(t, 3)
+		b.button_pressed = t == "select"
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(func(): _canvas.tool = t)
+		panel.add_child(b)
+	_enemy_count = Label.new()
+	_enemy_count.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	panel.add_child(_enemy_count)
+	panel.add_child(HSeparator.new())
+	panel.add_child(_heading("Waves"))
+	_selection_label = Label.new()
+	_selection_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	_selection_label.autowrap_mode = TextServer.AUTOWRAP_WORD
+	panel.add_child(_selection_label)
+	_make_wave_button = _button("Make wave from selection", _make_wave, "Group the selected enemies into a new wave")
+	panel.add_child(_make_wave_button)
+	_unwave_button = _button("Take out of wave", _remove_from_wave, "The selected enemies no longer belong to a wave")
+	panel.add_child(_unwave_button)
+	_waves_box = VBoxContainer.new()
+	panel.add_child(_waves_box)
+	panel.add_child(HSeparator.new())
+	panel.add_child(_heading("Game"))
+	_title_edit = LineEdit.new()
+	_title_edit.placeholder_text = "Title"
+	_title_edit.max_length = 40
+	_title_edit.text_changed.connect(func(t):
+		document["manifest"]["title"] = t if not t.strip_edges().is_empty() else "Untitled"
+		_on_changed())
+	panel.add_child(_title_edit)
+	_settings["lives"] = _spin_setting(panel, "Lives", 1, 9, 1, func(v): document["definition"]["player"]["lives"] = int(v))
+	_settings["speed"] = _spin_setting(panel, "Ship speed", 40, 220, 5, func(v): document["definition"]["player"]["speed"] = int(v))
+	_settings["fire_cooldown"] = _spin_setting(panel, "Fire delay (ticks)", 2, 30, 1, func(v): document["definition"]["player"]["fire_cooldown"] = int(v))
+	_settings["level_length"] = _spin_setting(panel, "Level length", 320, 20000, 80, func(v): document["definition"]["field"]["level_length"] = int(v))
+	_settings["scroll_speed"] = _spin_setting(panel, "Scroll speed", 5, 200, 5, func(v): document["definition"]["field"]["scroll_speed"] = int(v))
+	var hint := Label.new()
+	hint.text = "Left click: place, select, drag\nShift+click: add to selection\nDrag on empty space: box select\nCtrl+A: select all enemies\nRight click: erase\nMouse wheel: scroll level\nDelete: remove selected"
+	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
+	hint.add_theme_font_size_override("font_size", 12)
+	panel.add_child(hint)
+	return panel
+
+
+func _build_right_panel() -> Control:
+	var panel := VBoxContainer.new()
+	panel.custom_minimum_size.x = 380
+	panel.add_child(_heading("Rules"))
+	var hint := Label.new()
+	hint.text = "Scoring and game rules, built from blocks."
+	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	panel.add_child(hint)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_rules_box = VBoxContainer.new()
+	_rules_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_rules_box)
+	panel.add_child(scroll)
+	panel.add_child(_button("+ Add rule", _add_rule, "Add a new rule"))
+	panel.add_child(HSeparator.new())
+	panel.add_child(_heading("Problems"))
+	_problems = Label.new()
+	_problems.autowrap_mode = TextServer.AUTOWRAP_WORD
+	_problems.custom_minimum_size.y = 60
+	panel.add_child(_problems)
+	return panel
+
+
+func _build_playtest_area() -> Control:
+	_playtest_area = VBoxContainer.new()
+	_playtest_area.visible = false
+	var row := HBoxContainer.new()
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_playtest_area.add_child(row)
+	_playtest_screen = TextureRect.new()
+	_playtest_screen.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_playtest_screen.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_playtest_screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_playtest_screen.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_playtest_screen.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	row.add_child(_playtest_screen)
+	var side := VBoxContainer.new()
+	side.custom_minimum_size.x = 230
+	row.add_child(side)
+	side.add_child(_heading("Playtest"))
+	_playtest_info = Label.new()
+	side.add_child(_playtest_info)
+	var restart := _button("Restart with latest edits", _restart_playtest, "Reload the design and play again (R)")
+	restart.focus_mode = Control.FOCUS_NONE
+	side.add_child(restart)
+	side.add_child(_heading("Events and rules"))
+	_playtest_log = ItemList.new()
+	_playtest_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_playtest_log.focus_mode = Control.FOCUS_NONE
+	_playtest_log.add_theme_font_size_override("font_size", 12)
+	side.add_child(_playtest_log)
+	return _playtest_area
+
+
+func _build_dialogs() -> void:
+	_open_dialog = AcceptDialog.new()
+	_open_dialog.title = "Open design"
+	_open_dialog.ok_button_text = "Open"
+	_open_list = ItemList.new()
+	_open_list.item_activated.connect(func(_i): _open_selected())
+	_open_dialog.add_child(_open_list)
+	_open_dialog.confirmed.connect(_open_selected)
+	add_child(_open_dialog)
+	_confirm = ConfirmationDialog.new()
+	_confirm.title = "Unsaved changes"
+	_confirm.dialog_text = "This design has unsaved changes. Discard them?"
+	_confirm.ok_button_text = "Discard"
+	add_child(_confirm)
+	_file_dialog = FileDialog.new()
+	_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_file_dialog.filters = PackedStringArray(["*.gwgame ; GameCrafters design"])
+	_file_dialog.file_selected.connect(_on_file_dialog_file)
+	add_child(_file_dialog)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	if event.keycode == KEY_F5:
+		_toggle_playtest()
+	elif event.keycode == KEY_S and event.ctrl_pressed:
+		_save()
+	elif event.keycode == KEY_R and _runtime:
+		_restart_playtest()
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+# --- Small helpers --------------------------------------------------------------
+
+func _button(text: String, on_press: Callable, tip: String = "") -> Button:
+	var b := Button.new()
+	b.text = text
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(on_press)
+	return b
+
+
+func _heading(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", 15)
+	l.add_theme_color_override("font_color", Color("5fd3f3"))
+	return l
+
+
+func _margin(child: Control, m: int) -> MarginContainer:
+	var c := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		c.add_theme_constant_override("margin_" + side, m)
+	c.add_child(child)
+	return c
+
+
+func _spin_setting(panel: Control, label: String, lo: float, hi: float, step: float, apply: Callable) -> SpinBox:
+	var row := HBoxContainer.new()
+	var l := Label.new()
+	l.text = label
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	var spin := SpinBox.new()
+	spin.min_value = lo
+	spin.max_value = hi
+	spin.step = step
+	spin.custom_minimum_size.x = 90
+	spin.value_changed.connect(func(v):
+		apply.call(v)
+		_on_changed())
+	row.add_child(spin)
+	panel.add_child(row)
+	return spin

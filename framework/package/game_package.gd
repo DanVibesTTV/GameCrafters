@@ -1,0 +1,136 @@
+class_name GamePackage
+extends RefCounted
+## A game package: one file (working extension .gwgame) holding the manifest and
+## the game definition (logic rules included). Assets and a thumbnail join it
+## later. A package needs only the shared runtime of its genre to play.
+##
+## On disk a package is a zip archive:
+##   manifest.json    - format version, game id, genre, versions, features, player modes
+##   definition.json  - the genre's game definition
+##
+## The document used in memory is:
+##   { "format_version": int, "manifest": {...}, "definition": {...} }
+
+const EXTENSION := "gwgame"
+const FORMAT_ID := "gamecrafters.game"
+const MANIFEST_FILE := "manifest.json"
+const DEFINITION_FILE := "definition.json"
+
+## Manifest keys every package must have, with their expected type.
+const MANIFEST_SCHEMA := {
+	"game_id": TYPE_STRING,
+	"title": TYPE_STRING,
+	"genre": TYPE_STRING,
+	"game_version": TYPE_STRING,
+	"min_runtime_version": TYPE_STRING,
+	"required_features": TYPE_ARRAY,
+	"player_modes": TYPE_ARRAY,
+}
+
+
+static func new_manifest(genre: String, title: String) -> Dictionary:
+	return {
+		"format": FORMAT_ID,
+		"game_id": _new_game_id(),
+		"title": title,
+		"genre": genre,
+		"game_version": "0.1.0",
+		"min_runtime_version": "0.1.0",
+		"required_features": [],
+		"player_modes": ["solo"],
+	}
+
+
+static func validate_manifest(manifest: Dictionary) -> PackedStringArray:
+	var errors := PackedStringArray()
+	for key in MANIFEST_SCHEMA:
+		if not manifest.has(key):
+			errors.append("Manifest is missing \"%s\"." % key)
+		elif typeof(manifest[key]) != MANIFEST_SCHEMA[key]:
+			errors.append("Manifest field \"%s\" has the wrong type." % key)
+	return errors
+
+
+## Serializes a document to package bytes (a zip archive).
+static func to_bytes(document: Dictionary) -> PackedByteArray:
+	var manifest: Dictionary = document.get("manifest", {}).duplicate()
+	manifest["format_version"] = document.get("format_version", 0)
+	var path := "user://.package_tmp.%s" % EXTENSION
+	var zip := ZIPPacker.new()
+	if zip.open(path) != OK:
+		push_error("GamePackage: cannot write temporary package.")
+		return PackedByteArray()
+	_zip_write(zip, MANIFEST_FILE, JSON.stringify(manifest, "\t"))
+	_zip_write(zip, DEFINITION_FILE, JSON.stringify(document.get("definition", {}), "\t"))
+	zip.close()
+	var bytes := FileAccess.get_file_as_bytes(path)
+	DirAccess.remove_absolute(path)
+	return bytes
+
+
+## Parses package bytes into an (unmigrated) document. Errors go to [param errors].
+static func from_bytes(bytes: PackedByteArray, errors: PackedStringArray) -> Dictionary:
+	var path := "user://.package_tmp_read.%s" % EXTENSION
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		errors.append("Cannot read the package.")
+		return {}
+	f.store_buffer(bytes)
+	f.close()
+	var doc := read_file(path, errors)
+	DirAccess.remove_absolute(path)
+	return doc
+
+
+static func write_file(path: String, document: Dictionary) -> Error:
+	var bytes := to_bytes(document)
+	if bytes.is_empty():
+		return ERR_CANT_CREATE
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return FileAccess.get_open_error()
+	f.store_buffer(bytes)
+	f.close()
+	return OK
+
+
+## Reads a package file into an (unmigrated) document. Errors go to [param errors].
+static func read_file(path: String, errors: PackedStringArray) -> Dictionary:
+	var zip := ZIPReader.new()
+	if zip.open(path) != OK:
+		errors.append("The file is not a GameCrafters package.")
+		return {}
+	var files := zip.get_files()
+	for required in [MANIFEST_FILE, DEFINITION_FILE]:
+		if not files.has(required):
+			errors.append("The package is missing %s." % required)
+	if not errors.is_empty():
+		zip.close()
+		return {}
+	var manifest = JSON.parse_string(zip.read_file(MANIFEST_FILE).get_string_from_utf8())
+	var definition = JSON.parse_string(zip.read_file(DEFINITION_FILE).get_string_from_utf8())
+	zip.close()
+	if typeof(manifest) != TYPE_DICTIONARY:
+		errors.append("manifest.json is not valid JSON.")
+		return {}
+	if typeof(definition) != TYPE_DICTIONARY:
+		errors.append("definition.json is not valid JSON.")
+		return {}
+	if manifest.get("format", "") != FORMAT_ID:
+		errors.append("The manifest is not a GameCrafters game manifest.")
+		return {}
+	var version = manifest.get("format_version", null)
+	manifest.erase("format_version")
+	return {"format_version": version, "manifest": manifest, "definition": definition}
+
+
+static func _zip_write(zip: ZIPPacker, name: String, text: String) -> void:
+	zip.start_file(name)
+	zip.write_file(text.to_utf8_buffer())
+	zip.close_file()
+
+
+static func _new_game_id() -> String:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	return "game-%08x%08x" % [rng.randi(), Time.get_unix_time_from_system()]
