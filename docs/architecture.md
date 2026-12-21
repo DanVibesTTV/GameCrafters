@@ -49,10 +49,10 @@ enemy_destroyed:
 ## Versioned format
 
 ```
-{ "format_version": 3,
+{ "format_version": 7,
   "manifest": { "format": "gamecrafters.game", "game_id", "title", "genre": "arcade.shooter",
                 "game_version", "min_runtime_version", "required_features", "player_modes" },
-  "definition": { "seed", "field", "player", "enemies", "waves", "rules" } }
+  "definition": { "seed", "field", "player", "enemies", "waves", "blocks", "rules" } }
 ```
 
 Each enemy can name a wave by id (`"wave": "wave-1"`). A wave is "destroyed" when all of its enemies are gone and none escaped. It "escapes" when its last enemy is gone and at least one escaped. Validation reports enemies and rule blocks that point to a wave that no longer exists.
@@ -88,6 +88,18 @@ A game names its song in `definition.music` (`{"song": id, "start_section": name
 A boss is an enemy type with `"boss": true` in `ShooterBlocks.ENEMY_TYPES`. Its default path, `strafe`, brings it down to the top fifth of the screen and sways it from side to side, so it never escapes and the level cannot finish until it is destroyed. Damage goes through `ShooterSim._damage()`, which sends "Boss phase begins" (`boss_phase`, with `phase` 2 or 3) as health crosses `BOSS_PHASES`, in order, even when one hit crosses both. "Boss fires", "Set boss attack" and "Set boss speed" act on every boss on screen. `ShooterView` draws one health bar per boss.
 
 Waves also got `shot_speed` (percent of `ENEMY_BULLET_SPEED`). The v5 to v6 migration gives older waves 100.
+
+## Terrain blocks (format 7)
+
+`definition.blocks` lists the blocks: `{"type": "steel" | "brick" | "spikes", "x", "at"}`, where `x` and `at` are the left and lower edge on a 16-pixel grid. `ShooterBlocks.BLOCK_TYPES` says how many hits break a type and whether it hurts. `ShooterSim.blocks` keeps the standing blocks in a dictionary keyed by grid cell, so every check only looks at the few cells near a body. Blocks scroll exactly with `distance`.
+
+- **Ship:** each tick, blocks that scrolled into the ship push it down, then it moves sideways and up or down and stops at the first block. If the push would take it past the bottom of the screen, it is crushed: it loses a life even with a shield, and restarts at the nearest free square, preferably one with open space above.
+- **Shots:** blocks stop them all. Shots fired from inside a block (by an enemy flying through) leave it first.
+- **Enemies:** the wave setting `terrain` is `blocked` (default) or `pass`. Bosses always pass. Once the scroll has stopped at the level end, blocks no longer stop enemies, so an enemy behind a wall cannot keep the level from ending.
+- **Waiting waves:** with `wait_at` above 0, a wave's enemies hold their place on the map, without shooting, until the ship passes that distance. A `gap` then lets them go one by one. `on_cue` waves ignore `wait_at`; to send one at a distance, use "Ship has passed distance" under "Every second".
+- **Hints:** `ArcadeFormat.blocked_at` flood-fills the level row by row and reports where steel and spikes close the whole path. The design still plays, so it is a hint and not an error.
+
+The v6 to v7 migration adds an empty block list and the default wave settings, so older designs play exactly as before.
 
 ## Teasers
 

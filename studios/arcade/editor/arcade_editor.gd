@@ -7,7 +7,12 @@ extends Control
 ## same [ShooterRuntime] a standalone export or a café cabinet uses.
 
 const DESIGNS_DIR := "user://designs"
-const TOOLS := ["select", "player", "grunt", "zigzag", "diver", "tank", "boss", "erase"]
+const TOOLS := ["select", "player", "grunt", "zigzag", "diver", "tank", "boss", "steel", "brick", "spikes", "erase"]
+const TOOL_TIPS := {
+	"steel": "Stops the ship and shots. The ship is crushed if a block pins it to the bottom of the screen. Drag to paint.",
+	"brick": "Like steel, but the player's weapons break it. Drag to paint.",
+	"spikes": "Like steel, but touching it costs a life. Drag to paint.",
+}
 const TOOL_LABELS := {"select": "Select / move", "player": "Player ship", "erase": "Erase"}
 
 var document: Dictionary
@@ -85,6 +90,11 @@ func _new_document() -> void:
 	def["rules"].append({"event": ShooterBlocks.EVENT_ENEMY_DESTROYED,
 		"condition": {"block": "enemy_type_is", "params": {"type": "tank"}},
 		"actions": [{"block": "fire_bullets", "params": {"pattern": "ring8", "speed": 90}}]})
+	# A wall across the level: steel at the sides with spikes at its ends, and
+	# bricks in the middle to shoot a way through.
+	for col in 15:
+		var type := "brick" if col >= 5 and col <= 9 else ("spikes" if col in [4, 10] else "steel")
+		def["blocks"].append({"type": type, "x": col * ShooterBlocks.BLOCK_SIZE, "at": 1312})
 	MusicPanel.apply_default(document)
 	_load_into_ui("New design")
 	dirty = false
@@ -113,7 +123,7 @@ func _on_changed(mark_dirty: bool = true) -> void:
 	if mark_dirty:
 		dirty = true
 	_refresh_title()
-	_enemy_count.text = "%d enemies placed" % document["definition"]["enemies"].size()
+	_enemy_count.text = "%d enemies, %d blocks placed" % [document["definition"]["enemies"].size(), document["definition"]["blocks"].size()]
 	_rebuild_waves()
 	_canvas_scroll.max_value = _canvas.max_view_bottom()
 	_canvas_scroll.set_value_no_signal(_canvas.max_view_bottom() - _canvas.view_bottom)
@@ -229,7 +239,14 @@ static func _is_editable(doc: Dictionary) -> bool:
 	if typeof(def) != TYPE_DICTIONARY:
 		return false
 	return typeof(def.get("field")) == TYPE_DICTIONARY and typeof(def.get("player")) == TYPE_DICTIONARY \
-		and typeof(def.get("enemies")) == TYPE_ARRAY and typeof(def.get("rules")) == TYPE_ARRAY
+		and typeof(def.get("enemies")) == TYPE_ARRAY and typeof(def.get("rules")) == TYPE_ARRAY \
+		and typeof(def.get("blocks")) == TYPE_ARRAY and def["blocks"].all(_is_block)
+
+
+## The level map can only show blocks it knows.
+static func _is_block(b) -> bool:
+	return typeof(b) == TYPE_DICTIONARY and ShooterBlocks.BLOCK_TYPES.has(b.get("type", "")) \
+		and typeof(b.get("x")) in [TYPE_INT, TYPE_FLOAT] and typeof(b.get("at")) in [TYPE_INT, TYPE_FLOAT]
 
 
 func _export() -> void:
@@ -533,6 +550,7 @@ func _wave_settings(wave: Dictionary) -> Control:
 		grid.add_child(pick)
 	pick_row.call("Path", "path", ShooterBlocks.PATHS, "How this wave's enemies move")
 	pick_row.call("Shots", "fire", ShooterBlocks.FIRE_PATTERNS, "How this wave's enemies shoot")
+	pick_row.call("Blocks", "terrain", ShooterBlocks.TERRAIN_MODES, "Whether steel, brick and spike blocks stop this wave's enemies. Bosses always fly through.")
 	var spin_row := func(label: String, key: String, lo: float, hi: float, step: float, tip: String):
 		var l := Label.new()
 		l.text = label
@@ -550,6 +568,8 @@ func _wave_settings(wave: Dictionary) -> Control:
 	spin_row.call("Speed %", "speed", 25, 300, 5, "Movement speed compared with the enemy type's normal speed")
 	spin_row.call("Shot speed %", "shot_speed", 50, 250, 5, "How fast this wave's shots fly, compared with normal")
 	spin_row.call("Gap (s)", "gap", 0, 10, 0.1, "Seconds between enemies entering one by one (0 = all as placed)")
+	spin_row.call("Wait until", "wait_at", 0, document["definition"]["field"]["level_length"], 16,
+		"The enemies hold their place on the map until the ship passes this distance (0 = do not wait). Not used by waves that wait for \"Send wave\".")
 	var cue := CheckBox.new()
 	cue.text = "Wait for \"Send wave\""
 	cue.tooltip_text = "This wave stays off screen until a rule uses the \"Send wave\" block on it"
@@ -671,6 +691,12 @@ func _build_left_panel() -> Control:
 		b.text = TOOL_LABELS.get(t, ShooterBlocks.ENEMY_TYPES.get(t, {}).get("label", t))
 		if PixelSprites.SPRITES.has(t):
 			b.icon = PixelSprites.make_texture(t, 3)
+		elif ShooterBlocks.BLOCK_TYPES.has(t):
+			b.text = ShooterBlocks.BLOCK_TYPES[t]["label"]
+			var icon := BlockTiles.image(t)
+			icon.resize(24, 24, Image.INTERPOLATE_NEAREST)
+			b.icon = ImageTexture.create_from_image(icon)
+		b.tooltip_text = TOOL_TIPS.get(t, "")
 		b.button_pressed = t == "select"
 		b.focus_mode = Control.FOCUS_NONE
 		b.pressed.connect(func(): _canvas.tool = t)
@@ -725,7 +751,7 @@ func _build_left_panel() -> Control:
 		_on_changed())
 	panel.add_child(_music_panel)
 	var hint := Label.new()
-	hint.text = "Left click: place, select, drag\nShift+click: add to selection\nDrag on empty space: box select\nCtrl+A: select all enemies\nRight click: erase\nMouse wheel: scroll level\nDelete: remove selected"
+	hint.text = "Left click: place, select, drag\nShift+click: add to selection\nDrag with a block tool: paint blocks\nDrag on empty space: box select\nCtrl+A: select all enemies\nRight click: erase\nMouse wheel: scroll level\nDelete: remove selected"
 	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
 	hint.add_theme_font_size_override("font_size", 12)
 	panel.add_child(hint)
