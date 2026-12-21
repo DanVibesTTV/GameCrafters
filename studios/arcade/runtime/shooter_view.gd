@@ -39,6 +39,13 @@ func on_event(event: GameEvent) -> void:
 					"pos": event.data["pos"], "vel": Vector2.from_angle(angle) * randf_range(20, 70),
 					"life": randi_range(12, 30), "color": [Color("ffd166"), Color("ef476f"), Color.WHITE].pick_random(),
 				})
+		&"block_destroyed":
+			for i in 10:
+				_particles.append({
+					"pos": event.data["pos"] + Vector2(randf_range(-6, 6), randf_range(-6, 6)),
+					"vel": Vector2(randf_range(-35, 35), randf_range(-30, 45)),
+					"life": randi_range(12, 26), "color": BlockTiles.COLORS["brick"].lightened(randf() * 0.4),
+				})
 		&"score_changed":
 			if event.data.get("amount", 0) != 0:
 				_floaters.append({"pos": event.data.get("pos", Vector2(120, 160)), "text": "%+d" % event.data["amount"], "life": 40})
@@ -78,6 +85,22 @@ func advance_effects() -> void:
 	queue_redraw()
 
 
+## Draws the blocks in the rows that are on screen.
+func _draw_blocks() -> void:
+	if sim.blocks.is_empty():
+		return
+	var size := ShooterBlocks.BLOCK_SIZE
+	for row in range(floori(sim.distance / size), ceili((sim.distance + 320.0) / size)):
+		var y := floorf(sim.distance + 320.0 - (row + 1) * size)
+		for col in 240 / size:
+			var b = sim.blocks.get(Vector2i(col, row))
+			if b == null:
+				continue
+			var hits: int = maxi(0, int(ShooterBlocks.BLOCK_TYPES[b["type"]]["hp"]) - int(b["hp"]))
+			var flash: bool = hits > 0 and sim.tick - int(b["hit"]) < 3
+			draw_texture(BlockTiles.texture(b["type"], hits), Vector2(col * size, y), Color(1.6, 1.6, 1.6) if flash else Color.WHITE)
+
+
 func _draw() -> void:
 	draw_rect(Rect2(0, 0, 240, 320), Color("0b0d1f"))
 	if sim == null:
@@ -85,6 +108,7 @@ func _draw() -> void:
 	for s in _stars:
 		var y := fposmod(s.y + sim.distance * s.z * 1.5, 320.0)
 		draw_rect(Rect2(floorf(s.x), floorf(y), 1, 1), Color(1, 1, 1, s.z * 0.8))
+	_draw_blocks()
 	for b in sim.player_bullets:
 		draw_rect(Rect2(b["pos"].x - 0.5, b["pos"].y - 3, 1, 4), Color("fff3b0"))
 	for pk in sim.pickups:

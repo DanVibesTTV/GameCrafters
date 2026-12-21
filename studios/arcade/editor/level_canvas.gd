@@ -2,15 +2,15 @@ class_name LevelCanvas
 extends Control
 ## The level map in the arcade editor. Shows the whole scrolling level as a
 ## vertical strip (start at the bottom), and lets the player place, move and
-## erase the player ship and enemies.
+## erase the player ship and enemies, and paint terrain blocks on a grid.
 ##
 ## Level coordinates: x in field pixels, "at" = distance from the level start.
 ## The first screen (at < field height) is the player's start area; enemies are
 ## placed above it and fly in from the top when the scroll reaches them.
 
 signal changed
-## The selected enemy indices changed.
-signal selection_changed(indices: Array)
+## The selected enemies or blocks changed (indices into the definition's lists).
+signal selection_changed(enemies: Array, blocks: Array)
 ## The visible part of the level moved (minimap jump).
 signal changed_view
 
@@ -19,21 +19,27 @@ const PICK_RADIUS := 10.0
 ## Outline colours for waves on the map, by wave order.
 const WAVE_COLORS := [Color("ffd166"), Color("06d6a0"), Color("ef476f"), Color("118ab2"), Color("c77dff"), Color("f78c6b")]
 
-## "select", "player", "erase" or an enemy type id.
+## "select", "player", "erase", an enemy type id or a terrain block id.
 var tool := "select"
 var definition: Dictionary
 ## Level distance shown at the bottom edge of the canvas.
 var view_bottom := 0.0
 ## Selected enemy indices.
 var selected: Array[int] = []
+## Selected terrain block indices.
+var selected_blocks: Array[int] = []
 
-enum Drag { NONE, PLAYER, GROUP, BOX }
+enum Drag { NONE, PLAYER, GROUP, BOX, BLOCKS }
 var _drag := Drag.NONE
 var _drag_start := Vector2.ZERO          # level coords where a group drag started
 var _drag_origins := {}                  # enemy index -> Vector2(x, at) at drag start
+var _drag_block_origins := {}            # block index -> Vector2(x, at) at drag start
+var _drag_taken := {}                    # places of the blocks that are not dragged
+var _drag_offset := Vector2.ZERO         # how far the group has been moved
 var _box_from := Vector2.ZERO            # screen coords of a selection rectangle
 var _box_to := Vector2.ZERO
 var _box_additive := false
+var _paint_from := Vector2.ZERO          # level coords of the last painted point
 var _font: Font
 
 
@@ -42,12 +48,14 @@ func _ready() -> void:
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	focus_mode = Control.FOCUS_CLICK
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	resized.connect(queue_redraw)
 
 
 func set_definition(def: Dictionary) -> void:
 	definition = def
 	selected.clear()
+	selected_blocks.clear()
 	view_bottom = 0.0
 	queue_redraw()
 
@@ -81,26 +89,42 @@ func scroll_by(amount: float) -> void:
 func select_enemies(indices: Array, scroll_to := true) -> void:
 	_set_selection(indices)
 	if scroll_to and not indices.is_empty():
-		var lo := INF
-		var hi := -INF
-		for i in indices:
-			lo = minf(lo, float(definition["enemies"][i]["at"]))
-			hi = maxf(hi, float(definition["enemies"][i]["at"]))
-		view_bottom = clampf((lo + hi) / 2.0 - visible_length() / 2.0, 0.0, max_view_bottom())
-		changed_view.emit()
-		queue_redraw()
+		_scroll_to(definition["enemies"], indices)
+
+
+## Selects the given terrain blocks (for example a whole section) and scrolls to them.
+func select_blocks(indices: Array) -> void:
+	_set_selection([], indices)
+	if not indices.is_empty():
+		_scroll_to(definition["blocks"], indices)
+
+
+func _scroll_to(items: Array, indices: Array) -> void:
+	var lo := INF
+	var hi := -INF
+	for i in indices:
+		lo = minf(lo, float(items[i]["at"]))
+		hi = maxf(hi, float(items[i]["at"]))
+	view_bottom = clampf((lo + hi) / 2.0 - visible_length() / 2.0, 0.0, max_view_bottom())
+	changed_view.emit()
+	queue_redraw()
 
 
 func delete_selected() -> void:
-	if selected.is_empty():
+	if selected.is_empty() and selected_blocks.is_empty():
 		return
-	var order := selected.duplicate()
+	_remove_all(definition["enemies"], selected)
+	_remove_all(definition["blocks"], selected_blocks)
+	_set_selection([])
+	changed.emit()
+
+
+static func _remove_all(items: Array, indices: Array) -> void:
+	var order := indices.duplicate()
 	order.sort()
 	order.reverse()
 	for i in order:
-		definition["enemies"].remove_at(i)
-	_set_selection([])
-	changed.emit()
+		items.remove_at(i)
 
 
 # --- Coordinates ----------------------------------------------------------------
@@ -149,11 +173,11 @@ func _gui_input(event: InputEvent) -> void:
 		_on_drag(event.position)
 		accept_event()
 	elif event is InputEventKey and event.pressed and (event.keycode == KEY_DELETE or event.keycode == KEY_BACKSPACE):
-		if not selected.is_empty():
+		if not selected.is_empty() or not selected_blocks.is_empty():
 			delete_selected()
 			accept_event()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_A and event.ctrl_pressed:
-		_set_selection(range(definition["enemies"].size()))
+		_set_selection(range(definition["enemies"].size()), range(definition["blocks"].size()))
 		accept_event()
 
 
@@ -162,18 +186,18 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 	match tool:
 		"select":
 			var hit := _pick(p)
+			var block := _pick_block(p) if hit == -2 else -1
 			if hit == -1 and not shift:
 				_drag = Drag.PLAYER
 			elif hit >= 0 and shift:
-				var sel := selected.duplicate()
-				if hit in sel:
-					sel.erase(hit)
-				else:
-					sel.append(hit)
-				_set_selection(sel)
-			elif hit >= 0:
-				if not hit in selected:
+				_set_selection(_toggled(selected, hit), selected_blocks)
+			elif block >= 0 and shift:
+				_set_selection(selected, _toggled(selected_blocks, block))
+			elif hit >= 0 or block >= 0:
+				if hit >= 0 and not hit in selected:
 					_set_selection([hit])
+				elif block >= 0 and not block in selected_blocks:
+					_set_selection([], [block])
 				_start_group_drag(p)
 			else:
 				_drag = Drag.BOX
@@ -184,8 +208,16 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 			_drag = Drag.PLAYER
 			_on_drag(screen_pos)
 		"erase":
-			_erase_at(p)
+			if not _erase_at(p):
+				_drag = Drag.BLOCKS
+				_paint_from = p
 		_:
+			if ShooterBlocks.BLOCK_TYPES.has(tool):
+				_set_selection([])
+				_drag = Drag.BLOCKS
+				_paint_from = p
+				_on_drag(screen_pos)
+				return
 			if not ShooterBlocks.ENEMY_TYPES.has(tool):
 				return
 			var pos := _clamp_enemy(p)
@@ -195,12 +227,69 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 			changed.emit()
 
 
+static func _toggled(indices: Array, i: int) -> Array:
+	var out := indices.duplicate()
+	if i in out:
+		out.erase(i)
+	else:
+		out.append(i)
+	return out
+
+
 func _start_group_drag(p: Vector2) -> void:
 	_drag = Drag.GROUP
 	_drag_start = p
 	_drag_origins.clear()
 	for i in selected:
 		_drag_origins[i] = Vector2(definition["enemies"][i]["x"], definition["enemies"][i]["at"])
+	_drag_block_origins.clear()
+	_drag_taken.clear()
+	_drag_offset = Vector2.ZERO
+	if selected_blocks.is_empty():
+		return
+	for i in selected_blocks:
+		_drag_block_origins[i] = Vector2(definition["blocks"][i]["x"], definition["blocks"][i]["at"])
+	for i in definition["blocks"].size():
+		if not _drag_block_origins.has(i):
+			_drag_taken[Vector2i(int(definition["blocks"][i]["x"]), int(definition["blocks"][i]["at"]))] = true
+
+
+## Moves the selected enemies and blocks together. With blocks in the
+## selection the whole group moves in block steps, so it keeps its shape.
+func _drag_group(p: Vector2) -> void:
+	if _drag_origins.is_empty() and _drag_block_origins.is_empty():
+		return
+	# Clamp the move for the whole group, so a formation keeps its shape at the edges.
+	var lo := Vector2(-INF, -INF)
+	var hi := Vector2(INF, INF)
+	for o in _drag_origins.values():
+		lo = lo.max(Vector2(8, ArcadeFormat.FIELD_HEIGHT) - o)
+		hi = hi.min(Vector2(ArcadeFormat.FIELD_WIDTH - 8, level_length()) - o)
+	var size := ShooterBlocks.BLOCK_SIZE
+	for o in _drag_block_origins.values():
+		lo = lo.max(-o)
+		hi = hi.min(Vector2(ArcadeFormat.FIELD_WIDTH - size, level_length() - size) - o)
+	var step := Vector2(SNAP, SNAP)
+	if not _drag_block_origins.is_empty():
+		step = Vector2(size, size)
+		lo = (lo / step).ceil() * step
+		hi = (hi / step).floor() * step
+	var d := (p - _drag_start).snapped(step)
+	d = Vector2(clampf(d.x, lo.x, hi.x), clampf(d.y, lo.y, hi.y))
+	if d == _drag_offset:
+		return
+	# Two blocks cannot share a place: the group waits until the way is free.
+	for o in _drag_block_origins.values():
+		if _drag_taken.has(Vector2i(o + d)):
+			return
+	_drag_offset = d
+	for i in _drag_origins:
+		definition["enemies"][i]["x"] = int(_drag_origins[i].x + d.x)
+		definition["enemies"][i]["at"] = int(_drag_origins[i].y + d.y)
+	for i in _drag_block_origins:
+		definition["blocks"][i]["x"] = int(_drag_block_origins[i].x + d.x)
+		definition["blocks"][i]["at"] = int(_drag_block_origins[i].y + d.y)
+	changed.emit()
 
 
 func _on_drag(screen_pos: Vector2) -> void:
@@ -213,25 +302,50 @@ func _on_drag(screen_pos: Vector2) -> void:
 			player["y"] = int(ArcadeFormat.FIELD_HEIGHT - at)
 			changed.emit()
 		Drag.GROUP:
-			if _drag_origins.is_empty():
-				return
-			# Clamp the move for the whole group, so a formation keeps its shape at the edges.
-			var lo := Vector2(INF, INF)
-			var hi := Vector2(-INF, -INF)
-			for o in _drag_origins.values():
-				lo = lo.min(o)
-				hi = hi.max(o)
-			var d := (p - _drag_start).snapped(Vector2(SNAP, SNAP))
-			d.x = clampf(d.x, 8 - lo.x, ArcadeFormat.FIELD_WIDTH - 8 - hi.x)
-			d.y = clampf(d.y, ArcadeFormat.FIELD_HEIGHT - lo.y, level_length() - hi.y)
-			for i in _drag_origins:
-				var o: Vector2 = _drag_origins[i]
-				definition["enemies"][i]["x"] = int(o.x + d.x)
-				definition["enemies"][i]["at"] = int(o.y + d.y)
-			changed.emit()
+			_drag_group(p)
 		Drag.BOX:
 			_box_to = screen_pos
+		Drag.BLOCKS:
+			_paint_blocks(p)
 	queue_redraw()
+
+
+## Paints blocks (or erases them, with the erase tool) from the last point to
+## [param to], so a fast drag leaves no holes.
+func _paint_blocks(to: Vector2) -> void:
+	var steps := maxi(1, ceili(_paint_from.distance_to(to) / (ShooterBlocks.BLOCK_SIZE / 2.0)))
+	var any := false
+	for i in steps + 1:
+		if _set_block(_paint_from.lerp(to, float(i) / steps), "" if tool == "erase" else tool):
+			any = true
+	_paint_from = to
+	if any:
+		changed.emit()
+
+
+## Puts a block on the grid square at [param p] ("" removes it). Returns true
+## if anything changed.
+func _set_block(p: Vector2, type: String) -> bool:
+	var size := ShooterBlocks.BLOCK_SIZE
+	var x := floori(p.x / size) * size
+	var at := floori(p.y / size) * size
+	if x < 0 or x >= ArcadeFormat.FIELD_WIDTH or at < 0 or at >= level_length():
+		return false
+	var blocks: Array = definition["blocks"]
+	for i in blocks.size():
+		if int(blocks[i]["x"]) == x and int(blocks[i]["at"]) == at:
+			if type == blocks[i]["type"]:
+				return false
+			if type == "":
+				blocks.remove_at(i)
+				_set_selection([])
+			else:
+				blocks[i]["type"] = type
+			return true
+	if type == "" or blocks.size() >= ArcadeFormat.MAX_BLOCKS:
+		return false
+	blocks.append({"type": type, "x": x, "at": at})
+	return true
 
 
 func _finish_box() -> void:
@@ -241,7 +355,13 @@ func _finish_box() -> void:
 	for i in enemies.size():
 		if r.has_point(level_to_screen(enemies[i]["x"], enemies[i]["at"])) and not i in sel:
 			sel.append(i)
-	_set_selection(sel)
+	var block_sel: Array = selected_blocks.duplicate() if _box_additive else []
+	var blocks: Array = definition["blocks"]
+	var half := ShooterBlocks.BLOCK_SIZE / 2.0
+	for i in blocks.size():
+		if r.has_point(level_to_screen(blocks[i]["x"] + half, blocks[i]["at"] + half)) and not i in block_sel:
+			block_sel.append(i)
+	_set_selection(sel, block_sel)
 
 
 func _clamp_enemy(p: Vector2) -> Vector2:
@@ -265,17 +385,33 @@ func _pick(p: Vector2) -> int:
 	return best
 
 
-func _erase_at(p: Vector2) -> void:
+## Index of the block at [param p], or -1.
+func _pick_block(p: Vector2) -> int:
+	var blocks: Array = definition["blocks"]
+	for i in blocks.size():
+		if Rect2(blocks[i]["x"], blocks[i]["at"], ShooterBlocks.BLOCK_SIZE, ShooterBlocks.BLOCK_SIZE).has_point(p):
+			return i
+	return -1
+
+
+## Erases the enemy at [param p], or else the block there. Returns true if it
+## was an enemy.
+func _erase_at(p: Vector2) -> bool:
 	var i := _pick(p)
 	if i >= 0:
 		definition["enemies"].remove_at(i)
 		_set_selection([])
 		changed.emit()
+		return true
+	if _set_block(p, ""):
+		changed.emit()
+	return false
 
 
-func _set_selection(indices: Array) -> void:
+func _set_selection(indices: Array, block_indices: Array = []) -> void:
 	selected.assign(indices)
-	selection_changed.emit(selected.duplicate())
+	selected_blocks.assign(block_indices)
+	selection_changed.emit(selected.duplicate(), selected_blocks.duplicate())
 	queue_redraw()
 
 
@@ -300,6 +436,11 @@ func _draw_minimap() -> void:
 		return
 	draw_rect(r, Color("0b0d1f"))
 	var k := r.size.y / maxf(level_length(), 1.0)
+	var block := Vector2(r.size.x / ArcadeFormat.FIELD_WIDTH, k) * ShooterBlocks.BLOCK_SIZE
+	for b in definition["blocks"]:
+		var corner := Vector2(r.position.x + float(b["x"]) / ArcadeFormat.FIELD_WIDTH * r.size.x, r.end.y - float(b["at"]) * k - block.y)
+		if corner.y >= r.position.y - block.y:
+			draw_rect(Rect2(corner, block.max(Vector2.ONE)), Color(BlockTiles.COLORS[b["type"]], 0.8))
 	for e in definition["enemies"]:
 		var p := Vector2(r.position.x + float(e["x"]) / ArcadeFormat.FIELD_WIDTH * r.size.x, r.end.y - float(e["at"]) * k)
 		draw_rect(Rect2(p - Vector2(1, 1), Vector2(3, 3)), PixelSprites.COLORS.get(e["type"], Color.WHITE))
@@ -327,6 +468,7 @@ func _draw_waves() -> void:
 		if first or box.end.y < 0 or box.position.y > size.y:
 			continue
 		var c: Color = WAVE_COLORS[w % WAVE_COLORS.size()]
+		_draw_wait_line(waves[w], c)
 		box = box.grow(3)
 		draw_rect(box, Color(c, 0.08))
 		draw_rect(box, Color(c, 0.8), false, 1.0)
@@ -336,6 +478,46 @@ func _draw_waves() -> void:
 		elif waves[w].get("path", "default") != "default":
 			label += "  · " + ShooterBlocks.value_label(waves[w]["path"])
 		draw_string(_font, box.position + Vector2(2, -4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, c)
+
+
+## Marks the distance the ship has to pass before a waiting wave moves.
+func _draw_wait_line(wave: Dictionary, c: Color) -> void:
+	var wait_until := ArcadeFormat.wait_distance(definition, wave)
+	if wait_until <= 0:
+		return
+	var from := level_to_screen(0, wait_until)
+	draw_dashed_line(from, from + Vector2(ArcadeFormat.FIELD_WIDTH * pixel_scale(), 0), Color(c, 0.9), 2.0, 8.0)
+	draw_string(_font, from + Vector2(4, -4), "%s: waits until the ship is here" % wave["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, c)
+
+
+static func section_color(i: int) -> Color:
+	return WAVE_COLORS[(i + 3) % WAVE_COLORS.size()].lightened(0.25)
+
+
+func _draw_blocks() -> void:
+	var tile := Vector2.ONE * ShooterBlocks.BLOCK_SIZE * pixel_scale()
+	var boxes := {}  # section id -> outline around its blocks
+	for b in definition["blocks"]:
+		if float(b["at"]) >= level_length():
+			continue
+		var r := Rect2(level_to_screen(b["x"], b["at"]) - Vector2(0, tile.y), tile)
+		if b.has("section"):
+			boxes[b["section"]] = boxes[b["section"]].merge(r) if boxes.has(b["section"]) else r
+		if r.end.y > 0 and r.position.y < size.y:
+			draw_texture_rect(BlockTiles.texture(b["type"]), r, false)
+	for i in selected_blocks:
+		var b: Dictionary = definition["blocks"][i]
+		var r := Rect2(level_to_screen(b["x"], b["at"]) - Vector2(0, tile.y), tile)
+		draw_rect(r, Color(1, 1, 1, 0.25))
+		draw_rect(r.grow(-1), Color.WHITE, false, 2.0)
+	var sections: Array = definition["sections"]
+	for i in sections.size():
+		if not boxes.has(sections[i]["id"]):
+			continue
+		var box: Rect2 = boxes[sections[i]["id"]].grow(3)
+		var c := section_color(i)
+		draw_rect(box, c, false, 2.0)
+		draw_string(_font, Vector2(box.position.x + 2, box.end.y + 12), "Section: %s" % sections[i]["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, c)
 
 
 # --- Drawing --------------------------------------------------------------------
@@ -366,6 +548,7 @@ func _draw() -> void:
 		draw_line(Vector2(ox, end_y), Vector2(ox + fw, end_y), Color("ffd166"), 2.0)
 		draw_string(_font, Vector2(ox + 4, end_y + 14), "LEVEL END", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("ffd166"))
 	draw_rect(Rect2(ox, 0, fw, size.y), Color(1, 1, 1, 0.25), false, 1.0)
+	_draw_blocks()
 	_draw_waves()
 	# Enemies.
 	var enemies: Array = definition["enemies"]

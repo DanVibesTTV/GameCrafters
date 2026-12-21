@@ -17,6 +17,8 @@ var library: BlockLibrary
 var index := 0
 ## The game's waves, for blocks with a "wave" setting.
 var waves: Array = []
+## The game's sections of terrain blocks. Set before setup().
+var block_sections: Array = []
 ## Section names of the game's song, for music blocks. Set before setup().
 var music_sections: Array = []
 
@@ -263,7 +265,7 @@ func _action_ui(actions: Array, i: int) -> void:
 func _new_block(id: String, spec: Dictionary) -> Dictionary:
 	var block := {"block": id}
 	if not spec.get("params", {}).is_empty():
-		block["params"] = _defaults(spec, waves)
+		block["params"] = _defaults(spec, waves, block_sections)
 	return block
 
 
@@ -308,7 +310,7 @@ func _small_button(text: String, tip: String) -> Button:
 	return b
 
 
-static func _defaults(spec: Dictionary, p_waves: Array = []) -> Dictionary:
+static func _defaults(spec: Dictionary, p_waves: Array = [], p_sections: Array = []) -> Dictionary:
 	var out := {}
 	var params: Dictionary = spec.get("params", {})
 	for name in params:
@@ -319,6 +321,7 @@ static func _defaults(spec: Dictionary, p_waves: Array = []) -> Dictionary:
 			"float": out[name] = float(p.get("default", clampf(1.0, float(p.get("min", 0)), float(p.get("max", 1)))))
 			"bool": out[name] = false
 			"wave": out[name] = p_waves[0]["id"] if not p_waves.is_empty() else ""
+			"block_section": out[name] = p_sections[0]["id"] if not p_sections.is_empty() else ""
 			_: out[name] = p.get("default", "counter" if name == "var" else "Nice!")
 	return out
 
@@ -330,7 +333,7 @@ func _build_params(container: Control, spec: Dictionary, block: Dictionary) -> v
 		block.erase("params")
 		return
 	if not block.has("params"):
-		block["params"] = _defaults(spec, waves)
+		block["params"] = _defaults(spec, waves, block_sections)
 	var values: Dictionary = block["params"]
 	for name in params:
 		var p: Dictionary = params[name]
@@ -346,17 +349,18 @@ func _build_params(container: Control, spec: Dictionary, block: Dictionary) -> v
 				pick.select(maxi(0, p["values"].find(values.get(name))))
 				pick.item_selected.connect(func(i): values[name] = p["values"][i]; changed.emit())
 				container.add_child(pick)
-			"wave":
+			"wave", "block_section":
+				var groups := waves if p["type"] == "wave" else block_sections
 				var pick := OptionButton.new()
 				var ids := []
-				for w in waves:
-					ids.append(w["id"])
-					pick.add_item(w["name"])
+				for g in groups:
+					ids.append(g["id"])
+					pick.add_item(g["name"])
 				if ids.is_empty():
-					pick.add_item("No waves yet")
+					pick.add_item("No waves yet" if p["type"] == "wave" else "No sections yet")
 					pick.disabled = true
 				else:
-					# A deleted wave shows as no choice; the problems panel says why.
+					# A deleted wave or section shows as no choice; the problems panel says why.
 					pick.select(ids.find(values.get(name)))
 				pick.item_selected.connect(func(i): values[name] = ids[i]; changed.emit())
 				container.add_child(pick)

@@ -14,20 +14,29 @@ extends RefCounted
 ##      blocks (Boss arrives, Boss phase begins, Boss phase is, A boss is on
 ##      screen, Boss fires, Set boss attack, Set boss speed). Waves get a
 ##      "shot_speed" (percent of the normal enemy shot speed).
+##   7  Terrain: the "blocks" list (steel, brick and spike blocks on a grid),
+##      the "Block destroyed" event and "Ship has passed distance" condition.
+##      Waves get "terrain" (stopped by blocks, or fly through them) and
+##      "wait_at" (hold position until the ship passes this distance).
+##   8  Sections: "sections" names groups of blocks, and a block can carry a
+##      "section" id. Rules get "Section passed", "Section is" and "Section
+##      was passed". Waves get "wait_section" (wait for a section to be passed).
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
 ## old migration once it has shipped.
 
 const GENRE := "arcade.shooter"
-const CURRENT_VERSION := 6
+const CURRENT_VERSION := 8
 const MAX_WAVES := 64
+const MAX_BLOCKS := 4000
+const MAX_SECTIONS := 64
 const FIELD_WIDTH := 240
 const FIELD_HEIGHT := 320
 
 
 static func migrations() -> Dictionary:
-	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6}
+	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8}
 
 
 static func new_document(title: String = "Untitled shooter") -> Dictionary:
@@ -45,6 +54,8 @@ static func default_definition() -> Dictionary:
 		"player": {"x": 120, "y": 290, "lives": 3, "speed": 100, "fire_cooldown": 8, "weapon": "single"},
 		"enemies": [],
 		"waves": [],
+		"blocks": [],
+		"sections": [],
 		"rules": default_rules(),
 		"music": no_music(),
 	}
@@ -136,7 +147,7 @@ static func validate_definition(definition) -> PackedStringArray:
 	if typeof(definition) != TYPE_DICTIONARY:
 		errors.append("The game definition is missing.")
 		return errors
-	for key in ["field", "player", "enemies", "waves", "rules"]:
+	for key in ["field", "player", "enemies", "waves", "blocks", "sections", "rules"]:
 		if not definition.has(key):
 			errors.append("The game definition is missing \"%s\"." % key)
 	if not errors.is_empty():
@@ -175,15 +186,32 @@ static func validate_definition(definition) -> PackedStringArray:
 			errors.append("Enemy %d has an unknown type." % (i + 1))
 		elif e.has("wave") and not wave_names.has(e["wave"]):
 			errors.append("Enemy %d belongs to a wave that no longer exists." % (i + 1))
+	var section_names := {}
+	var sections = definition["sections"]
+	if typeof(sections) != TYPE_ARRAY or sections.size() > MAX_SECTIONS:
+		errors.append("The section list is broken or has more than %d sections." % MAX_SECTIONS)
+		return errors
+	for s in sections:
+		if typeof(s) != TYPE_DICTIONARY or typeof(s.get("id")) != TYPE_STRING or typeof(s.get("name")) != TYPE_STRING:
+			errors.append("A section is broken.")
+			return errors
+		if section_names.has(s["id"]):
+			errors.append("Two sections share the id \"%s\"." % s["id"])
+		section_names[s["id"]] = s["name"]
+	for w in waves:
+		if w.get("wait_section", "") != "" and not section_names.has(w["wait_section"]):
+			errors.append("Wave \"%s\" waits for a section that no longer exists." % w["name"])
+	errors.append_array(_check_blocks(definition, section_names))
 	var compiled := BlockCompiler.new(ShooterBlocks.library()).compile(definition["rules"])
 	errors.append_array(compiled.errors)
 	if compiled.ok():
-		errors.append_array(_check_wave_refs(definition["rules"], wave_names))
+		errors.append_array(_check_group_refs(definition["rules"], {"wave": wave_names, "block_section": section_names}))
 	return errors
 
 
-## Rule blocks that name a wave must name one that exists.
-static func _check_wave_refs(rules: Array, wave_names: Dictionary) -> PackedStringArray:
+## Rule blocks that name a wave or a section must name one that exists.
+## [param names]: parameter type -> known ids.
+static func _check_group_refs(rules: Array, names: Dictionary) -> PackedStringArray:
 	var errors := PackedStringArray()
 	var lib := ShooterBlocks.library()
 	for i in rules.size():
@@ -197,8 +225,10 @@ static func _check_wave_refs(rules: Array, wave_names: Dictionary) -> PackedStri
 			var id: String = b.get("block", "")
 			var spec: Dictionary = lib.conditions.get(id, lib.actions.get(id, {}))
 			for pname in spec.get("params", {}):
-				if spec["params"][pname].get("type") == "wave" and not wave_names.has(b.get("params", {}).get(pname, "")):
-					errors.append("Rule %d names a wave that no longer exists. Pick another wave." % (i + 1))
+				var type: String = spec["params"][pname].get("type", "")
+				if names.has(type) and not names[type].has(b.get("params", {}).get(pname, "")):
+					var kind := "wave" if type == "wave" else "section"
+					errors.append("Rule %d names a %s that no longer exists. Pick another %s." % [i + 1, kind, kind])
 	return errors
 
 
@@ -218,13 +248,116 @@ static func _check_wave_settings(w: Dictionary) -> PackedStringArray:
 	var shot_speed = w.get("shot_speed", 100)
 	if not typeof(shot_speed) in [TYPE_INT, TYPE_FLOAT] or shot_speed < 50 or shot_speed > 250:
 		errors.append("Wave \"%s\" shot speed must be between 50%% and 250%%." % name)
+	if not w.get("terrain", "blocked") in ShooterBlocks.TERRAIN_MODES:
+		errors.append("Wave \"%s\" has an unknown setting for blocks." % name)
+	var wait_at = w.get("wait_at", 0)
+	if not typeof(wait_at) in [TYPE_INT, TYPE_FLOAT] or wait_at < 0:
+		errors.append("Wave \"%s\" must wait for a distance of 0 or more." % name)
 	if typeof(w.get("on_cue", false)) != TYPE_BOOL:
 		errors.append("Wave \"%s\" has a broken \"on cue\" setting." % name)
 	return errors
 
 
-## Waves that wait for a cue but no rule ever sends. Not an error (the design
-## still plays), so the editor shows these as hints.
+## Blocks sit on the grid ("x" and "at" are the block's left and lower edge),
+## one per square, and leave room for the ship's start position.
+static func _check_blocks(definition: Dictionary, section_names: Dictionary) -> PackedStringArray:
+	var errors := PackedStringArray()
+	var blocks = definition["blocks"]
+	if typeof(blocks) != TYPE_ARRAY or blocks.size() > MAX_BLOCKS:
+		errors.append("The block list is broken or has more than %d blocks." % MAX_BLOCKS)
+		return errors
+	var size := ShooterBlocks.BLOCK_SIZE
+	var player: Dictionary = definition["player"]
+	var ship := Vector2(player.get("x", FIELD_WIDTH / 2.0), FIELD_HEIGHT - float(player.get("y", FIELD_HEIGHT - 30)))
+	var ship_box := Rect2(ship, Vector2.ZERO).grow(ShooterSim.PLAYER_HALF)
+	var seen := {}
+	for i in blocks.size():
+		var b = blocks[i]
+		if typeof(b) != TYPE_DICTIONARY or not ShooterBlocks.BLOCK_TYPES.has(b.get("type", "")):
+			errors.append("Block %d has an unknown type." % (i + 1))
+			continue
+		if not _on_grid(b.get("x")) or not _on_grid(b.get("at")) or b["x"] > FIELD_WIDTH - size:
+			errors.append("Block %d is not on the grid." % (i + 1))
+			continue
+		if b.has("section") and not section_names.has(b["section"]):
+			errors.append("Block %d belongs to a section that no longer exists." % (i + 1))
+		var cell := Vector2i(int(b["x"]) / size, int(b["at"]) / size)
+		if seen.has(cell):
+			errors.append("Two blocks share the same place (block %d)." % (i + 1))
+		seen[cell] = true
+		if ship_box.intersects(Rect2(cell * size, Vector2(size, size))):
+			errors.append("The ship starts inside a block. Move the ship or erase the block.")
+	return errors
+
+
+static func _on_grid(value) -> bool:
+	return typeof(value) in [TYPE_INT, TYPE_FLOAT] and value >= 0 and is_zero_approx(fmod(value, ShooterBlocks.BLOCK_SIZE))
+
+
+## Upper edge of a section's highest block, as a level distance. The ship has
+## passed the section once it is above this. -1 when the section has no blocks.
+static func section_end(definition: Dictionary, id: String) -> int:
+	var end := -1
+	for b in definition.get("blocks", []):
+		if b.get("section", "") == id:
+			end = maxi(end, int(b["at"]) + ShooterBlocks.BLOCK_SIZE)
+	return end
+
+
+## Level distance a wave waits for the ship to pass: its section's end if it
+## names one, else its own "wait_at". 0 or less = does not wait.
+static func wait_distance(definition: Dictionary, wave: Dictionary) -> int:
+	if wave.get("on_cue", false):
+		return 0
+	if wave.get("wait_section", "") != "":
+		return section_end(definition, wave["wait_section"])
+	return int(wave.get("wait_at", 0))
+
+
+## Level distance of the first place where steel and spike blocks close the
+## whole path, or -1 when the ship can get through. Bricks count as open,
+## because the ship can shoot them.
+static func blocked_at(definition: Dictionary) -> int:
+	var size := ShooterBlocks.BLOCK_SIZE
+	var full := (1 << (FIELD_WIDTH / size)) - 1
+	var player: Dictionary = definition["player"]
+	var start := int((FIELD_HEIGHT - float(player["y"])) / size)
+	var walls := {}  # row -> bit mask of closed columns
+	var top := start
+	for b in definition.get("blocks", []):
+		if b["type"] == "brick":
+			continue
+		var row := int(b["at"]) / size
+		walls[row] = int(walls.get(row, 0)) | (1 << (int(b["x"]) / size))
+		top = maxi(top, row)
+	var reach := {start: 1 << (int(player["x"]) / size)}
+	var queue := [start]
+	var highest := start
+	while not queue.is_empty():
+		var row: int = queue.pop_back()
+		var open: int = full & ~int(walls.get(row, 0))
+		var mask: int = int(reach[row]) & open
+		var grown := (mask | (mask << 1) | (mask >> 1)) & open
+		while grown != mask:
+			mask = grown
+			grown = (mask | (mask << 1) | (mask >> 1)) & open
+		reach[row] = mask
+		if mask != 0:
+			highest = maxi(highest, row)
+		for next: int in [row - 1, row + 1]:
+			if next < 0 or next > top:
+				continue
+			var before: int = reach.get(next, 0)
+			var after := before | (mask & full & ~int(walls.get(next, 0)))
+			if after != before:
+				reach[next] = after
+				queue.append(next)
+	return -1 if highest >= top else (highest + 1) * size
+
+
+## Things that still play but are probably mistakes: waves waiting for a cue
+## that never comes, waves waiting too long, and blocks that close the path.
+## The editor shows these as hints. Expects a valid definition.
 static func hints(definition: Dictionary) -> PackedStringArray:
 	var out := PackedStringArray()
 	var sent := {}
@@ -235,6 +368,19 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 	for w in definition.get("waves", []):
 		if w.get("on_cue", false) and not sent.has(w["id"]):
 			out.append("Wave \"%s\" waits for its cue, but no rule uses \"Send wave\" on it." % w["name"])
+			continue
+		var wait_until := wait_distance(definition, w)
+		if wait_until > 0:
+			for e in definition.get("enemies", []):
+				if e.get("wave", "") == w["id"] and float(e["at"]) < wait_until:
+					out.append("Wave \"%s\" waits until %d, which is past its own enemies. They may leave the screen before they move." % [w["name"], wait_until])
+					break
+	for s in definition.get("sections", []):
+		if section_end(definition, s["id"]) < 0:
+			out.append("Section \"%s\" has no blocks, so it is never passed." % s["name"])
+	var closed := blocked_at(definition)
+	if closed >= 0:
+		out.append("The blocks close the whole path near %d. Leave a gap or use brick blocks, or the ship will be crushed." % closed)
 	return out
 
 
@@ -276,6 +422,30 @@ static func _migrate_v5_to_v6(doc: Dictionary) -> Dictionary:
 	for w in def.get("waves", []):
 		if typeof(w) == TYPE_DICTIONARY and not w.has("shot_speed"):
 			w["shot_speed"] = 100
+	doc["definition"] = def
+	return doc
+
+
+## v7 adds terrain blocks. Older designs have none, so their waves play as before.
+static func _migrate_v6_to_v7(doc: Dictionary) -> Dictionary:
+	var def: Dictionary = doc.get("definition", {})
+	if not def.has("blocks"):
+		def["blocks"] = []
+	for w in def.get("waves", []):
+		if typeof(w) == TYPE_DICTIONARY:
+			w.merge({"terrain": "blocked", "wait_at": 0})
+	doc["definition"] = def
+	return doc
+
+
+## v8 adds sections of blocks. Older designs have none.
+static func _migrate_v7_to_v8(doc: Dictionary) -> Dictionary:
+	var def: Dictionary = doc.get("definition", {})
+	if not def.has("sections"):
+		def["sections"] = []
+	for w in def.get("waves", []):
+		if typeof(w) == TYPE_DICTIONARY and not w.has("wait_section"):
+			w["wait_section"] = ""
 	doc["definition"] = def
 	return doc
 

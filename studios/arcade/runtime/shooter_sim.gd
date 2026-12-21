@@ -11,6 +11,8 @@ extends RefCounted
 const TICK_RATE := 60
 const DT := 1.0 / TICK_RATE
 const PLAYER_RADIUS := 4.0
+## Half the size of the ship's box against terrain blocks.
+const PLAYER_HALF := 3.5
 const PLAYER_BULLET_SPEED := 260.0
 const ENEMY_BULLET_SPEED := 110.0
 const INVULNERABLE_TICKS := 90
@@ -20,6 +22,8 @@ const MAX_PICKUPS := 32
 const PICKUP_SPEED := 35.0
 const PICKUP_RADIUS := 9.0
 const SHIELD_GRACE_TICKS := 60
+## How far up a column must be free for the ship to restart there after a crush.
+const RESTART_CLEAR_ROWS := 4
 ## Enemy paths that may leave the screen sideways (others stay inside).
 const FREE_PATHS := ["swoop_left", "swoop_right", "loop"]
 
@@ -52,7 +56,7 @@ var outcome := ""
 var level_complete_sent := false
 
 ## {type, pos: Vector2, hp, age, base_x, fire_timer, radius, wave, path, speed,
-##  fire, fire_every, heading, turned, hold, spin, max_hp, boss, phase, arrived, hit}
+##  terrain, waiting, wait_tick, fire, fire_every, heading, turned, hold, spin, max_hp, boss, phase, arrived, hit}
 var enemies: Array[Dictionary] = []
 ## {pos: Vector2, vel: Vector2}
 var player_bullets: Array[Dictionary] = []
@@ -60,6 +64,23 @@ var player_bullets: Array[Dictionary] = []
 var enemy_bullets: Array[Dictionary] = []
 ## Power-ups falling down the screen: {kind, pos: Vector2}
 var pickups: Array[Dictionary] = []
+## Terrain blocks still standing: grid cell (column, row) -> {type, hp, hit}.
+## Row 0 is the bottom of the start screen. Read-only outside the simulation.
+var blocks: Dictionary = {}
+## Bricks broken since their event was last sent: their screen positions.
+var _broken: Array[Vector2] = []
+## How far the level scrolled in this tick.
+var _scrolled := 0.0
+## The furthest level distance the ship itself has reached.
+var ship_reach := 0.0
+## Sections of blocks: section id -> level distance at which the ship has passed it.
+var _section_ends: Dictionary = {}
+## Sections the ship has passed (id -> true).
+var _sections_passed: Dictionary = {}
+## Wave id -> level distance the wave waits for (only waves that wait).
+var _wait_distances: Dictionary = {}
+## Ticks until being crushed can cost another life.
+var _crush_grace := 0
 ## Enemies from the definition not yet spawned, sorted by "at".
 var _pending: Array = []
 ## Wave id -> wave settings (path, fire, speed, gap, on_cue).
@@ -94,6 +115,19 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 	fire_cooldown = maxi(2, int(p.get("fire_cooldown", 8)))
 	start_weapon = String(p.get("weapon", "single"))
 	weapon = start_weapon
+	for b in definition.get("blocks", []):
+		var cell := Vector2i(int(b["x"]), int(b["at"])) / ShooterBlocks.BLOCK_SIZE
+		blocks[cell] = {"type": b["type"], "hp": int(ShooterBlocks.BLOCK_TYPES[b["type"]]["hp"]), "hit": 0}
+	# The scroll always takes the ship to the level end, so nothing waits for a
+	# place beyond it.
+	for s in definition.get("sections", []):
+		var end := ArcadeFormat.section_end(definition, s["id"])
+		if end >= 0:
+			_section_ends[s["id"]] = minf(end + PLAYER_HALF, level_length)
+	for w in definition.get("waves", []):
+		var wait := ArcadeFormat.wait_distance(definition, w)
+		if wait > 0:
+			_wait_distances[w["id"]] = minf(wait + (PLAYER_HALF if w.get("wait_section", "") != "" else 0.0), level_length)
 	_pending = definition["enemies"].duplicate(true)
 	_pending.sort_custom(func(a, b): return float(a.get("at", 0)) < float(b.get("at", 0)))
 	for w in definition.get("waves", []):
@@ -124,12 +158,18 @@ func step(controls: Dictionary) -> void:
 	if is_over():
 		return
 	tick += 1
+	var before := distance
 	distance = minf(distance + scroll_speed * DT, level_length)
+	_scrolled = distance - before
 	_move_player(controls)
+	ship_reach = maxf(ship_reach, distance + field.y - player_pos.y)
+	_report_passed_sections()
+	_release_waiting()
 	_spawn_due_enemies()
 	_move_enemies()
 	_move_bullets()
 	_move_pickups()
+	_report_broken_blocks()
 	_collide()
 	if tick % TICK_RATE == 0:
 		_dispatch(ShooterBlocks.EVENT_EVERY_SECOND, {"seconds": tick / TICK_RATE})
@@ -152,17 +192,62 @@ func _move_player(controls: Dictionary) -> void:
 	var dir := Vector2(float(controls.get("x", 0.0)), float(controls.get("y", 0.0)))
 	if dir.length() > 1.0:
 		dir = dir.normalized()
-	player_pos += dir * player_speed * DT
-	player_pos.x = clampf(player_pos.x, 6, field.x - 6)
-	player_pos.y = clampf(player_pos.y, 20, field.y - 6)
+	var target := player_pos + dir * player_speed * DT
+	target.x = clampf(target.x, 6, field.x - 6)
+	target.y = clampf(target.y, 20, field.y - 6)
 	if player_invulnerable > 0:
 		player_invulnerable -= 1
+	if _crush_grace > 0:
+		_crush_grace -= 1
+	if blocks.is_empty():
+		player_pos = target
+	else:
+		_move_player_past_blocks(target - player_pos)
 	if _fire_timer > 0:
 		_fire_timer -= 1
 	if controls.get("fire", false) and _fire_timer == 0 and player_bullets.size() < MAX_BULLETS:
 		_fire_player_weapon()
 		_fire_timer = maxi(2, fire_cooldown / 2) if weapon == "rapid" else fire_cooldown
 		_event(&"player_fired", {"pos": player_pos, "weapon": weapon})
+
+
+## Blocks push the ship down as they scroll and stop it from flying into them.
+func _move_player_past_blocks(motion: Vector2) -> void:
+	var push := _push_down(player_pos, PLAYER_HALF)
+	if push["pos"].y > field.y - 6 + 0.01:
+		_crush_player()
+		return
+	var move := _slide(push["pos"], PLAYER_HALF, motion)
+	player_pos = move["pos"]
+	if (push["hurts"] or move["hurts"]) and player_invulnerable == 0:
+		_hit_player()
+
+
+## The ship is caught between a block and the bottom of the screen. A shield
+## does not help. The ship restarts at the nearest open spot.
+func _crush_player() -> void:
+	if _crush_grace == 0:
+		shield = false
+		_hit_player()
+		_crush_grace = INVULNERABLE_TICKS
+	player_pos = _restart_spot()
+
+
+## Nearest free square on screen, preferably one with open space above it.
+func _restart_spot() -> Vector2:
+	var size := ShooterBlocks.BLOCK_SIZE
+	for clear_rows in [RESTART_CLEAR_ROWS, 0]:
+		var best := Vector2.INF
+		for row in range(floori(distance / size), ceili((distance + field.y) / size)):
+			for col in int(field.x) / size:
+				var spot := Vector2((col + 0.5) * size, _block_top(row) + size / 2.0)
+				if spot.y < 20 or spot.y > field.y - 6 or spot.distance_to(player_pos) >= best.distance_to(player_pos):
+					continue
+				if range(clear_rows + 1).all(func(k): return not blocks.has(Vector2i(col, row + k))):
+					best = spot
+		if best.is_finite():
+			return best
+	return player_pos.min(Vector2(field.x - 6, field.y - 6))
 
 
 func _fire_player_weapon() -> void:
@@ -180,9 +265,18 @@ func _fire_player_weapon() -> void:
 
 
 func _spawn_due_enemies() -> void:
-	while not _pending.is_empty() and float(_pending[0].get("at", 0)) <= distance + field.y:
+	while not _pending.is_empty():
+		var wave_id: String = _pending[0].get("wave", "")
+		var waits := _wave_waits(wave_id)
+		# Waiting enemies sit at their exact place on the map, so they are
+		# added just before that place scrolls into view (and move with this
+		# tick's scroll right after).
+		if float(_pending[0].get("at", 0)) > distance + field.y + (16.0 if waits else 0.0):
+			break
 		var e: Dictionary = _pending.pop_front()
-		var wave_id: String = e.get("wave", "")
+		if waits:
+			_spawn(String(e["type"]), float(e.get("x", field.x / 2)), field.y - (float(e.get("at", 0)) - distance) - _scrolled, wave_id, true)
+			continue
 		if _wave_gap_ticks(wave_id) > 0:
 			_queue_gapped(e, wave_id)
 			continue
@@ -191,6 +285,32 @@ func _spawn_due_enemies() -> void:
 	while not _queued.is_empty() and int(_queued[0]["tick"]) <= tick:
 		var q: Dictionary = _queued.pop_front()
 		_spawn(String(q["enemy"]["type"]), float(q["enemy"].get("x", field.x / 2)), -8.0, String(q["enemy"].get("wave", "")))
+
+
+## Sends "Section passed" once for each section, when the whole ship is above it.
+func _report_passed_sections() -> void:
+	for id in _section_ends:
+		if not _sections_passed.has(id) and ship_reach >= _section_ends[id] and not is_over():
+			_sections_passed[id] = true
+			_dispatch(ShooterBlocks.EVENT_SECTION_PASSED, {"section": id, "pos": player_pos})
+
+
+## True while a wave holds its place until the ship passes its distance or section.
+func _wave_waits(wave_id: String) -> bool:
+	return ship_reach < float(_wait_distances.get(wave_id, 0.0))
+
+
+## Lets waiting enemies go once the ship has passed their wave's distance, one
+## by one if the wave has a gap.
+func _release_waiting() -> void:
+	for e in enemies:
+		if not e["waiting"]:
+			continue
+		if e["wait_tick"] < 0 and not _wave_waits(e["wave"]):
+			e["wait_tick"] = maxi(tick, int(_wave_next_tick.get(e["wave"], 0)))
+			_wave_next_tick[e["wave"]] = e["wait_tick"] + _wave_gap_ticks(e["wave"])
+		if e["wait_tick"] >= 0 and tick >= e["wait_tick"]:
+			e["waiting"] = false
 
 
 func _wave_gap_ticks(wave_id: String) -> int:
@@ -228,7 +348,7 @@ func _send_wave(wave_id: String) -> void:
 	_spawn_due_enemies()
 
 
-func _spawn(type: String, x: float, y: float = -8.0, wave: String = "") -> void:
+func _spawn(type: String, x: float, y: float = -8.0, wave: String = "", waiting := false) -> void:
 	if enemies.size() >= MAX_ENEMIES or not ShooterBlocks.ENEMY_TYPES.has(type):
 		return
 	var spec: Dictionary = ShooterBlocks.ENEMY_TYPES[type]
@@ -244,6 +364,8 @@ func _spawn(type: String, x: float, y: float = -8.0, wave: String = "") -> void:
 		"fire": "none", "fire_every": 0, "heading": PI / 2, "turned": 0.0, "hold": 0, "spin": 0.0, "spin_x": 0.0,
 		"shot_speed": ENEMY_BULLET_SPEED * float(settings.get("shot_speed", 100)) / 100.0,
 		"max_hp": int(spec["hp"]), "boss": spec.get("boss", false), "phase": 1, "arrived": false, "hit": 0,
+		"terrain": "pass" if spec.get("boss", false) else String(settings.get("terrain", "blocked")),
+		"waiting": waiting, "wait_tick": -1,
 	}
 	_set_attack(e, settings.get("fire", "default"))
 	enemies.append(e)
@@ -266,18 +388,19 @@ func _move_enemies() -> void:
 	var i := enemies.size() - 1
 	while i >= 0:
 		var e: Dictionary = enemies[i]
-		e["age"] += 1
 		if e["hit"] > 0:
 			e["hit"] -= 1
-		_move_on_path(e)
+		if e["waiting"]:
+			e["pos"].y += _scrolled
+		else:
+			e["age"] += 1
+			_move_enemy(e)
 		if not e["arrived"] and e["pos"].y > 0:
 			e["arrived"] = true
 			if e["boss"]:
 				_dispatch(ShooterBlocks.EVENT_BOSS_ARRIVES, {"wave": e["wave"], "pos": e["pos"]})
 		var free: bool = e["path"] in FREE_PATHS
-		if not free:
-			e["pos"].x = clampf(e["pos"].x, 4, field.x - 4)
-		if e["fire"] != "none" and e["pos"].y > 0:
+		if not e["waiting"] and e["fire"] != "none" and e["pos"].y > 0:
 			e["fire_timer"] -= 1
 			if e["fire_timer"] <= 0:
 				e["fire_timer"] = e["fire_every"]
@@ -293,6 +416,26 @@ func _move_enemies() -> void:
 			_dispatch(ShooterBlocks.EVENT_ENEMY_ESCAPED, {"enemy_type": e["type"], "wave": e["wave"]})
 			_resolve_wave(e, true)
 		i -= 1
+
+
+## Moves one enemy for one tick. Blocks stop it unless its wave flies through
+## them. Once the scroll has stopped at the level end nothing is stopped any
+## more, so no enemy can stay out of reach behind a block forever.
+func _move_enemy(e: Dictionary) -> void:
+	var stopped: bool = not blocks.is_empty() and e["terrain"] == "blocked" and distance < level_length
+	var half: float = e["radius"] * 0.6
+	if stopped:
+		var push := _push_down(e["pos"], half)
+		if push["pos"].y - e["pos"].y > _scrolled + 0.1:
+			stopped = false  # placed inside a block: fly out of it first
+		else:
+			e["pos"] = push["pos"]
+	var from: Vector2 = e["pos"]
+	_move_on_path(e)
+	if not e["path"] in FREE_PATHS:
+		e["pos"].x = clampf(e["pos"].x, 4, field.x - 4)
+	if stopped:
+		e["pos"] = _slide(from, half, e["pos"] - from)["pos"]
 
 
 ## Moves one enemy along its path for one tick.
@@ -363,7 +506,8 @@ func _fire_pattern(pattern: String, origin: Vector2, speed: float, spin: float =
 	for a in angles:
 		if enemy_bullets.size() >= MAX_BULLETS:
 			return
-		enemy_bullets.append({"pos": origin, "vel": Vector2.from_angle(a) * speed})
+		# Shots fired from inside a block (by an enemy flying through) leave it first.
+		enemy_bullets.append({"pos": origin, "vel": Vector2.from_angle(a) * speed, "inside": blocks.has(_cell_at(origin))})
 
 
 func _move_bullets() -> void:
@@ -374,6 +518,9 @@ func _move_bullets() -> void:
 		pb["pos"] += pb["vel"] * DT
 		if not bounds.has_point(pb["pos"]):
 			player_bullets.remove_at(i)
+		elif blocks.has(_cell_at(pb["pos"])):
+			_damage_block(_cell_at(pb["pos"]), 1)
+			player_bullets.remove_at(i)
 		i -= 1
 	i = enemy_bullets.size() - 1
 	while i >= 0:
@@ -381,7 +528,88 @@ func _move_bullets() -> void:
 		b["pos"] += b["vel"] * DT
 		if not bounds.has_point(b["pos"]):
 			enemy_bullets.remove_at(i)
+		elif not blocks.has(_cell_at(b["pos"])):
+			b["inside"] = false
+		elif not b["inside"]:
+			enemy_bullets.remove_at(i)
 		i -= 1
+
+
+# --- Terrain blocks -------------------------------------------------------------
+
+## Grid cell under a screen position.
+func _cell_at(pos: Vector2) -> Vector2i:
+	return Vector2i(floori(pos.x / ShooterBlocks.BLOCK_SIZE), floori((distance + field.y - pos.y) / ShooterBlocks.BLOCK_SIZE))
+
+
+## Screen y of the upper edge of a grid row.
+func _block_top(row: int) -> float:
+	return distance + field.y - (row + 1) * ShooterBlocks.BLOCK_SIZE
+
+
+## Cells of the blocks that a square body (half its size = [param half]) overlaps.
+func _blocks_under(pos: Vector2, half: float) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var reach := Vector2(half - 0.01, half - 0.01)  # touching is not overlapping
+	var low := _cell_at(pos + Vector2(-reach.x, reach.y))
+	var high := _cell_at(pos + Vector2(reach.x, -reach.y))
+	for row in range(low.y, high.y + 1):
+		for col in range(low.x, high.x + 1):
+			if blocks.has(Vector2i(col, row)):
+				out.append(Vector2i(col, row))
+	return out
+
+
+func _any_hurts(cells: Array[Vector2i]) -> bool:
+	return cells.any(func(c): return ShooterBlocks.BLOCK_TYPES[blocks[c]["type"]]["hurts"])
+
+
+## Moves a body down out of blocks that scrolled into it. Returns {pos, hurts}.
+func _push_down(pos: Vector2, half: float) -> Dictionary:
+	var hit := _blocks_under(pos, half)
+	for c in hit:
+		pos.y = maxf(pos.y, _block_top(c.y) + ShooterBlocks.BLOCK_SIZE + half)
+	return {"pos": pos, "hurts": _any_hurts(hit)}
+
+
+## Moves a body by [param motion], first sideways and then up or down, and
+## stops each direction at the first block in the way. Returns {pos, hurts}.
+func _slide(pos: Vector2, half: float, motion: Vector2) -> Dictionary:
+	var size := ShooterBlocks.BLOCK_SIZE
+	var hurts := false
+	for axis in 2:
+		var left: float = motion[axis]
+		while absf(left) > 0.0001:
+			var part := clampf(left, -4.0, 4.0)  # short steps cannot skip a block
+			left -= part
+			pos[axis] += part
+			var hit := _blocks_under(pos, half)
+			if hit.is_empty():
+				continue
+			hurts = hurts or _any_hurts(hit)
+			for c in hit:
+				var near := float(c.x * size) if axis == 0 else _block_top(c.y)
+				pos[axis] = minf(pos[axis], near - half) if part > 0 else maxf(pos[axis], near + size + half)
+			break
+	return {"pos": pos, "hurts": hurts}
+
+
+func _damage_block(cell: Vector2i, amount: int) -> void:
+	var b: Dictionary = blocks[cell]
+	if int(ShooterBlocks.BLOCK_TYPES[b["type"]]["hp"]) == 0:
+		return
+	b["hp"] -= amount
+	b["hit"] = tick
+	if b["hp"] <= 0:
+		blocks.erase(cell)
+		_broken.append(Vector2((cell.x + 0.5) * ShooterBlocks.BLOCK_SIZE, _block_top(cell.y) + ShooterBlocks.BLOCK_SIZE / 2.0))
+
+
+## Sends "Block destroyed" for each broken brick. Kept apart from the damage, so
+## a rule that breaks more bricks (a bomb) does not run inside itself.
+func _report_broken_blocks() -> void:
+	while not _broken.is_empty() and not is_over():
+		_dispatch(ShooterBlocks.EVENT_BLOCK_DESTROYED, {"pos": _broken.pop_front()})
 
 
 func _move_pickups() -> void:
@@ -413,6 +641,9 @@ func _apply_powerup(kind: String) -> void:
 			for e in enemies:
 				if e["pos"].y > 0:
 					_damage(e, 3)
+			for cell in blocks.keys():
+				if _block_top(cell.y) > -ShooterBlocks.BLOCK_SIZE and _block_top(cell.y) < field.y:
+					_damage_block(cell, 3)
 			_event(&"bomb", {"pos": player_pos})
 		_:
 			if kind in ShooterBlocks.WEAPONS:
@@ -537,6 +768,9 @@ func _queries() -> Dictionary:
 		"lives_at_most": func(p, _ctx): return player_lives <= int(p["amount"]),
 		"powerup_is": func(p, ctx): return ctx.get("powerup", "") == p["kind"],
 		"chance": func(p, _ctx): return rng.randi_range(1, 100) <= int(p["percent"]),
+		"section_is": func(p, ctx): return ctx.get("section", "") == p["section"],
+		"section_was_passed": func(p, _ctx): return _sections_passed.has(p["section"]),
+		"ship_passed": func(p, _ctx): return ship_reach >= float(p["distance"]),
 		"weapon_is": func(p, _ctx): return weapon == p["weapon"],
 		"boss_phase_is": func(p, ctx): return int(ctx.get("phase", 0)) == int(p["phase"]),
 		"boss_on_screen": func(_p, _ctx): return not _bosses().is_empty(),

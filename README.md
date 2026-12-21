@@ -14,7 +14,7 @@ This repository starts with the first roadmap step, **GameCrafters: Arcade**. It
   - `logic/` holds the visual-block pipeline. Each studio's blocks live in a `BlockLibrary`. The `BlockCompiler` validates rule graphs, gives readable errors and compiles them to a small instruction format (IR). The `BlockInterpreter` runs that IR with a step limit, and it can only call actions on the host's allowlist. User GDScript never runs.
   - `input/` holds the shared arcade controls: keyboard (arrows/WASD, Space, Esc) and gamepad.
 - **Arcade studio: space shooter** (`studios/arcade/`)
-  - `arcade_format.gd` is the versioned shooter definition, currently at format 6, with migrations from every older version.
+  - `arcade_format.gd` is the versioned shooter definition, currently at format 8, with migrations from every older version.
   - `blocks/shooter_blocks.gd` holds the enemy catalog and the shooter's events, conditions and actions.
   - `runtime/` holds the fixed-timestep simulation (`ShooterSim`, pure logic), the presentation layer (`ShooterView`, which only reacts to events) and `ShooterRuntime`. The runtime renders into its own 240×320 SubViewport, so it can sit on a cabinet screen later.
   - `editor/` holds the editor. You place the player ship and enemies on a scrolling level map, select several enemies at once (shift-click or a box) and group them into waves, build scoring and game rules from blocks, and playtest right away. Rules can have several actions, and conditions combine with "All of", "Any of" and "Not" (nested), next to the variable blocks; every rule the blocks allow is editable. Wave blocks include "Wave destroyed", "Wave escapes", "Wave is", "Add to score multiplier" and "Reset score multiplier". The playtest panel shows a live log of events and fired rules. Designs can be saved, opened, exported and imported.
@@ -29,6 +29,7 @@ This repository starts with the first roadmap step, **GameCrafters: Arcade**. It
 - **Music in arcade games**: the Music panel picks one song per game and the section it starts with. The song is copied into the `.gwgame` package (`assets/songs/<id>.json`), so exported games bring their music along. The blocks "Play music section" (for example "boss"), "Stop the music" and "Set music speed (%)" control it from rules. New designs start with "Neon Run", switch to "boss" after the first wave and play "victory" at the end.
 
 - **Bosses** (format 6): the Boss enemy comes down, then sways across the top of the screen until it is destroyed. It survives ramming, shows a health bar and starts phase 2 and phase 3 at two thirds and one third of its health. Blocks: "Boss arrives", "Boss phase begins", "Boss phase is", "A boss is on screen", "Boss fires", "Set boss attack" and "Set boss speed (%)". Any wave can use the new "Strafe" path, and every wave has a "Shot speed %" setting.
+- **Terrain blocks** (formats 7 and 8): paint steel, brick and spike blocks on a 16-pixel grid to force the ship through chosen paths. All three stop the ship and shots. Bricks break after three hits (or a bomb), and spikes cost a life on contact. A ship caught between a block and the bottom of the screen is destroyed, even with a shield, and restarts at the nearest open spot. Each wave can be stopped by blocks or fly through them, and can hold its place until the ship passes a chosen distance ("Wait until"). Blocks can be selected, moved and deleted like enemies, and a selection can become a named section. Rules get "Section passed", "Section is", "Section was passed", "Block destroyed" and "Ship has passed distance", and a wave can wait for a section instead of a distance. The editor warns when the blocks leave no way through.
 - **Comet Crown** (`teasers/comet_crown/`), the first itch.io teaser. It is an ordinary Arcade design (`comet_crown.gwgame`) with 26 waves, power-ups, a three-phase boss and its own TrackerStudio soundtrack (`comet_crown.gwsong`: intro, stage loop, warning, boss, victory, defeat). Import the `.gwgame` in the Arcade editor to play or change it. `app/teaser/` is the standalone player around it: title screen, pause, results, best score and play again.
 
 The browser app shows both studios as tabs: **Arcade** and **TrackerStudio**.
@@ -42,7 +43,7 @@ You need Godot 4.8 (standard build, not .NET).
 - **Browser build:** install the Web export templates, then run `godot --headless --path . --export-release "Web" build/web/index.html`. Serve `build/web/` with any static web server. The build is single-threaded, so it needs no SharedArrayBuffer and works on itch.io as is.
 
 - **Comet Crown for itch.io:** run `godot --headless --path . --export-release "Web (Comet Crown teaser)" build/comet_crown/index.html`, then zip the *contents* of `build/comet_crown/` (index.html at the top of the zip). On itch.io, create an HTML project, upload the zip and tick "This file will be played in the browser". A viewport of 960 × 720 shows the game at 2× with the side panel; enable the fullscreen button.
-- **Balance check:** `godot --headless --path . --script res://tools/balance_bot.gd -- res://teasers/comet_crown/comet_crown.gwgame 8 human` plays a design with a dodging bot (modes: `perfect`, `human` with 200 ms reactions, `god`) and reports wins, hits and boss timing. On Comet Crown the human bot wins about 3 runs in 8.
+- **Balance check:** `godot --headless --path . --script res://tools/balance_bot.gd -- res://teasers/comet_crown/comet_crown.gwgame 8 human` plays a design with a dodging bot (modes: `perfect`, `human` with 200 ms reactions, `god`) and reports wins, hits and boss timing. On Comet Crown the human bot wins about 3 runs in 8. The bot does not steer around terrain blocks yet.
 - **Rebuild the teaser from its authoring script:** `godot --headless --path . --script res://tools/build_teasers.gd`. This overwrites the `.gwgame`, so edits made in the editor are lost; after the first version the `.gwgame` is the source of truth.
 
 CI runs the tests and uploads the browser build and the Comet Crown teaser (`comet-crown-itch-web`) as workflow artifacts on every pull request.
@@ -52,13 +53,16 @@ CI runs the tests and uploads the browser build and the Comet Crown teaser (`com
 | Action | Control |
 | --- | --- |
 | Place the selected tool, select, or drag | Left click |
-| Add or remove an enemy from the selection | Shift+click |
+| Add or remove an enemy or block from the selection | Shift+click |
+| Paint blocks | Drag with a block tool |
+| Erase blocks | Drag with the Erase tool, or right click one |
 | Box select | Drag on empty space with Select / move |
-| Select all enemies | Ctrl+A |
-| Group the selection into a wave | "Make wave from selection" |
+| Select all enemies and blocks | Ctrl+A |
+| Group the selected enemies into a wave | "Make wave from selection" |
+| Group the selected blocks into a section | "Make section from selection" |
 | Erase | Right click, or the Erase tool |
 | Scroll the level | Mouse wheel, scrollbar or minimap |
-| Delete the selected enemies | Delete |
+| Delete the selected enemies and blocks | Delete |
 | Playtest, or stop it | F5 or the Playtest button |
 | Restart the playtest with your latest edits | R |
 | Save | Ctrl+S |
