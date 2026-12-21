@@ -19,9 +19,12 @@ const PICK_RADIUS := 10.0
 ## Outline colours for waves on the map, by wave order.
 const WAVE_COLORS := [Color("ffd166"), Color("06d6a0"), Color("ef476f"), Color("118ab2"), Color("c77dff"), Color("f78c6b")]
 
-## "select", "player", "erase", an enemy type id or a terrain block id.
+## "select", "player", "erase", an enemy type id or a terrain block id
+## (built-in or one of the game's own).
 var tool := "select"
 var definition: Dictionary
+## What the ship, enemies and blocks look like, and which types the game has.
+var art := GameArt.new()
 ## Level distance shown at the bottom edge of the canvas.
 var view_bottom := 0.0
 ## Selected enemy indices.
@@ -52,8 +55,9 @@ func _ready() -> void:
 	resized.connect(queue_redraw)
 
 
-func set_definition(def: Dictionary) -> void:
+func set_definition(def: Dictionary, assets: Dictionary = {}) -> void:
 	definition = def
+	art = GameArt.new(def, assets)
 	selected.clear()
 	selected_blocks.clear()
 	view_bottom = 0.0
@@ -212,13 +216,13 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 				_drag = Drag.BLOCKS
 				_paint_from = p
 		_:
-			if ShooterBlocks.BLOCK_TYPES.has(tool):
+			if art.block_types.has(tool):
 				_set_selection([])
 				_drag = Drag.BLOCKS
 				_paint_from = p
 				_on_drag(screen_pos)
 				return
-			if not ShooterBlocks.ENEMY_TYPES.has(tool):
+			if not art.enemy_types.has(tool):
 				return
 			var pos := _clamp_enemy(p)
 			definition["enemies"].append({"type": tool, "x": int(pos.x), "at": int(pos.y)})
@@ -373,16 +377,21 @@ func _clamp_enemy(p: Vector2) -> Vector2:
 ## Returns -1 for the player, an enemy index, or -2 for nothing.
 func _pick(p: Vector2) -> int:
 	var best := -2
-	var best_d := PICK_RADIUS
+	var best_d := INF
 	var enemies: Array = definition["enemies"]
 	for i in enemies.size():
 		var d := p.distance_to(Vector2(enemies[i]["x"], enemies[i]["at"]))
-		if d < best_d:
+		if d < best_d and d < maxf(PICK_RADIUS, _half_height(enemies[i])):
 			best_d = d
 			best = i
-	if p.distance_to(Vector2(definition["player"]["x"], _player_at())) < best_d:
+	if p.distance_to(Vector2(definition["player"]["x"], _player_at())) < minf(best_d, PICK_RADIUS):
 		best = -1
 	return best
+
+
+## Half the height of an enemy's art. Only the game's own types say how tall they are.
+func _half_height(e: Dictionary) -> float:
+	return float(art.enemy_types.get(e["type"], {}).get("height", 0)) / 2.0
 
 
 ## Index of the block at [param p], or -1.
@@ -440,10 +449,10 @@ func _draw_minimap() -> void:
 	for b in definition["blocks"]:
 		var corner := Vector2(r.position.x + float(b["x"]) / ArcadeFormat.FIELD_WIDTH * r.size.x, r.end.y - float(b["at"]) * k - block.y)
 		if corner.y >= r.position.y - block.y:
-			draw_rect(Rect2(corner, block.max(Vector2.ONE)), Color(BlockTiles.COLORS[b["type"]], 0.8))
+			draw_rect(Rect2(corner, block.max(Vector2.ONE)), Color(art.block_color(b["type"]), 0.8))
 	for e in definition["enemies"]:
 		var p := Vector2(r.position.x + float(e["x"]) / ArcadeFormat.FIELD_WIDTH * r.size.x, r.end.y - float(e["at"]) * k)
-		draw_rect(Rect2(p - Vector2(1, 1), Vector2(3, 3)), PixelSprites.COLORS.get(e["type"], Color.WHITE))
+		draw_rect(Rect2(p - Vector2(1, 1), Vector2(3, 3)), art.enemy_color(e["type"]))
 	var win := Rect2(r.position.x, r.end.y - (view_bottom + visible_length()) * k, r.size.x, visible_length() * k)
 	draw_rect(win.intersection(r), Color(1, 1, 1, 0.12))
 	draw_rect(win.intersection(r), Color(1, 1, 1, 0.6), false, 1.0)
@@ -462,7 +471,8 @@ func _draw_waves() -> void:
 			if e.get("wave", "") != id:
 				continue
 			var p := level_to_screen(e["x"], e["at"])
-			var r := Rect2(p - Vector2(8, 8) * s, Vector2(16, 16) * s)
+			var half := maxf(8.0, _half_height(e))
+			var r := Rect2(p - Vector2(half, half) * s, Vector2(half, half) * 2 * s)
 			box = r if first else box.merge(r)
 			first = false
 		if first or box.end.y < 0 or box.position.y > size.y:
@@ -504,7 +514,7 @@ func _draw_blocks() -> void:
 		if b.has("section"):
 			boxes[b["section"]] = boxes[b["section"]].merge(r) if boxes.has(b["section"]) else r
 		if r.end.y > 0 and r.position.y < size.y:
-			draw_texture_rect(BlockTiles.texture(b["type"]), r, false)
+			draw_texture_rect(art.block_texture(b["type"]), r, false)
 	for i in selected_blocks:
 		var b: Dictionary = definition["blocks"][i]
 		var r := Rect2(level_to_screen(b["x"], b["at"]) - Vector2(0, tile.y), tile)
@@ -557,9 +567,12 @@ func _draw() -> void:
 		var p := level_to_screen(e["x"], e["at"])
 		if p.y < -20 or p.y > size.y + 20:
 			continue
-		PixelSprites.draw(self, e["type"], p, s)
+		art.draw_enemy(self, e["type"], p, s)
 		if i in selected:
-			draw_rect(Rect2(p - Vector2(8, 8) * s, Vector2(16, 16) * s), Color.WHITE, false, 1.0)
+			var half := maxf(8.0, _half_height(e))
+			draw_rect(Rect2(p - Vector2(half, half) * s, Vector2(half, half) * 2 * s), Color.WHITE, false, 1.0)
+			if _half_height(e) > 0.0:  # an own type: show its hit size
+				draw_arc(p, float(art.enemy_types[e["type"]]["radius"]) * s, 0, TAU, 32, Color("ffd166"), 1.0)
 	if _drag == Drag.BOX:
 		var box := Rect2(_box_from, Vector2.ZERO).expand(_box_to)
 		draw_rect(box, Color(1, 1, 1, 0.08))
@@ -567,5 +580,5 @@ func _draw() -> void:
 	_draw_minimap()
 	# Player start.
 	var pp := level_to_screen(definition["player"]["x"], _player_at())
-	PixelSprites.draw(self, "player", pp, s)
+	art.draw_player(self, pp, s)
 	draw_string(_font, pp + Vector2(-20, 12 * s), "PLAYER", HORIZONTAL_ALIGNMENT_CENTER, 40, 10, Color(0.37, 0.83, 0.95, 0.9))

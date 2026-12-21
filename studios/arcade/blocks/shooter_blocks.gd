@@ -24,6 +24,8 @@ const BLOCK_TYPES := {
 	"brick": {"label": "Brick block", "hp": 3, "hurts": false},
 	"spikes": {"label": "Spike block", "hp": 0, "hurts": true},
 }
+## Points for destroying each enemy type, in a new design's rules.
+const DEFAULT_POINTS := {"grunt": 100, "zigzag": 150, "diver": 200, "tank": 500, "boss": 10000}
 ## What blocks do to a wave's enemies. Bosses always pass.
 const TERRAIN_MODES := ["blocked", "pass"]
 
@@ -76,6 +78,31 @@ static func value_label(value) -> String:
 	return VALUE_LABELS.get(v, v.capitalize())
 
 
+## The enemy types a game can use: the built-in ones, and its own
+## ("enemy_types", format 9). An own type behaves like its "base" type, with its
+## own name, sprite and hit size. "height" is the height of its art, so the
+## simulation can bring big enemies in from fully off screen.
+static func enemy_catalog(definition: Dictionary) -> Dictionary:
+	return _catalog(ENEMY_TYPES, definition.get("enemy_types", []), ["sprite", "radius", "height"])
+
+
+## The terrain block types a game can use, built-in and its own ("block_types").
+static func block_catalog(definition: Dictionary) -> Dictionary:
+	return _catalog(BLOCK_TYPES, definition.get("block_types", []), ["sprite"])
+
+
+static func _catalog(builtin: Dictionary, own: Array, copied: Array) -> Dictionary:
+	var out := builtin.duplicate()
+	for t in own:
+		var spec: Dictionary = builtin[t["base"]].duplicate()
+		spec["label"] = t["name"]
+		spec["base"] = t["base"]
+		for key in copied:
+			spec[key] = t[key]
+		out[t["id"]] = spec
+	return out
+
+
 static func is_boss(type: String) -> bool:
 	return ENEMY_TYPES.get(type, {}).get("boss", false)
 
@@ -93,7 +120,8 @@ static func default_wave(id: String, name: String) -> Dictionary:
 static func library() -> BlockLibrary:
 	if _library:
 		return _library
-	var types := enemy_type_ids()
+	# "enemy_type" params name one of the game's enemy types; ArcadeFormat checks that it exists.
+	var enemy_param := {"type": "enemy_type", "default": "grunt"}
 	var lib := BlockLibrary.new("arcade.shooter")
 	lib.add_event(EVENT_GAME_START, "Game starts")
 	lib.add_event(EVENT_ENEMY_DESTROYED, "Enemy destroyed", ["enemy_type", "wave"])
@@ -108,7 +136,7 @@ static func library() -> BlockLibrary:
 	lib.add_event(EVENT_BOSS_PHASE, "Boss phase begins", ["phase", "wave"])
 	lib.add_event(EVENT_BLOCK_DESTROYED, "Block destroyed")
 	lib.add_event(EVENT_SECTION_PASSED, "Section passed", ["section"])
-	lib.add_condition("enemy_type_is", "Enemy is", {"type": {"type": "enum", "values": types}}, "enemy_type")
+	lib.add_condition("enemy_type_is", "Enemy is", {"type": enemy_param}, "enemy_type")
 	# "wave" params name a wave of this game; ArcadeFormat checks that it exists.
 	lib.add_condition("wave_is", "Wave is", {"wave": {"type": "wave"}}, "wave")
 	lib.add_condition("powerup_is", "Power-up is", {"kind": {"type": "enum", "values": POWERUPS}}, "powerup")
@@ -128,7 +156,7 @@ static func library() -> BlockLibrary:
 	lib.add_action("reset_multiplier", "Reset score multiplier")
 	lib.add_action("set_multiplier", "Set score multiplier", {"value": {"type": "float", "min": 0.0, "max": 10.0}})
 	lib.add_action("spawn_enemy", "Spawn enemy", {
-		"type": {"type": "enum", "values": types},
+		"type": enemy_param,
 		"x": {"type": "int", "min": 8, "max": 232},
 	})
 	lib.add_action("drop_powerup", "Drop power-up", {"kind": {"type": "enum", "values": POWERUPS}})

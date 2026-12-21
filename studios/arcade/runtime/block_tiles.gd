@@ -1,7 +1,7 @@
 class_name BlockTiles
 extends RefCounted
 ## Pixel art for the terrain blocks, baked into one small texture per block
-## state. Placeholder art until the asset manager imports sprites.
+## state. A game can use its own sprites instead (see GameArt).
 
 const SIZE := ShooterBlocks.BLOCK_SIZE
 ## Main colour of each block, for the minimap and debris.
@@ -57,6 +57,11 @@ static func _draw_brick(img: Image, hits: int) -> void:
 			var shade := Color("c8553d") if (row + i) % 3 else Color("b34a35")
 			img.fill_rect(Rect2i(from, row * 4, to - from, 3), shade)
 			img.fill_rect(Rect2i(from, row * 4, to - from, 1), Color("e07a5f"))
+	draw_cracks(img, hits)
+
+
+## Cracks from hits. Only drawn where the block has pixels.
+static func draw_cracks(img: Image, hits: int) -> void:
 	var cracks := [
 		[Vector2i(4, 0), Vector2i(5, 1), Vector2i(5, 2), Vector2i(6, 3), Vector2i(7, 4), Vector2i(7, 5), Vector2i(8, 6), Vector2i(7, 7), Vector2i(6, 8)],
 		[Vector2i(15, 6), Vector2i(14, 7), Vector2i(13, 7), Vector2i(12, 8), Vector2i(11, 9), Vector2i(11, 10), Vector2i(10, 11), Vector2i(9, 12),
@@ -64,7 +69,8 @@ static func _draw_brick(img: Image, hits: int) -> void:
 	]
 	for n in mini(hits, cracks.size()):
 		for p in cracks[n]:
-			img.set_pixelv(p, Color("1d0d0a"))
+			if img.get_pixelv(p).a > 0.0:
+				img.set_pixelv(p, Color("1d0d0a"))
 
 
 ## A dark core with two pointed spikes on every side.

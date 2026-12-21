@@ -14,7 +14,7 @@ This repository starts with the first roadmap step, **GameCrafters: Arcade**. It
   - `logic/` holds the visual-block pipeline. Each studio's blocks live in a `BlockLibrary`. The `BlockCompiler` validates rule graphs, gives readable errors and compiles them to a small instruction format (IR). The `BlockInterpreter` runs that IR with a step limit, and it can only call actions on the host's allowlist. User GDScript never runs.
   - `input/` holds the shared arcade controls: keyboard (arrows/WASD, Space, Esc) and gamepad.
 - **Arcade studio: space shooter** (`studios/arcade/`)
-  - `arcade_format.gd` is the versioned shooter definition, currently at format 8, with migrations from every older version.
+  - `arcade_format.gd` is the versioned shooter definition, currently at format 9, with migrations from every older version.
   - `blocks/shooter_blocks.gd` holds the enemy catalog and the shooter's events, conditions and actions.
   - `runtime/` holds the fixed-timestep simulation (`ShooterSim`, pure logic), the presentation layer (`ShooterView`, which only reacts to events) and `ShooterRuntime`. The runtime renders into its own 240×320 SubViewport, so it can sit on a cabinet screen later.
   - `editor/` holds the editor. You place the player ship and enemies on a scrolling level map, select several enemies at once (shift-click or a box) and group them into waves, build scoring and game rules from blocks, and playtest right away. Rules can have several actions, and conditions combine with "All of", "Any of" and "Not" (nested), next to the variable blocks; every rule the blocks allow is editable. Wave blocks include "Wave destroyed", "Wave escapes", "Wave is", "Add to score multiplier" and "Reset score multiplier". The playtest panel shows a live log of events and fired rules. Designs can be saved, opened, exported and imported.
@@ -28,11 +28,15 @@ This repository starts with the first roadmap step, **GameCrafters: Arcade**. It
 - **TrackerStudio** (`studios/tracker/`): a tracker-style editor with 4 channels. Type notes with the computer keyboard, pick instruments, arrange patterns into sections, and hear every edit live. It has undo, per-channel mute, save, open, export and import (`.gwsong` files). **Import MIDI…** puts one track of a `.mid` file (format 0 or 1) into a channel you pick, starting at a pattern you pick: notes snap to the nearest row, chords keep their highest or lowest note, note-offs go where notes end, General MIDI drums (channel 10) go to the song's kick, snare and hi-hat, and velocity can become volume effects. Patterns are added when the track is longer than the song; Ctrl+Z undoes the import. Saved songs show up in the Arcade editor's Music panel.
 - **Music in arcade games**: the Music panel picks one song per game and the section it starts with. The song is copied into the `.gwgame` package (`assets/songs/<id>.json`), so exported games bring their music along. The blocks "Play music section" (for example "boss"), "Stop the music" and "Set music speed (%)" control it from rules. New designs start with "Neon Run", switch to "boss" after the first wave and play "victory" at the end.
 
+- **Shared sprites** (`framework/sprites/`): `sprite_format.gd` is the versioned sprite asset (format 1): 1 to 4 frames of up to 64 × 64 pixels, with a name, tags and a version number that goes up with every save. `sprite_library.gd` holds the player's saved sprites, `sprite_palettes.gd` the 16-color palettes, and `sprite_set.gd` draws a game's sprites.
+- **PixelStudio** (`studios/pixel/`): draw sprites pixel by pixel with a pencil, eraser, fill and color picker. Pick any color from the wheel, or switch on a 16-color palette, and the wheel picks the closest palette color. A frame strip holds up to 4 frames with a live preview. It also has mirror drawing, a faint previous frame, undo, save, open, copy, export and import (`.gwsprite` files).
+- **Your own sprites in arcade games** (format 9): "My sprites" in the Arcade editor gives a saved sprite a role: an enemy, a block type or the player ship. An own enemy or block has its own name and acts like a built-in type you pick, so rules can say "Enemy is Slime". An enemy's hit size comes from its drawing and can be changed. The sprites are copied into the `.gwgame` package (`assets/sprites/<id>.json`). When you save a sprite again in PixelStudio, the open design picks up the new version.
+
 - **Bosses** (format 6): the Boss enemy comes down, then sways across the top of the screen until it is destroyed. It survives ramming, shows a health bar and starts phase 2 and phase 3 at two thirds and one third of its health. Blocks: "Boss arrives", "Boss phase begins", "Boss phase is", "A boss is on screen", "Boss fires", "Set boss attack" and "Set boss speed (%)". Any wave can use the new "Strafe" path, and every wave has a "Shot speed %" setting.
 - **Terrain blocks** (formats 7 and 8): paint steel, brick and spike blocks on a 16-pixel grid to force the ship through chosen paths. All three stop the ship and shots. Bricks break after three hits (or a bomb), and spikes cost a life on contact. A ship caught between a block and the bottom of the screen is destroyed, even with a shield, and restarts at the nearest open spot. Each wave can be stopped by blocks or fly through them, and can hold its place until the ship passes a chosen distance ("Wait until"). Blocks can be selected, moved and deleted like enemies, and a selection can become a named section. Rules get "Section passed", "Section is", "Section was passed", "Block destroyed" and "Ship has passed distance", and a wave can wait for a section instead of a distance. The editor warns when the blocks leave no way through.
 - **Comet Crown** (`teasers/comet_crown/`), the first itch.io teaser. It is an ordinary Arcade design (`comet_crown.gwgame`) with 26 waves, power-ups, a three-phase boss and its own TrackerStudio soundtrack (`comet_crown.gwsong`: intro, stage loop, warning, boss, victory, defeat). Import the `.gwgame` in the Arcade editor to play or change it. `app/teaser/` is the standalone player around it: title screen, pause, results, best score and play again.
 
-The browser app shows both studios as tabs: **Arcade** and **TrackerStudio**.
+The browser app shows the studios as tabs: **Arcade**, **TrackerStudio** and **PixelStudio**.
 
 ## Running it
 
@@ -83,6 +87,15 @@ Click the pattern grid first. Each cell shows note, instrument and effect, for e
 | Octave up or down | Ctrl+Up / Ctrl+Down |
 | Play or stop the pattern | Space |
 | Mute a channel | Click its header |
+| Undo, redo, save | Ctrl+Z, Ctrl+Y, Ctrl+S |
+
+## PixelStudio controls
+
+| Action | Control |
+| --- | --- |
+| Draw with the selected tool | Left click or drag |
+| Erase | Right click or drag, or the Eraser |
+| Pencil, eraser, fill, color picker | B, E, G, I |
 | Undo, redo, save | Ctrl+Z, Ctrl+Y, Ctrl+S |
 
 ## Design rules this code follows

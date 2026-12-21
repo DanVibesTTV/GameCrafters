@@ -5,6 +5,8 @@ extends Node2D
 ## changes the simulation.
 
 var sim: ShooterSim
+## What the game's ship, enemies and blocks look like.
+var art := GameArt.new()
 var _stars: Array[Vector3] = []
 ## {pos, vel, life, color}
 var _particles: Array[Dictionary] = []
@@ -96,9 +98,9 @@ func _draw_blocks() -> void:
 			var b = sim.blocks.get(Vector2i(col, row))
 			if b == null:
 				continue
-			var hits: int = maxi(0, int(ShooterBlocks.BLOCK_TYPES[b["type"]]["hp"]) - int(b["hp"]))
+			var hits: int = maxi(0, int(sim.block_types[b["type"]]["hp"]) - int(b["hp"]))
 			var flash: bool = hits > 0 and sim.tick - int(b["hit"]) < 3
-			draw_texture(BlockTiles.texture(b["type"], hits), Vector2(col * size, y), Color(1.6, 1.6, 1.6) if flash else Color.WHITE)
+			draw_texture(art.block_texture(b["type"], hits, sim.tick), Vector2(col * size, y), Color(1.6, 1.6, 1.6) if flash else Color.WHITE)
 
 
 func _draw() -> void:
@@ -120,11 +122,11 @@ func _draw() -> void:
 		draw_string(_font, r.position + Vector2(2, 8), PICKUP_LETTERS.get(pk["kind"], "?"), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, c)
 	for e in sim.enemies:
 		var tint := Color(3, 3, 3) if e.get("hit", 0) > 0 and (e.get("hit", 0) % 2 == 1) else Color.WHITE
-		PixelSprites.draw(self, e["type"], e["pos"], 1.0, tint)
+		art.draw_enemy(self, e["type"], e["pos"], 1.0, tint, sim.tick)
 	for b in sim.enemy_bullets:
 		draw_rect(Rect2(b["pos"] - Vector2(1, 1), Vector2(2, 2)), Color("ff8fab"))
 	if sim.player_lives > 0 and (sim.player_invulnerable == 0 or (sim.tick / 4) % 2 == 0):
-		PixelSprites.draw(self, "player", sim.player_pos)
+		art.draw_player(self, sim.player_pos, 1.0, sim.tick)
 		if sim.shield:
 			draw_arc(sim.player_pos.floor() + Vector2(0.5, 0.5), 7.0, 0, TAU, 16, Color("06d6a0", 0.8), 1.0)
 	for p in _particles:
@@ -137,7 +139,7 @@ func _draw() -> void:
 	if not is_equal_approx(sim.multiplier, 1.0):
 		draw_string(_font, Vector2(84, 9), "x%s" % str(snappedf(sim.multiplier, 0.01)), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("ffd166"))
 	for i in mini(sim.player_lives, 8):
-		PixelSprites.draw(self, "player", Vector2(232 - i * 10, 6), 1.0, Color(1, 1, 1, 0.9))
+		art.draw_life(self, Vector2(232 - i * 10, 6))
 	var bar_y := 14
 	for e in sim.enemies:
 		if e.get("boss", false) and e.get("arrived", false):

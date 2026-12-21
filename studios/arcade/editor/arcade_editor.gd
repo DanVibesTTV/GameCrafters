@@ -52,6 +52,8 @@ var _confirm: ConfirmationDialog
 var _file_dialog: FileDialog
 var _runtime: ShooterRuntime
 var _music_panel: MusicPanel
+var _sprite_panel: SpritePanel
+var _select_button: Button
 var _js_import_callback  # JavaScriptObject, kept alive while the browser file picker is open
 
 
@@ -112,7 +114,8 @@ func _new_document() -> void:
 
 func _load_into_ui(status: String) -> void:
 	_stop_playtest()
-	_canvas.set_definition(document["definition"])
+	_canvas.set_definition(document["definition"], document.get("assets", {}))
+	_use_select_tool()
 	var def: Dictionary = document["definition"]
 	_title_edit.text = document["manifest"]["title"]
 	_settings["lives"].set_value_no_signal(def["player"]["lives"])
@@ -122,6 +125,7 @@ func _load_into_ui(status: String) -> void:
 	_settings["scroll_speed"].set_value_no_signal(def["field"]["scroll_speed"])
 	_weapon_pick.select(maxi(0, ShooterBlocks.WEAPONS.find(def["player"].get("weapon", "single"))))
 	_music_panel.set_document(document)
+	_sprite_panel.set_document(document)
 	_rebuild_rules()
 	_on_selection([], [])
 	_on_changed(false)
@@ -250,13 +254,14 @@ static func _is_editable(doc: Dictionary) -> bool:
 		return false
 	return typeof(def.get("field")) == TYPE_DICTIONARY and typeof(def.get("player")) == TYPE_DICTIONARY \
 		and typeof(def.get("enemies")) == TYPE_ARRAY and typeof(def.get("rules")) == TYPE_ARRAY \
-		and typeof(def.get("blocks")) == TYPE_ARRAY and def["blocks"].all(_is_block) \
+		and ArcadeFormat.check_own_types(def).is_empty() \
+		and typeof(def.get("blocks")) == TYPE_ARRAY and def["blocks"].all(_is_block.bind(ShooterBlocks.block_catalog(def))) \
 		and typeof(def.get("sections")) == TYPE_ARRAY and def["sections"].all(_is_section)
 
 
 ## The level map can only show blocks it knows.
-static func _is_block(b) -> bool:
-	return typeof(b) == TYPE_DICTIONARY and ShooterBlocks.BLOCK_TYPES.has(b.get("type", "")) \
+static func _is_block(b, types: Dictionary) -> bool:
+	return typeof(b) == TYPE_DICTIONARY and types.has(b.get("type", "")) \
 		and typeof(b.get("x")) in [TYPE_INT, TYPE_FLOAT] and typeof(b.get("at")) in [TYPE_INT, TYPE_FLOAT]
 
 
@@ -419,7 +424,10 @@ func _on_playtest_event(event: GameEvent) -> void:
 	match event.type:
 		&"player_fired", &"enemy_damaged", &"explosion", &"score_changed", &"every_second":
 			return
-	_log("%s %s" % [event.type, _short(event.data)])
+	var data := event.data.duplicate()
+	if data.has("enemy_type"):
+		data["enemy_type"] = _canvas.art.enemy_types[data["enemy_type"]]["label"]
+	_log("%s %s" % [event.type, _short(data)])
 
 
 func _on_playtest_finished(results: Dictionary) -> void:
@@ -695,6 +703,7 @@ func _rebuild_rules() -> void:
 		var row := RuleRow.new()
 		row.block_sections = document["definition"]["sections"]
 		row.music_sections = MusicPanel.section_names(document)
+		row.enemy_types = _canvas.art.enemy_types
 		row.setup(rules[i], ShooterBlocks.library(), i, document["definition"]["waves"])
 		row.changed.connect(_on_changed)
 		row.remove_requested.connect(func():
@@ -711,6 +720,18 @@ func _add_rule() -> void:
 	})
 	_rebuild_rules()
 	_on_changed()
+
+
+## The game's own types or a sprite changed: the map, rules and problems follow.
+func _on_types_changed() -> void:
+	_canvas.art = GameArt.new(document["definition"], document.get("assets", {}))
+	_rebuild_rules()
+	_on_changed()
+
+
+func _use_select_tool() -> void:
+	_canvas.tool = "select"
+	_select_button.button_pressed = true
 
 
 # --- UI construction ----------------------------------------------------------------
@@ -804,8 +825,20 @@ func _build_left_panel() -> Control:
 		b.tooltip_text = TOOL_TIPS.get(t, "")
 		b.button_pressed = t == "select"
 		b.focus_mode = Control.FOCUS_NONE
-		b.pressed.connect(func(): _canvas.tool = t)
+		b.pressed.connect(func():
+			_canvas.tool = t
+			_sprite_panel.clear_tool())
+		if t == "select":
+			_select_button = b
 		panel.add_child(b)
+	_sprite_panel = SpritePanel.new()
+	_sprite_panel.tool_group = group
+	_sprite_panel.changed.connect(_on_types_changed)
+	_sprite_panel.tool_picked.connect(func(id): _canvas.tool = id)
+	_sprite_panel.tool_removed.connect(func(id):
+		if _canvas.tool == id:
+			_use_select_tool())
+	panel.add_child(_sprite_panel)
 	_enemy_count = Label.new()
 	_enemy_count.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
 	panel.add_child(_enemy_count)
@@ -951,6 +984,10 @@ func _build_dialogs() -> void:
 ## The app calls these when it switches between studios.
 func studio_shown() -> void:
 	_music_panel.refresh()  # songs saved in TrackerStudio show up at once
+	_sprite_panel.refresh()  # and so do sprites saved in PixelStudio
+	var updated := _sprite_panel.update_from_library()
+	if not updated.is_empty():
+		_set_status("Updated to your latest drawing: %s." % ", ".join(updated))
 
 
 func studio_hidden() -> void:
