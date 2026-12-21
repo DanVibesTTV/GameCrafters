@@ -1,0 +1,357 @@
+extends RefCounted
+## PixelStudio sprites and what games do with them (arcade format 9): the sprite
+## format, own enemy and block types, and both editors. run_tests.gd runs every
+## test_* method here with its own check() and the scene tree root.
+
+const STILL := {"x": 0.0, "y": 0.0, "fire": false}
+
+var check: Callable
+var root: Node
+
+
+func run(p_check: Callable, p_root: Node, set_current: Callable) -> void:
+	check = p_check
+	root = p_root
+	for m in get_method_list():
+		var name: String = m["name"]
+		if name.begins_with("test_"):
+			set_current.call(name)
+			await call(name)
+
+
+## A sprite with a filled box of [param art] pixels in the middle of its canvas.
+func _sprite(title: String, canvas := 16, art := 16, frames := 1) -> Dictionary:
+	var sprite := SpriteFormat.new_sprite(title, canvas, canvas)
+	var images := []
+	for i in frames:
+		var img := SpriteFormat.new_image(canvas, canvas)
+		img.fill_rect(Rect2i((canvas - art) / 2, (canvas - art) / 2, art, art), Color.RED if i == 0 else Color.BLUE)
+		images.append(img)
+	SpriteFormat.set_images(sprite, images)
+	return sprite
+
+
+## A design with an enemy type, a block type and a ship made from sprites.
+func _design() -> Dictionary:
+	var doc := ArcadeFormat.new_document("Sprites")
+	var slime := _sprite("Slime", 16, 12, 2)
+	var crate := _sprite("Crate", 32, 32)
+	doc["assets"] = {"sprites": {slime["sprite_id"]: slime, crate["sprite_id"]: crate}}
+	var def: Dictionary = doc["definition"]
+	def["player"]["sprite"] = slime["sprite_id"]
+	def["enemy_types"] = [{"id": "my-enemy-1", "name": "Slime", "sprite": slime["sprite_id"], "base": "tank", "radius": 7, "height": 12}]
+	def["block_types"] = [{"id": "my-block-1", "name": "Crate", "sprite": crate["sprite_id"], "base": "brick"}]
+	def["enemies"] = [{"type": "my-enemy-1", "x": 120, "at": 330}]
+	def["blocks"] = [{"type": "my-block-1", "x": 0, "at": 480}]
+	return doc
+
+
+func _sim(def: Dictionary) -> ShooterSim:
+	var errors := ArcadeFormat.validate_definition(def)
+	check.call(errors.is_empty(), "test level is valid: %s" % ", ".join(errors))
+	var sim := ShooterSim.new()
+	sim.setup(def, BlockCompiler.new(ShooterBlocks.library()).compile(def["rules"]).program)
+	return sim
+
+
+# --- Format --------------------------------------------------------------------------
+
+func test_sprite_text_round_trip() -> void:
+	var sprite := _sprite("Slime", 24, 10, 3)
+	var errors := PackedStringArray()
+	var back := SpriteLibrary.from_text(SpriteLibrary.to_text(sprite), errors)
+	check.call(errors.is_empty() and back["title"] == "Slime" and back["frames"].size() == 3, "a sprite survives saving: %s" % ", ".join(errors))
+	check.call(SpriteFormat.images(back)[2].get_pixel(12, 12).is_equal_approx(Color.BLUE), "with its pixels")
+	check.call(SpriteFormat.art_rect(SpriteFormat.images(back)) == Rect2i(7, 7, 10, 10), "and the art's box is found")
+	back["format_version"] = 99
+	check.call("\n".join(SpriteFormat.prepare(back).errors).contains("newer version"), "a sprite from a newer version is refused")
+
+
+func test_broken_sprites_are_refused() -> void:
+	check.call("\n".join(SpriteFormat.validate(SpriteFormat.new_sprite())).contains("Nothing is drawn"), "an empty sprite is not usable")
+	for bad in [
+		["sprite_id", "../designs/game", "id is broken"], ["sprite_id", 5, "id is broken"], ["title", " ", "needs a name"],
+		["title", "x".repeat(41), "needs a name"], ["tags", ["x".repeat(21)], "tags"], ["tags", "enemy", "tags"], ["fps", 0, "animation speed"],
+		["width", 65, "up to 64"], ["width", 1e12, "up to 64"], ["width", 15, "Frame 1 is broken"], ["height", 2.5, "up to 64"], ["frames", [], "1 to 4 frames"],
+		["frames", ["not pixels"], "Frame 1 is broken"], ["frames", [7], "Frame 1 is broken"], ["version", "x", "version number"], ["format", 3, "not a GameCrafters sprite"],
+	]:
+		var sprite := _sprite("Slime")
+		sprite[bad[0]] = bad[1]
+		var errors := "\n".join(SpriteFormat.validate(sprite))
+		check.call(errors.contains(bad[2]), "%s = %s is refused: %s" % [bad[0], str(bad[1]).left(20), errors])
+	var many := _sprite("Slime")
+	many["frames"] = [many["frames"][0], many["frames"][0], many["frames"][0], many["frames"][0], many["frames"][0]]
+	check.call("\n".join(SpriteFormat.validate(many)).contains("1 to 4 frames"), "five frames are too many")
+
+
+func test_palettes() -> void:
+	for id in SpritePalettes.PALETTES:
+		check.call(SpritePalettes.colors(id).size() == 16, "%s has 16 colors" % id)
+	check.call(SpritePalettes.nearest("arcade16", Color("fefefe")) == Color.WHITE, "a color snaps to the closest palette color")
+	check.call(SpritePalettes.nearest("", Color("123456")) == Color("123456"), "without a palette it stays")
+
+
+# --- Games ---------------------------------------------------------------------------
+
+func test_v8_design_migrates() -> void:
+	var doc := ArcadeFormat.new_document("Old")
+	doc["format_version"] = 8
+	for key in ["enemy_types", "block_types"]:
+		doc["definition"].erase(key)
+	doc["definition"]["player"].erase("sprite")
+	var r := ArcadeFormat.prepare(doc)
+	check.call(r.ok() and r.was_migrated(), "v8 design upgrades: %s" % ", ".join(r.errors))
+	var def: Dictionary = r.document["definition"]
+	check.call(def["enemy_types"] == [] and def["block_types"] == [] and def["player"]["sprite"] == "", "without own types")
+
+
+func test_package_carries_sprites() -> void:
+	var doc := _design()
+	var errors := PackedStringArray()
+	var r := ArcadeFormat.prepare(GamePackage.from_bytes(GamePackage.to_bytes(doc), errors))
+	check.call(errors.is_empty() and r.ok(), "the package loads: %s %s" % [", ".join(errors), ", ".join(r.errors)])
+	check.call(r.document["assets"]["sprites"].keys().size() == 2, "with both sprites")
+	var art := GameArt.new(r.document["definition"], r.document["assets"])
+	check.call(art.enemy_color("my-enemy-1").is_equal_approx(Color.RED), "and they can be drawn")
+	check.call(art.block_texture("my-block-1").get_size() == Vector2(16, 16), "blocks are scaled to the grid")
+	check.call(art.block_texture("my-block-1", 1) != art.block_texture("my-block-1"), "a damaged one looks different")
+
+
+func test_own_types_validated() -> void:
+	var doc := _design()
+	doc["assets"]["sprites"].erase(doc["definition"]["player"]["sprite"])
+	var errors := "\n".join(ArcadeFormat.prepare(doc).errors)
+	check.call(errors.contains("The player ship uses a sprite that is missing") and errors.contains("\"Slime\" uses"), "missing sprites reported: %s" % errors)
+	check.call(GameArt.new(doc["definition"], doc["assets"]).enemy_color("my-enemy-1") == PixelSprites.COLORS["tank"], "and drawn as the built-in type")
+	for bad in [["base", "dragon", "unknown enemy"], ["radius", 99, "hit size"], ["id", "grunt", "share the id"], ["name", 4, "types is broken"], ["height", null, "hit size"]]:
+		var def: Dictionary = _design()["definition"]
+		def["enemy_types"][0][bad[0]] = bad[1]
+		errors = "\n".join(ArcadeFormat.validate_definition(def))
+		check.call(errors.contains(bad[2]), "%s = %s is reported: %s" % [bad[0], bad[1], errors])
+	var def: Dictionary = _design()["definition"]
+	def["enemy_types"] = []
+	def["rules"] = [ArcadeFormat.points_rule("my-enemy-1", 5)]
+	errors = "\n".join(ArcadeFormat.validate_definition(def))
+	check.call(errors.contains("Enemy 1 has an unknown type") and errors.contains("Rule 1 names an enemy"), "uses of a missing type reported: %s" % errors)
+
+
+func test_own_enemy_in_a_game() -> void:
+	var def: Dictionary = _design()["definition"]
+	def["rules"] = [ArcadeFormat.points_rule("my-enemy-1", 70), ArcadeFormat.points_rule("tank", 1000)]
+	var sim := _sim(def)
+	for t in 60 * 3:
+		sim.step(STILL)
+	check.call(sim.enemies.size() == 1 and sim.enemies[0]["hp"] == 5 and sim.enemies[0]["radius"] == 7.0, "it has the base type's health and its own hit size")
+	sim._damage(sim.enemies[0], 5)
+	sim.step(STILL)
+	check.call(sim.enemies.is_empty() and sim.score == 70, "rules tell it apart from its base type (score %d)" % sim.score)
+
+
+func test_tall_enemies_start_off_screen() -> void:
+	var def: Dictionary = _design()["definition"]
+	def["enemy_types"][0].merge({"height": 64, "radius": 30}, true)
+	def["enemies"] = []
+	def["rules"] = [{"event": "game_start", "actions": [{"block": "spawn_enemy", "params": {"type": "my-enemy-1", "x": 120}}]}]
+	var sim := _sim(def)
+	check.call(sim.enemies[0]["pos"].y == -32.0, "a 64 pixel enemy starts fully above the screen (%s)" % sim.enemies[0]["pos"].y)
+	sim.enemies[0]["pos"].y = 350.0
+	sim.player_lives = 9
+	sim.step(STILL)
+	check.call(sim.enemies.size() == 1, "and only leaves when all of it is below")
+
+
+func test_own_block_in_a_game() -> void:
+	var def: Dictionary = _design()["definition"]
+	for col in range(1, 15):
+		def["blocks"].append({"type": "steel", "x": col * 16, "at": 480})
+	check.call(ArcadeFormat.blocked_at(def) == -1, "a brick-like block counts as a way through")
+	var sim := _sim(def)
+	for i in 3:
+		check.call(sim.blocks.has(Vector2i(0, 30)), "it stands before hit %d" % (i + 1))
+		sim._damage_block(Vector2i(0, 30), 1)
+	check.call(not sim.blocks.has(Vector2i(0, 30)), "and breaks after three hits")
+	def["block_types"][0]["base"] = "steel"
+	check.call(ArcadeFormat.blocked_at(def) == 480, "as steel it closes the path")
+
+
+func test_runtime_plays_with_sprites() -> void:
+	var r := ArcadeFormat.prepare(_design())
+	var runtime := ShooterRuntime.new()
+	root.add_child(runtime)
+	runtime.assets = r.document["assets"]
+	var errors := runtime.load_game(r.document["definition"], GameSession.new("test", true))
+	check.call(errors.is_empty() and runtime.view.art.sprites.has(r.document["definition"]["player"]["sprite"]), "the runtime loads the sprites: %s" % ", ".join(errors))
+	var id: String = r.document["definition"]["player"]["sprite"]
+	check.call(runtime.view.art.sprites.frame_at(id, 0) == 0 and runtime.view.art.sprites.frame_at(id, 10) == 1 and runtime.view.art.sprites.frame_at(id, 20) == 0, "frames change at the sprite's speed")
+	runtime.unload()
+	runtime.free()
+
+
+# --- Editors -------------------------------------------------------------------------
+
+func _pixel_editor() -> PixelEditor:
+	var editor := PixelEditor.new()
+	root.add_child(editor)
+	editor.size = Vector2(1280, 720)
+	await root.get_tree().process_frame
+	editor._canvas.size = Vector2(600, 500)
+	return editor
+
+
+func _stroke(canvas: PixelCanvas, from: Vector2i, to: Vector2i, button := MOUSE_BUTTON_LEFT) -> void:
+	var at := func(p: Vector2i): return canvas.origin() + (Vector2(p) + Vector2(0.5, 0.5)) * canvas.zoom()
+	var press := InputEventMouseButton.new()
+	press.button_index = button
+	press.pressed = true
+	press.position = at.call(from)
+	canvas._gui_input(press)
+	var move := InputEventMouseMotion.new()
+	move.position = at.call(to)
+	canvas._gui_input(move)
+	var release := InputEventMouseButton.new()
+	release.button_index = button
+	release.position = move.position
+	canvas._gui_input(release)
+
+
+func test_drawing_tools_and_undo() -> void:
+	var e := await _pixel_editor()
+	check.call(e._validate().is_empty(), "the starter sprite is valid: %s" % ", ".join(e._validate()))
+	e._new_sprite()
+	e._set_color(Color("ff0000"))
+	_stroke(e._canvas, Vector2i(0, 8), Vector2i(15, 8))
+	check.call(range(16).all(func(x): return e.frames[0].get_pixel(x, 8) == Color("ff0000")), "a fast stroke has no holes")
+	check.call(e.dirty and e._undo.size() == 1, "one stroke is one undo step")
+	_stroke(e._canvas, Vector2i(0, 8), Vector2i(15, 8))
+	check.call(e._undo.size() == 1, "a stroke that changes nothing is none")
+	e._set_color(Color("00ff00"))
+	e._set_tool("fill")
+	_stroke(e._canvas, Vector2i(3, 2), Vector2i(3, 2))
+	check.call(e.frames[0].get_pixel(15, 0) == Color("00ff00") and e.frames[0].get_pixel(0, 9).a == 0.0, "fill stops at the line")
+	e._set_tool("pick")
+	_stroke(e._canvas, Vector2i(3, 8), Vector2i(3, 8))
+	check.call(e._canvas.color == Color("ff0000") and e._canvas.tool == "pencil", "the picker takes a color and goes back to the pencil")
+	_stroke(e._canvas, Vector2i(0, 8), Vector2i(1, 8), MOUSE_BUTTON_RIGHT)
+	check.call(e.frames[0].get_pixel(1, 8).a == 0.0, "right click erases")
+	e._canvas.mirror = true
+	_stroke(e._canvas, Vector2i(2, 12), Vector2i(2, 12))
+	check.call(e.frames[0].get_pixel(13, 12) == Color("ff0000"), "mirror draws on both halves")
+	for i in 4:
+		e._undo_step(e._undo, e._redo, "undo")
+	check.call(not SpriteFormat.art_rect(e.frames).has_area(), "undo goes back to the empty canvas")
+	e._undo_step(e._redo, e._undo, "redo")
+	check.call(e.frames[0].get_pixel(5, 8) == Color("ff0000"), "and redo brings it back")
+	e.free()
+
+
+func test_palette_frames_and_size() -> void:
+	var e := await _pixel_editor()
+	e._new_sprite()
+	e._set_color(Color("f8f8f8"))
+	_stroke(e._canvas, Vector2i(4, 4), Vector2i(11, 11))
+	e._on_palette_selected(1)
+	check.call(e._canvas.color == Color.WHITE and e._swatches.get_child_count() == 16, "the drawing color snaps to the palette")
+	check.call(e._fit_button.visible, "colors outside the palette can be fitted")
+	e._fit_to_palette()
+	check.call(e.frames[0].get_pixel(4, 4) == Color.WHITE and not e._fit_button.visible, "and then match it")
+	for i in 5:
+		e._add_frame()
+	check.call(e.frames.size() == 4 and e.frame == 3, "at most four frames")
+	_stroke(e._canvas, Vector2i(0, 0), Vector2i(0, 0))
+	check.call(e.frames[3].get_pixel(0, 0).a == 1.0 and e.frames[0].get_pixel(0, 0).a == 0.0, "frames are drawn on separately")
+	e._move_frame(-3 + 2)
+	check.call(e.frame == 2 and e.frames[2].get_pixel(0, 0).a == 1.0, "a frame can be moved")
+	e._delete_frame()
+	check.call(e.frames.size() == 3, "and deleted")
+	e.resize_canvas(32, 24)
+	check.call(e.frames[0].get_size() == Vector2i(32, 24) and e.frames[0].get_pixel(12, 8) == Color.WHITE, "a bigger canvas keeps the drawing in the middle")
+	e._undo_step(e._undo, e._redo, "undo")
+	check.call(e.frames[0].get_size() == Vector2i(16, 16) and int(e.sprite["width"]) == 16 and e._validate().is_empty(), "undo restores the size: %s" % ", ".join(e._validate()))
+	e.free()
+
+
+func test_draw_save_and_use_in_arcade() -> void:
+	var e := await _pixel_editor()
+	e._title_edit.text = "Test Slime"
+	e._title_edit.text_changed.emit("Test Slime")
+	e._save()
+	var id: String = e.sprite["sprite_id"]
+	check.call(not e.dirty and int(SpriteLibrary.find(id)["version"]) == 1, "the sprite is saved: %s" % e._status.text)
+	var arcade: Control = load("res://studios/arcade/editor/arcade_editor.gd").new()
+	root.add_child(arcade)
+	await root.get_tree().process_frame
+	var panel: SpritePanel = arcade._sprite_panel
+	var def: Dictionary = arcade.document["definition"]
+	var rule_count: int = def["rules"].size()
+	check.call(panel._saved.any(func(s): return s["sprite_id"] == id), "the Arcade editor lists it")
+	var saved := SpriteLibrary.find(id)
+	var type := panel.add_role(saved, "enemy", "zigzag")
+	check.call(arcade._canvas.tool == type and def["enemy_types"][0]["name"] == "Test Slime", "adding it as an enemy selects its tool")
+	check.call(def["rules"].size() == rule_count + 1, "and adds a scoring rule")
+	var second := panel.add_role(saved, "enemy", "boss")
+	check.call(def["enemy_types"][1]["name"] == "Test Slime 2" and second != type, "one sprite can be two enemies")
+	var block := panel.add_role(saved, "block", "spikes")
+	panel.add_role(saved, "player", "")
+	check.call(def["player"]["sprite"] == id and arcade.document["assets"]["sprites"].size() == 1, "all roles share one copy of the sprite")
+	def["enemies"].append({"type": type, "x": 100, "at": 700})
+	def["blocks"].append({"type": block, "x": 0, "at": 800})
+	arcade._on_changed()
+	check.call(arcade._validate().is_empty(), "the design is valid: %s" % ", ".join(arcade._validate()))
+	arcade._start_playtest()
+	check.call(arcade._runtime != null, "and plays: %s" % arcade._status.text)
+	arcade._stop_playtest()
+	# Draw on, save again: the game follows, and keeps a hit size set by hand.
+	def["enemy_types"][1]["radius"] = 20
+	e._title_edit.text_changed.emit("Big Slime")
+	e.resize_canvas(48, 48)
+	e._set_color(Color.WHITE)
+	_stroke(e._canvas, Vector2i(0, 0), Vector2i(47, 47))
+	e._save()
+	arcade.studio_shown()
+	check.call(def["enemy_types"][0]["name"] == "Big Slime" and def["enemy_types"][0]["height"] == 48 and def["enemy_types"][0]["radius"] == 24, "a new version updates the game's types")
+	check.call(def["enemy_types"][1]["radius"] == 20 and def["enemy_types"][1]["height"] == 48, "but not a hit size set by hand")
+	check.call(arcade._status.text.contains("Big Slime") and arcade.dirty, "and says so: %s" % arcade._status.text)
+	# Taking roles out.
+	arcade._canvas.tool = type
+	panel.remove_type("enemy_types", type)
+	check.call(def["enemies"].back()["type"] == "zigzag" and arcade._canvas.tool == "select", "a removed type leaves the built-in one behind")
+	panel.remove_type("enemy_types", second)
+	panel.remove_type("block_types", block)
+	check.call(def["blocks"].back()["type"] == "spikes" and def["rules"].size() == rule_count, "its scoring rules go too")
+	panel.clear_player()
+	check.call(arcade.document["assets"]["sprites"].is_empty() and arcade._validate().is_empty(), "unused sprites leave the package: %s" % ", ".join(arcade._validate()))
+	DirAccess.remove_absolute(SpriteLibrary.saved_path(id))
+	e.queue_free()
+	arcade.queue_free()
+	await root.get_tree().process_frame
+
+
+func test_level_map_places_own_types() -> void:
+	var doc := _design()
+	var canvas := LevelCanvas.new()
+	canvas.size = Vector2(600, 700)
+	root.add_child(canvas)
+	canvas.set_definition(doc["definition"], doc["assets"])
+	canvas.tool = "my-enemy-1"
+	canvas._on_left_press(canvas.level_to_screen(60, 400), false)
+	check.call(doc["definition"]["enemies"].back() == {"type": "my-enemy-1", "x": 60, "at": 400}, "an own enemy is placed like a built-in one")
+	canvas.tool = "my-block-1"
+	canvas._on_left_press(canvas.level_to_screen(40, 360), false)
+	check.call(doc["definition"]["blocks"].back()["type"] == "my-block-1", "and so is an own block")
+	canvas.free()
+
+
+func test_broken_own_types_do_not_open() -> void:
+	var arcade: Control = load("res://studios/arcade/editor/arcade_editor.gd").new()
+	root.add_child(arcade)
+	await root.get_tree().process_frame
+	var doc := _design()
+	doc["definition"]["enemy_types"][0].erase("base")
+	arcade._open_document(doc, PackedStringArray())
+	check.call(arcade._status.text.begins_with("Could not open"), "a design with broken types is refused: %s" % arcade._status.text)
+	doc = _design()
+	doc["assets"] = {}
+	arcade._open_document(doc, PackedStringArray())
+	check.call(arcade._status.text.begins_with("Opened") and arcade._problems.text.contains("missing"), "one with missing sprites opens and says so")
+	arcade.queue_free()
+	await root.get_tree().process_frame

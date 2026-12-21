@@ -19,6 +19,8 @@ const INVULNERABLE_TICKS := 90
 const MAX_ENEMIES := 200
 const MAX_BULLETS := 400
 const MAX_PICKUPS := 32
+## How far above the screen enemies come in. Taller own enemy types start higher.
+const DEFAULT_MARGIN := 8.0
 const PICKUP_SPEED := 35.0
 const PICKUP_RADIUS := 9.0
 const SHIELD_GRACE_TICKS := 60
@@ -28,6 +30,11 @@ const RESTART_CLEAR_ROWS := 4
 const FREE_PATHS := ["swoop_left", "swoop_right", "loop"]
 
 var definition: Dictionary
+## The game's enemy and block types, built-in and its own.
+var enemy_types: Dictionary = ShooterBlocks.ENEMY_TYPES
+var block_types: Dictionary = ShooterBlocks.BLOCK_TYPES
+## How far above the screen the tallest enemy type starts.
+var _max_margin := DEFAULT_MARGIN
 var interpreter: BlockInterpreter
 var rng := RandomNumberGenerator.new()
 
@@ -55,7 +62,8 @@ var multiplier := 1.0
 var outcome := ""
 var level_complete_sent := false
 
-## {type, pos: Vector2, hp, age, base_x, fire_timer, radius, wave, path, speed,
+## {type, pos: Vector2, hp, age, base_x, fire_timer, radius, margin, wave, path, speed,
+##  id, seen (ticks on screen), healed,
 ##  terrain, waiting, wait_tick, fire, fire_every, heading, turned, hold, spin, max_hp, boss, phase, arrived, hit}
 var enemies: Array[Dictionary] = []
 ## {pos: Vector2, vel: Vector2}
@@ -64,6 +72,7 @@ var player_bullets: Array[Dictionary] = []
 var enemy_bullets: Array[Dictionary] = []
 ## Power-ups falling down the screen: {kind, pos: Vector2}
 var pickups: Array[Dictionary] = []
+var _next_enemy_id := 1
 ## Terrain blocks still standing: grid cell (column, row) -> {type, hp, hit}.
 ## Row 0 is the bottom of the start screen. Read-only outside the simulation.
 var blocks: Dictionary = {}
@@ -103,6 +112,10 @@ var rule_errors: PackedStringArray = PackedStringArray()
 
 func setup(p_definition: Dictionary, program: Dictionary) -> void:
 	definition = p_definition
+	enemy_types = ShooterBlocks.enemy_catalog(definition)
+	block_types = ShooterBlocks.block_catalog(definition)
+	for type in enemy_types:
+		_max_margin = maxf(_max_margin, _margin(type))
 	rng.seed = int(definition.get("seed", 1))
 	var f: Dictionary = definition["field"]
 	field = Vector2(f.get("width", 240), f.get("height", 320))
@@ -117,7 +130,7 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 	weapon = start_weapon
 	for b in definition.get("blocks", []):
 		var cell := Vector2i(int(b["x"]), int(b["at"])) / ShooterBlocks.BLOCK_SIZE
-		blocks[cell] = {"type": b["type"], "hp": int(ShooterBlocks.BLOCK_TYPES[b["type"]]["hp"]), "hit": 0}
+		blocks[cell] = {"type": b["type"], "hp": int(block_types[b["type"]]["hp"]), "hit": 0}
 	# The scroll always takes the ship to the level end, so nothing waits for a
 	# place beyond it.
 	for s in definition.get("sections", []):
@@ -171,6 +184,7 @@ func step(controls: Dictionary) -> void:
 	_move_pickups()
 	_report_broken_blocks()
 	_collide()
+	_count_enemy_seconds()
 	if tick % TICK_RATE == 0:
 		_dispatch(ShooterBlocks.EVENT_EVERY_SECOND, {"seconds": tick / TICK_RATE})
 	if not level_complete_sent and distance >= level_length and _pending.is_empty() and _queued.is_empty() and enemies.is_empty():
@@ -271,7 +285,7 @@ func _spawn_due_enemies() -> void:
 		# Waiting enemies sit at their exact place on the map, so they are
 		# added just before that place scrolls into view (and move with this
 		# tick's scroll right after).
-		if float(_pending[0].get("at", 0)) > distance + field.y + (16.0 if waits else 0.0):
+		if float(_pending[0].get("at", 0)) > distance + field.y + (_max_margin + 8.0 if waits else 0.0):
 			break
 		var e: Dictionary = _pending.pop_front()
 		if waits:
@@ -281,10 +295,10 @@ func _spawn_due_enemies() -> void:
 			_queue_gapped(e, wave_id)
 			continue
 		var screen_y := field.y - (float(e.get("at", 0)) - distance)
-		_spawn(String(e["type"]), float(e.get("x", field.x / 2)), minf(screen_y, -8.0), wave_id)
+		_spawn(String(e["type"]), float(e.get("x", field.x / 2)), minf(screen_y, -_margin(e["type"])), wave_id)
 	while not _queued.is_empty() and int(_queued[0]["tick"]) <= tick:
 		var q: Dictionary = _queued.pop_front()
-		_spawn(String(q["enemy"]["type"]), float(q["enemy"].get("x", field.x / 2)), -8.0, String(q["enemy"].get("wave", "")))
+		_spawn(String(q["enemy"]["type"]), float(q["enemy"].get("x", field.x / 2)), -_margin(q["enemy"]["type"]), String(q["enemy"].get("wave", "")))
 
 
 ## Sends "Section passed" once for each section, when the whole ship is above it.
@@ -344,14 +358,18 @@ func _send_wave(wave_id: String) -> void:
 		if _wave_gap_ticks(wave_id) > 0:
 			_queue_gapped(e, wave_id)
 		else:
-			_spawn(String(e["type"]), float(e.get("x", field.x / 2)), -8.0 - (float(e.get("at", 0)) - first_at), wave_id)
+			_spawn(String(e["type"]), float(e.get("x", field.x / 2)), -_margin(e["type"]) - (float(e.get("at", 0)) - first_at), wave_id)
 	_spawn_due_enemies()
 
 
-func _spawn(type: String, x: float, y: float = -8.0, wave: String = "", waiting := false) -> void:
-	if enemies.size() >= MAX_ENEMIES or not ShooterBlocks.ENEMY_TYPES.has(type):
+func _margin(type: String) -> float:
+	return maxf(DEFAULT_MARGIN, float(enemy_types.get(type, {}).get("height", 0)) / 2.0)
+
+
+func _spawn(type: String, x: float, y: float = -DEFAULT_MARGIN, wave: String = "", waiting := false) -> void:
+	if enemies.size() >= MAX_ENEMIES or not enemy_types.has(type):
 		return
-	var spec: Dictionary = ShooterBlocks.ENEMY_TYPES[type]
+	var spec: Dictionary = enemy_types[type]
 	var settings: Dictionary = _waves.get(wave, {})
 	var path: String = settings.get("path", "default")
 	if path == "default":
@@ -359,21 +377,23 @@ func _spawn(type: String, x: float, y: float = -8.0, wave: String = "", waiting 
 	var e := {
 		"type": type, "pos": Vector2(x, y), "hp": int(spec["hp"]), "age": 0,
 		"base_x": x, "fire_timer": int(spec["fire_every"]) / 2 + rng.randi_range(0, 30),
-		"radius": float(spec["radius"]), "wave": wave,
+		"radius": float(spec["radius"]), "margin": _margin(type), "wave": wave,
 		"path": path, "speed": float(spec["speed"]) * float(settings.get("speed", 100)) / 100.0,
 		"fire": "none", "fire_every": 0, "heading": PI / 2, "turned": 0.0, "hold": 0, "spin": 0.0, "spin_x": 0.0,
 		"shot_speed": ENEMY_BULLET_SPEED * float(settings.get("shot_speed", 100)) / 100.0,
+		"id": _next_enemy_id, "seen": 0, "healed": false,
 		"max_hp": int(spec["hp"]), "boss": spec.get("boss", false), "phase": 1, "arrived": false, "hit": 0,
 		"terrain": "pass" if spec.get("boss", false) else String(settings.get("terrain", "blocked")),
 		"waiting": waiting, "wait_tick": -1,
 	}
 	_set_attack(e, settings.get("fire", "default"))
+	_next_enemy_id += 1
 	enemies.append(e)
 
 
 ## Sets an enemy's shot pattern and how often it fires.
 func _set_attack(e: Dictionary, fire: String) -> void:
-	var fire_every := int(ShooterBlocks.ENEMY_TYPES[e["type"]]["fire_every"])
+	var fire_every := int(enemy_types[e["type"]]["fire_every"])
 	if fire == "default":
 		fire = "aimed" if fire_every > 0 else "none"
 	elif fire != "none" and fire_every == 0:
@@ -398,7 +418,7 @@ func _move_enemies() -> void:
 		if not e["arrived"] and e["pos"].y > 0:
 			e["arrived"] = true
 			if e["boss"]:
-				_dispatch(ShooterBlocks.EVENT_BOSS_ARRIVES, {"wave": e["wave"], "pos": e["pos"]})
+				_dispatch(ShooterBlocks.EVENT_BOSS_ARRIVES, {"wave": e["wave"], "pos": e["pos"], "enemy_id": e["id"]})
 		var free: bool = e["path"] in FREE_PATHS
 		if not e["waiting"] and e["fire"] != "none" and e["pos"].y > 0:
 			e["fire_timer"] -= 1
@@ -409,8 +429,9 @@ func _move_enemies() -> void:
 					_fire_pattern("spiral", e["pos"], e["shot_speed"], e["spin"])
 				else:
 					_fire_pattern(e["fire"], e["pos"], e["shot_speed"])
-		var out: bool = e["pos"].y > field.y + 12 or (free and (e["pos"].x < -12 or e["pos"].x > field.x + 12 \
-			or (e["arrived"] and e["pos"].y < -24)))
+		var edge: float = e["margin"] + 4.0
+		var out: bool = e["pos"].y > field.y + edge or (free and (e["pos"].x < -edge or e["pos"].x > field.x + edge \
+			or (e["arrived"] and e["pos"].y < -edge - 12.0)))
 		if out:
 			enemies.remove_at(i)
 			_dispatch(ShooterBlocks.EVENT_ENEMY_ESCAPED, {"enemy_type": e["type"], "wave": e["wave"]})
@@ -561,7 +582,7 @@ func _blocks_under(pos: Vector2, half: float) -> Array[Vector2i]:
 
 
 func _any_hurts(cells: Array[Vector2i]) -> bool:
-	return cells.any(func(c): return ShooterBlocks.BLOCK_TYPES[blocks[c]["type"]]["hurts"])
+	return cells.any(func(c): return block_types[blocks[c]["type"]]["hurts"])
 
 
 ## Moves a body down out of blocks that scrolled into it. Returns {pos, hurts}.
@@ -596,7 +617,7 @@ func _slide(pos: Vector2, half: float, motion: Vector2) -> Dictionary:
 
 func _damage_block(cell: Vector2i, amount: int) -> void:
 	var b: Dictionary = blocks[cell]
-	if int(ShooterBlocks.BLOCK_TYPES[b["type"]]["hp"]) == 0:
+	if int(block_types[b["type"]]["hp"]) == 0:
 		return
 	b["hp"] -= amount
 	b["hit"] = tick
@@ -704,11 +725,53 @@ func _damage(e: Dictionary, amount: int) -> void:
 			phase += 1
 	while e["phase"] < phase:
 		e["phase"] += 1
-		_dispatch(ShooterBlocks.EVENT_BOSS_PHASE, {"phase": e["phase"], "wave": e["wave"], "pos": e["pos"]})
+		_dispatch(ShooterBlocks.EVENT_BOSS_PHASE, {"phase": e["phase"], "wave": e["wave"], "pos": e["pos"], "enemy_id": e["id"]})
 
 
 func _bosses() -> Array:
 	return enemies.filter(func(e): return e["boss"] and e["arrived"])
+
+
+## Sends "Each second an enemy is on screen", for each enemy on its own clock.
+## Without a rule that listens, only the clocks run.
+func _count_enemy_seconds() -> void:
+	var listening := interpreter.has_handler(ShooterBlocks.EVENT_ENEMY_SECOND)
+	for e in enemies.duplicate():  # a rule may spawn more
+		if e["waiting"] or not e["arrived"]:
+			continue
+		e["seen"] += 1
+		if listening and e["seen"] % TICK_RATE == 0 and not is_over():
+			_dispatch(ShooterBlocks.EVENT_ENEMY_SECOND, {"enemy_type": e["type"], "wave": e["wave"],
+				"seconds": e["seen"] / TICK_RATE, "pos": e["pos"], "enemy_id": e["id"]})
+
+
+## The living enemy an event is about, or {}.
+func _enemy_of(ctx: Dictionary) -> Dictionary:
+	for e in enemies:
+		if e["id"] == ctx.get("enemy_id", 0) and e["hp"] > 0:
+			return e
+	return {}
+
+
+## Gives hitpoints back to damaged enemies on screen, up to what they started
+## with. A boss stays in the phase it has reached.
+func _heal(to: String, amount: int, ctx: Dictionary) -> void:
+	for e in enemies:
+		if e["hp"] <= 0 or e["hp"] >= e["max_hp"] or not e["arrived"]:
+			continue
+		var is_this: bool = e["id"] == ctx.get("enemy_id", 0)
+		var chosen := false
+		match to:
+			"this": chosen = is_this
+			"near": chosen = not is_this and ctx.has("pos") and e["pos"].distance_to(ctx["pos"]) <= ShooterBlocks.HEAL_RANGE
+			"wave": chosen = e["wave"] != "" and e["wave"] == ctx.get("wave", "")
+			"all": chosen = true
+			"bosses": chosen = e["boss"]
+		if chosen:
+			var added := mini(amount, e["max_hp"] - e["hp"])
+			e["hp"] += added
+			e["healed"] = true
+			_event(&"enemy_healed", {"enemy_type": e["type"], "amount": added, "pos": e["pos"]})
 
 
 ## Counts one wave member as gone. When the last one is gone, the wave is
@@ -763,6 +826,10 @@ func _dispatch(event_id: String, data: Dictionary) -> void:
 func _queries() -> Dictionary:
 	return {
 		"enemy_type_is": func(p, ctx): return ctx.get("enemy_type", "") == p["type"],
+		"cooldown": func(p, ctx): return int(ctx.get("seconds", 0)) > 0 and int(ctx["seconds"]) % int(p["seconds"]) == 0,
+		"enemy_health": func(p, ctx):
+			var e := _enemy_of(ctx)
+			return not e.is_empty() and e["hp"] * 100 <= e["max_hp"] * int(p["percent"]),
 		"wave_is": func(p, ctx): return ctx.get("wave", "") == p["wave"],
 		"score_at_least": func(p, _ctx): return score >= int(p["amount"]),
 		"lives_at_most": func(p, _ctx): return player_lives <= int(p["amount"]),
@@ -796,7 +863,8 @@ func _actions() -> Dictionary:
 		"set_multiplier": func(p, _ctx):
 			multiplier = float(p["value"])
 			_event(&"message", {"text": "x%s" % str(multiplier)}),
-		"spawn_enemy": func(p, _ctx): _spawn(String(p["type"]), float(p["x"])),
+		"spawn_enemy": func(p, _ctx): _spawn(String(p["type"]), float(p["x"]), -_margin(p["type"])),
+		"add_hitpoints": func(p, ctx): _heal(String(p["to"]), int(p["amount"]), ctx),
 		"drop_powerup": func(p, ctx): _drop_powerup(String(p["kind"]), ctx.get("pos", Vector2(field.x / 2, 16))),
 		"give_powerup": func(p, _ctx): _apply_powerup(String(p["kind"])),
 		"set_weapon": func(p, _ctx): weapon = String(p["weapon"]),
@@ -810,7 +878,7 @@ func _actions() -> Dictionary:
 				_set_attack(b, String(p["fire"])),
 		"set_boss_speed": func(p, _ctx):
 			for b in _bosses():
-				b["speed"] = float(ShooterBlocks.ENEMY_TYPES[b["type"]]["speed"]) * int(p["percent"]) / 100.0,
+				b["speed"] = float(enemy_types[b["type"]]["speed"]) * int(p["percent"]) / 100.0,
 		"clear_bullets": func(_p, _ctx): enemy_bullets.clear(),
 		"send_wave": func(p, _ctx): _send_wave(String(p["wave"])),
 		"set_scroll_speed": func(p, _ctx): scroll_speed = float(p["speed"]),

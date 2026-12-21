@@ -21,22 +21,31 @@ extends RefCounted
 ##   8  Sections: "sections" names groups of blocks, and a block can carry a
 ##      "section" id. Rules get "Section passed", "Section is" and "Section
 ##      was passed". Waves get "wait_section" (wait for a section to be passed).
+##   9  Own types: "enemy_types" and "block_types" give a PixelStudio sprite a
+##      role in this game. Each has a name, a sprite and the built-in type it
+##      behaves like, and is used by its id like a built-in type. player.sprite
+##      changes the ship's look. Sprites are in the package's assets.
+##  10  Hitpoints: "enemy_hp" sets the hitpoints of enemy types (type id ->
+##      number). Rules get "Each second an enemy is on screen", "Cooldown",
+##      "Enemy health at most" and "Add hitpoints".
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
 ## old migration once it has shipped.
 
 const GENRE := "arcade.shooter"
-const CURRENT_VERSION := 8
+const CURRENT_VERSION := 10
 const MAX_WAVES := 64
 const MAX_BLOCKS := 4000
 const MAX_SECTIONS := 64
+const MAX_OWN_TYPES := 32
+const MAX_HIT_RADIUS := 32
 const FIELD_WIDTH := 240
 const FIELD_HEIGHT := 320
 
 
 static func migrations() -> Dictionary:
-	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8}
+	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10}
 
 
 static func new_document(title: String = "Untitled shooter") -> Dictionary:
@@ -51,7 +60,10 @@ static func default_definition() -> Dictionary:
 	return {
 		"seed": 1,
 		"field": {"width": FIELD_WIDTH, "height": FIELD_HEIGHT, "level_length": 1600, "scroll_speed": 30},
-		"player": {"x": 120, "y": 290, "lives": 3, "speed": 100, "fire_cooldown": 8, "weapon": "single"},
+		"player": {"x": 120, "y": 290, "lives": 3, "speed": 100, "fire_cooldown": 8, "weapon": "single", "sprite": ""},
+		"enemy_types": [],
+		"block_types": [],
+		"enemy_hp": {},
 		"enemies": [],
 		"waves": [],
 		"blocks": [],
@@ -70,13 +82,12 @@ static func no_music() -> Dictionary:
 static func default_rules() -> Array:
 	var rules := []
 	for type in ShooterBlocks.enemy_type_ids():
-		var points: int = {"grunt": 100, "zigzag": 150, "diver": 200, "tank": 500, "boss": 10000}.get(type, 100)
-		rules.append(_points_rule(type, points))
+		rules.append(points_rule(type, ShooterBlocks.DEFAULT_POINTS.get(type, 100)))
 	rules.append({"event": ShooterBlocks.EVENT_LEVEL_COMPLETE, "actions": [{"block": "win_game"}]})
 	return rules
 
 
-static func _points_rule(type: String, points: int) -> Dictionary:
+static func points_rule(type: String, points: int) -> Dictionary:
 	return {
 		"event": ShooterBlocks.EVENT_ENEMY_DESTROYED,
 		"condition": {"block": "enemy_type_is", "params": {"type": type}},
@@ -102,6 +113,7 @@ static func prepare(document: Dictionary) -> FormatMigrator.Result:
 	result.errors.append_array(validate_definition(result.document.get("definition", {})))
 	if result.ok():
 		result.errors.append_array(_check_music(result.document))
+		result.errors.append_array(_check_sprites(result.document))
 	return result
 
 
@@ -142,16 +154,86 @@ static func _check_music(document: Dictionary) -> PackedStringArray:
 	return errors
 
 
+## Every use of a sprite in the game: [{"name", "sprite"}].
+static func sprite_uses(definition: Dictionary) -> Array:
+	var uses := []
+	if definition["player"].get("sprite", "") != "":
+		uses.append({"name": "The player ship", "sprite": definition["player"]["sprite"]})
+	for t in definition["enemy_types"] + definition["block_types"]:
+		uses.append({"name": "\"%s\"" % t["name"], "sprite": t["sprite"]})
+	return uses
+
+
+## Every sprite the game uses must be in its assets, and valid.
+static func _check_sprites(document: Dictionary) -> PackedStringArray:
+	var errors := PackedStringArray()
+	var sprites = document.get("assets", {}).get("sprites", {})
+	for use in sprite_uses(document["definition"]):
+		var sprite = sprites.get(use["sprite"]) if typeof(sprites) == TYPE_DICTIONARY else null
+		if typeof(sprite) != TYPE_DICTIONARY:
+			errors.append("%s uses a sprite that is missing. Remove it in My sprites and add it again." % use["name"])
+			continue
+		var prepared := SpriteFormat.prepare(sprite)
+		if prepared.ok():
+			sprites[use["sprite"]] = prepared.document
+		else:
+			errors.append("%s uses a broken sprite: %s" % [use["name"], prepared.errors[0]])
+	return errors
+
+
+## Problems in the game's own enemy and block types. Nothing else in the
+## definition can be read safely until this is empty.
+static func check_own_types(definition: Dictionary) -> PackedStringArray:
+	var errors := PackedStringArray()
+	if typeof(definition.get("player")) != TYPE_DICTIONARY or typeof(definition["player"].get("sprite", "")) != TYPE_STRING:
+		errors.append("The player ship's settings are broken.")
+	for kind in [["enemy_types", ShooterBlocks.ENEMY_TYPES, "enemy"], ["block_types", ShooterBlocks.BLOCK_TYPES, "block"]]:
+		var types = definition.get(kind[0])
+		if typeof(types) != TYPE_ARRAY or types.size() > MAX_OWN_TYPES:
+			errors.append("The list of this game's own %s types is broken or has more than %d." % [kind[2], MAX_OWN_TYPES])
+			continue
+		var seen := {}
+		for t in types:
+			if typeof(t) != TYPE_DICTIONARY or not ["id", "name", "sprite", "base"].all(func(k): return typeof(t.get(k)) == TYPE_STRING):
+				errors.append("One of this game's own %s types is broken." % kind[2])
+				continue
+			if t["id"].is_empty() or seen.has(t["id"]) or kind[1].has(t["id"]):
+				errors.append("Two %s types share the id \"%s\"." % [kind[2], t["id"]])
+			seen[t["id"]] = true
+			if not kind[1].has(t["base"]):
+				errors.append("\"%s\" behaves like an unknown %s type." % [t["name"], kind[2]])
+			if kind[2] == "enemy" and not (_in_range(t.get("radius"), 1, MAX_HIT_RADIUS) and _in_range(t.get("height"), 1, SpriteFormat.MAX_SIZE)):
+				errors.append("\"%s\" needs a hit size between 1 and %d." % [t["name"], MAX_HIT_RADIUS])
+	var hitpoints = definition.get("enemy_hp")
+	if typeof(hitpoints) != TYPE_DICTIONARY:
+		errors.append("The hitpoints of this game's enemies are broken.")
+	elif errors.is_empty():
+		for type in hitpoints:
+			if not ShooterBlocks.ENEMY_TYPES.has(type) and not definition["enemy_types"].any(func(t): return t["id"] == type):
+				errors.append("Hitpoints are set for an enemy type that does not exist (\"%s\")." % type)
+			elif not _in_range(hitpoints[type], 1, ShooterBlocks.MAX_HITPOINTS):
+				errors.append("Enemy hitpoints must be between 1 and %d." % ShooterBlocks.MAX_HITPOINTS)
+	return errors
+
+
+static func _in_range(value, lo: float, hi: float) -> bool:
+	return typeof(value) in [TYPE_INT, TYPE_FLOAT] and value >= lo and value <= hi
+
+
 static func validate_definition(definition) -> PackedStringArray:
 	var errors := PackedStringArray()
 	if typeof(definition) != TYPE_DICTIONARY:
 		errors.append("The game definition is missing.")
 		return errors
-	for key in ["field", "player", "enemies", "waves", "blocks", "sections", "rules"]:
+	for key in ["field", "player", "enemies", "waves", "blocks", "sections", "rules", "enemy_types", "block_types", "enemy_hp"]:
 		if not definition.has(key):
 			errors.append("The game definition is missing \"%s\"." % key)
 	if not errors.is_empty():
 		return errors
+	errors.append_array(check_own_types(definition))
+	if not errors.is_empty():
+		return errors
+	var enemy_types := ShooterBlocks.enemy_catalog(definition)
 	var music = definition.get("music", no_music())
 	if typeof(music) != TYPE_DICTIONARY or typeof(music.get("song")) != TYPE_STRING or typeof(music.get("start_section")) != TYPE_STRING:
 		errors.append("The music settings are broken.")
@@ -182,7 +264,7 @@ static func validate_definition(definition) -> PackedStringArray:
 	var enemies: Array = definition["enemies"]
 	for i in enemies.size():
 		var e = enemies[i]
-		if typeof(e) != TYPE_DICTIONARY or not ShooterBlocks.ENEMY_TYPES.has(e.get("type", "")):
+		if typeof(e) != TYPE_DICTIONARY or not enemy_types.has(e.get("type", "")):
 			errors.append("Enemy %d has an unknown type." % (i + 1))
 		elif e.has("wave") and not wave_names.has(e["wave"]):
 			errors.append("Enemy %d belongs to a wave that no longer exists." % (i + 1))
@@ -205,11 +287,11 @@ static func validate_definition(definition) -> PackedStringArray:
 	var compiled := BlockCompiler.new(ShooterBlocks.library()).compile(definition["rules"])
 	errors.append_array(compiled.errors)
 	if compiled.ok():
-		errors.append_array(_check_group_refs(definition["rules"], {"wave": wave_names, "block_section": section_names}))
+		errors.append_array(_check_group_refs(definition["rules"], {"wave": wave_names, "block_section": section_names, "enemy_type": enemy_types}))
 	return errors
 
 
-## Rule blocks that name a wave or a section must name one that exists.
+## Rule blocks that name a wave, section or enemy type must name one that exists.
 ## [param names]: parameter type -> known ids.
 static func _check_group_refs(rules: Array, names: Dictionary) -> PackedStringArray:
 	var errors := PackedStringArray()
@@ -227,8 +309,8 @@ static func _check_group_refs(rules: Array, names: Dictionary) -> PackedStringAr
 			for pname in spec.get("params", {}):
 				var type: String = spec["params"][pname].get("type", "")
 				if names.has(type) and not names[type].has(b.get("params", {}).get(pname, "")):
-					var kind := "wave" if type == "wave" else "section"
-					errors.append("Rule %d names a %s that no longer exists. Pick another %s." % [i + 1, kind, kind])
+					var kind: String = {"wave": "a wave", "block_section": "a section", "enemy_type": "an enemy"}[type]
+					errors.append("Rule %d names %s that no longer exists. Pick another one." % [i + 1, kind])
 	return errors
 
 
@@ -271,9 +353,10 @@ static func _check_blocks(definition: Dictionary, section_names: Dictionary) -> 
 	var ship := Vector2(player.get("x", FIELD_WIDTH / 2.0), FIELD_HEIGHT - float(player.get("y", FIELD_HEIGHT - 30)))
 	var ship_box := Rect2(ship, Vector2.ZERO).grow(ShooterSim.PLAYER_HALF)
 	var seen := {}
+	var block_types := ShooterBlocks.block_catalog(definition)
 	for i in blocks.size():
 		var b = blocks[i]
-		if typeof(b) != TYPE_DICTIONARY or not ShooterBlocks.BLOCK_TYPES.has(b.get("type", "")):
+		if typeof(b) != TYPE_DICTIONARY or not block_types.has(b.get("type", "")):
 			errors.append("Block %d has an unknown type." % (i + 1))
 			continue
 		if not _on_grid(b.get("x")) or not _on_grid(b.get("at")) or b["x"] > FIELD_WIDTH - size:
@@ -324,8 +407,9 @@ static func blocked_at(definition: Dictionary) -> int:
 	var start := int((FIELD_HEIGHT - float(player["y"])) / size)
 	var walls := {}  # row -> bit mask of closed columns
 	var top := start
+	var block_types := ShooterBlocks.block_catalog(definition)
 	for b in definition.get("blocks", []):
-		if b["type"] == "brick":
+		if int(block_types[b["type"]]["hp"]) > 0:
 			continue
 		var row := int(b["at"]) / size
 		walls[row] = int(walls.get(row, 0)) | (1 << (int(b["x"]) / size))
@@ -361,8 +445,16 @@ static func blocked_at(definition: Dictionary) -> int:
 static func hints(definition: Dictionary) -> PackedStringArray:
 	var out := PackedStringArray()
 	var sent := {}
-	for r in definition.get("rules", []):
+	var rules: Array = definition.get("rules", [])
+	for i in rules.size():
+		var r: Dictionary = rules[i]
+		var provides: Array = ShooterBlocks.library().events[r["event"]]["provides"]
 		for a in r.get("actions", []):
+			if a.get("block", "") == "add_hitpoints":
+				var to: String = a["params"]["to"]
+				var needs: Array = {"this": ["enemy"], "near": ["enemy", "enemy_type"], "wave": ["wave"]}.get(to, [])
+				if not needs.is_empty() and not needs.any(func(n): return n in provides):
+					out.append("Rule %d adds hitpoints to \"%s\", but its event is not about a living enemy. Use \"Each second an enemy is on screen\", or pick \"All enemies\"." % [i + 1, ShooterBlocks.value_label(to)])
 			if a.get("block", "") == "send_wave":
 				sent[a.get("params", {}).get("wave", "")] = true
 	for w in definition.get("waves", []):
@@ -385,6 +477,26 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 
 
 # --- Migrations ---------------------------------------------------------------
+
+## v10 adds hitpoints per enemy type. Older designs keep the normal ones.
+static func _migrate_v9_to_v10(doc: Dictionary) -> Dictionary:
+	var def: Dictionary = doc.get("definition", {})
+	if not def.has("enemy_hp"):
+		def["enemy_hp"] = {}
+	doc["definition"] = def
+	return doc
+
+
+## v9 adds a game's own enemy and block types and the ship's sprite. Older
+## designs have none and look as before.
+static func _migrate_v8_to_v9(doc: Dictionary) -> Dictionary:
+	var def: Dictionary = doc.get("definition", {})
+	def.merge({"enemy_types": [], "block_types": []})
+	if typeof(def.get("player")) == TYPE_DICTIONARY and not def["player"].has("sprite"):
+		def["player"]["sprite"] = ""
+	doc["definition"] = def
+	return doc
+
 
 ## v4 adds wave behaviour settings and the ship's starting weapon. Old waves
 ## keep moving and shooting the way their enemy types always did.
@@ -465,7 +577,7 @@ static func _migrate_v1_to_v2(doc: Dictionary) -> Dictionary:
 	var rules := []
 	var points: Dictionary = def.get("points_per_enemy", {})
 	for type in points:
-		rules.append(_points_rule(type, int(points[type])))
+		rules.append(points_rule(type, int(points[type])))
 	rules.append({"event": ShooterBlocks.EVENT_LEVEL_COMPLETE, "actions": [{"block": "win_game"}]})
 	def.erase("points_per_enemy")
 	def["rules"] = rules

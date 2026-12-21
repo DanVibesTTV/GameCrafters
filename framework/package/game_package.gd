@@ -7,20 +7,22 @@ extends RefCounted
 ## On disk a package is a zip archive:
 ##   manifest.json    - format version, game id, genre, versions, features, player modes
 ##   definition.json  - the genre's game definition
-##   assets/<kind>/<id>.json - shared assets the game uses, such as its
-##                      TrackerStudio song (assets/songs/<song_id>.json). Each
-##                      asset carries its own format version.
+##   assets/<kind>/<id>.json - shared assets the game uses: its TrackerStudio
+##                      song (assets/songs/<song_id>.json) and its PixelStudio
+##                      sprites (assets/sprites/<sprite_id>.json). Each asset
+##                      carries its own format version.
 ##
 ## The document used in memory is:
 ##   { "format_version": int, "manifest": {...}, "definition": {...},
-##     "assets": { "songs": { song_id: song } } }   ("assets" is optional)
+##     "assets": { "songs": { song_id: song }, "sprites": { sprite_id: sprite } } }   ("assets" is optional)
 
 const EXTENSION := "gwgame"
 const FORMAT_ID := "gamecrafters.game"
 const MANIFEST_FILE := "manifest.json"
 const DEFINITION_FILE := "definition.json"
 const ASSETS_DIR := "assets/"
-const ASSET_KINDS := ["songs"]
+## Kinds of assets, and the field inside each asset that holds its id.
+const ASSET_KINDS := {"songs": "song_id", "sprites": "sprite_id"}
 
 ## Manifest keys every package must have, with their expected type.
 const MANIFEST_SCHEMA := {
@@ -133,8 +135,8 @@ static func read_file(path: String, errors: PackedStringArray) -> Dictionary:
 			continue
 		if not assets.has(kind):
 			assets[kind] = {}
-		# Songs are keyed by the id inside them, so a renamed file still matches.
-		assets[kind][String(item.get("song_id", f.get_file().get_basename()))] = item
+		# Assets are keyed by the id inside them, so a renamed file still matches.
+		assets[kind][String(item.get(ASSET_KINDS[kind], f.get_file().get_basename()))] = item
 	zip.close()
 	if typeof(manifest) != TYPE_DICTIONARY:
 		errors.append("manifest.json is not valid JSON.")

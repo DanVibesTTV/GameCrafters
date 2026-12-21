@@ -1,0 +1,821 @@
+class_name PixelEditor
+extends Control
+## GameCrafters: PixelStudio. A pixel-art editor for sprites that every studio
+## can use.
+##
+## Draw pixel by pixel with any color from the wheel, or keep to one of the
+## 16-color palettes. Up to four frames make a small animation. Saved sprites
+## show up in the Arcade editor's "My sprites", where each gets its role: an
+## enemy, a block type or the player's ship.
+
+const STUDIO_NAME := "GameCrafters: PixelStudio"
+const MAX_UNDO := 100
+const TOOLS := [
+	["pencil", "Pencil (B)", "Draw pixels. Right click erases."],
+	["eraser", "Eraser (E)", "Make pixels see-through"],
+	["fill", "Fill (G)", "Fill an area of one color. Right click clears it."],
+	["pick", "Color picker (I)", "Take a color from the drawing"],
+]
+const TOOL_KEYS := {KEY_B: "pencil", KEY_E: "eraser", KEY_G: "fill", KEY_I: "pick"}
+const SIZES := [8, 16, 24, 32, 48, 64]
+const MAX_SWATCHES := 32
+
+## The sprite's details. The pictures are in [member frames] until it is saved.
+var sprite: Dictionary
+var frames: Array[Image] = []
+var frame := 0
+var dirty := false
+
+var _canvas: PixelCanvas
+var _title_label: Label
+var _status: Label
+var _title_edit: LineEdit
+var _tags_edit: LineEdit
+var _tool_buttons := {}
+var _wheel: ColorPicker
+var _palette_pick: OptionButton
+var _swatches: GridContainer
+var _swatch_label: Label
+var _fit_button: Button
+var _width_pick: OptionButton
+var _height_pick: OptionButton
+var _frames_box: HBoxContainer
+var _add_frame_button: Button
+var _delete_frame_button: Button
+var _onion: CheckBox
+var _fps: SpinBox
+var _preview: TextureRect
+var _preview_small: TextureRect
+var _preview_textures: Array[ImageTexture] = []
+var _preview_time := 0.0
+var _problems: Label
+var _open_dialog: AcceptDialog
+var _open_list: ItemList
+var _confirm: ConfirmationDialog
+var _file_dialog: FileDialog
+var _undo: Array = []
+var _redo: Array = []
+var _before_stroke: Dictionary
+var _js_import_callback  # JavaScriptObject, kept alive while the browser file picker is open
+
+
+func _ready() -> void:
+	_build_ui()
+	_open_sprite(StarterSprite.build(), "This slime is a starter. Change it and press Save, or press New.")
+
+
+# --- Sprite ------------------------------------------------------------------------
+
+func _new_sprite() -> void:
+	_open_sprite(SpriteFormat.new_sprite(), "New sprite.")
+
+
+func _open_sprite(p_sprite: Dictionary, status: String) -> void:
+	sprite = p_sprite.duplicate(true)
+	frames = SpriteFormat.images(sprite)
+	sprite.erase("frames")
+	frame = 0
+	_undo.clear()
+	_redo.clear()
+	_title_edit.text = sprite["title"]
+	_tags_edit.text = ", ".join(PackedStringArray(sprite.get("tags", [])))
+	_load_into_ui()
+	_set_color(_canvas.color)
+	_validate()
+	dirty = false
+	_refresh_title()
+	_set_status(status)
+
+
+## The whole sprite as it is saved.
+func to_document() -> Dictionary:
+	var doc := sprite.duplicate(true)
+	SpriteFormat.set_images(doc, frames)
+	return doc
+
+
+func _load_into_ui() -> void:
+	_fps.set_value_no_signal(int(sprite["fps"]))
+	_palette_pick.select(maxi(0, _palette_pick.get_item_index(SpritePalettes.PALETTES.keys().find(sprite["palette"]) + 1)))
+	_select_size(_width_pick, int(sprite["width"]))
+	_select_size(_height_pick, int(sprite["height"]))
+	_refresh_frames()
+
+
+func _changed() -> void:
+	dirty = true
+	_refresh_title()
+	_validate()
+
+
+func _validate() -> PackedStringArray:
+	var errors := SpriteFormat.validate(to_document())
+	_problems.text = "\n".join(errors) if not errors.is_empty() else "No problems. Saved sprites can be used in the Arcade editor under My sprites."
+	_problems.add_theme_color_override("font_color", Color("7ae582") if errors.is_empty() else Color("ff7b7b"))
+	return errors
+
+
+func _refresh_title() -> void:
+	_title_label.text = "%s  ·  %s%s" % [STUDIO_NAME, sprite["title"], "  *" if dirty else ""]
+
+
+func _set_status(text: String) -> void:
+	_status.text = text
+
+
+# --- Undo --------------------------------------------------------------------------
+
+func _state() -> Dictionary:
+	return {"width": sprite["width"], "height": sprite["height"], "fps": sprite["fps"], "palette": sprite["palette"],
+		"frame": frame, "frames": frames.map(func(img): return img.get_data())}
+
+
+func _snapshot(state: Dictionary = _state()) -> void:
+	_undo.append(state)
+	if _undo.size() > MAX_UNDO:
+		_undo.pop_front()
+	_redo.clear()
+
+
+func _undo_step(from: Array, to: Array, what: String) -> void:
+	if from.is_empty():
+		_set_status("Nothing to %s." % what)
+		return
+	to.append(_state())
+	var state: Dictionary = from.pop_back()
+	for key in ["width", "height", "fps", "palette"]:
+		sprite[key] = state[key]
+	frames.clear()
+	for data in state["frames"]:
+		frames.append(Image.create_from_data(int(state["width"]), int(state["height"]), false, Image.FORMAT_RGBA8, data))
+	frame = state["frame"]
+	_load_into_ui()
+	_changed()
+	_set_status("%s." % what.capitalize())
+
+
+func _on_stroke_finished(changed: bool) -> void:
+	if not changed:
+		return
+	_snapshot(_before_stroke)
+	_refresh_frames()
+	_changed()
+
+
+# --- Tools and colors ----------------------------------------------------------------
+
+func _set_tool(tool: String) -> void:
+	_canvas.tool = tool
+	_tool_buttons[tool].button_pressed = true
+
+
+## Uses [param color] for drawing. With a palette on, its closest color is used.
+func _set_color(color: Color) -> void:
+	color.a = 1.0
+	_canvas.color = SpritePalettes.nearest(sprite["palette"], color)
+	_wheel.color = _canvas.color
+	_refresh_swatches()
+
+
+func _on_wheel_color(color: Color) -> void:
+	# The wheel keeps its own position while dragging; only the drawing color snaps.
+	_canvas.color = SpritePalettes.nearest(sprite["palette"], Color(color, 1.0))
+	if _canvas.tool in ["eraser", "pick"]:
+		_set_tool("pencil")
+	_refresh_swatches()
+
+
+func _on_color_picked(color: Color) -> void:
+	_set_color(color)
+	_set_tool("pencil")
+
+
+func _on_palette_selected(i: int) -> void:
+	_snapshot()
+	sprite["palette"] = "" if i == 0 else SpritePalettes.PALETTES.keys()[i - 1]
+	_set_color(_canvas.color)
+	_changed()
+
+
+## Colors in the drawing, in the order they appear.
+func _used_colors() -> Array[Color]:
+	var seen := {}
+	for img in frames:
+		for y in img.get_height():
+			for x in img.get_width():
+				var c := img.get_pixel(x, y)
+				if c.a > 0.0:
+					seen[c.to_rgba32()] = c
+	var out: Array[Color] = []
+	out.assign(seen.values())
+	return out
+
+
+## The palette's colors, or without a palette the colors already in the drawing.
+func _refresh_swatches() -> void:
+	for c in _swatches.get_children():
+		_swatches.remove_child(c)
+		c.queue_free()
+	var palette := SpritePalettes.colors(sprite["palette"])
+	var used := _used_colors()
+	var limited := not palette.is_empty()
+	_swatch_label.text = "Colors in this drawing"
+	_swatch_label.visible = not limited
+	var allowed := palette.map(func(c): return c.to_rgba32())
+	_fit_button.visible = limited and used.any(func(c): return not c.to_rgba32() in allowed)
+	for c: Color in (palette if limited else used.slice(0, MAX_SWATCHES)):
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(28, 24)
+		b.focus_mode = Control.FOCUS_NONE
+		b.tooltip_text = "#" + c.to_html(false)
+		var style := StyleBoxFlat.new()
+		style.bg_color = c
+		if c.to_rgba32() == _canvas.color.to_rgba32():
+			style.set_border_width_all(3)
+			style.border_color = Color.WHITE if c.get_luminance() < 0.6 else Color("ef476f")
+		for state in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(state, style)
+		b.pressed.connect(func():
+			_set_color(c)
+			if _canvas.tool in ["eraser", "pick"]:
+				_set_tool("pencil"))
+		_swatches.add_child(b)
+
+
+## Repaints the drawing with the closest colors of the palette.
+func _fit_to_palette() -> void:
+	_snapshot()
+	var nearest := {}
+	for img in frames:
+		for y in img.get_height():
+			for x in img.get_width():
+				var c := img.get_pixel(x, y)
+				if c.a > 0.0:
+					var key := c.to_rgba32()
+					if not nearest.has(key):
+						nearest[key] = SpritePalettes.nearest(sprite["palette"], c)
+					img.set_pixel(x, y, nearest[key])
+	_refresh_frames()
+	_changed()
+	_set_status("The drawing now uses only palette colors. Undo with Ctrl+Z.")
+
+
+# --- Size and frames -------------------------------------------------------------------
+
+func _select_size(pick: OptionButton, value: int) -> void:
+	# A sprite from elsewhere can have a size that is not in the list.
+	if pick.get_item_index(value) < 0:
+		pick.add_item(str(value), value)
+	pick.select(pick.get_item_index(value))
+
+
+func _on_size_selected() -> void:
+	resize_canvas(_width_pick.get_selected_id(), _height_pick.get_selected_id())
+
+
+## Changes the canvas size and keeps the drawing in the middle.
+func resize_canvas(width: int, height: int) -> void:
+	if width == int(sprite["width"]) and height == int(sprite["height"]):
+		return
+	var art := SpriteFormat.art_rect(frames)
+	_snapshot()
+	for i in frames.size():
+		var old := frames[i]
+		var img := SpriteFormat.new_image(width, height)
+		var shift := (Vector2i(width, height) - old.get_size()) / 2
+		img.blit_rect(old, Rect2i(Vector2i.ZERO, old.get_size()), shift)
+		frames[i] = img
+	sprite["width"] = width
+	sprite["height"] = height
+	_load_into_ui()
+	_changed()
+	var cut := art.has_area() and SpriteFormat.art_rect(frames).size != art.size
+	_set_status("Canvas is now %d x %d.%s" % [width, height, " Part of the drawing was cut off; Ctrl+Z brings it back." if cut else ""])
+
+
+func _show_frame(i: int) -> void:
+	frame = i
+	_refresh_frames()
+
+
+## Adds a copy of the current frame after it, ready to be changed.
+func _add_frame() -> void:
+	if frames.size() >= SpriteFormat.MAX_FRAMES:
+		return
+	_snapshot()
+	frames.insert(frame + 1, frames[frame].duplicate())
+	frame += 1
+	_refresh_frames()
+	_changed()
+
+
+func _delete_frame() -> void:
+	if frames.size() <= 1:
+		return
+	_snapshot()
+	frames.remove_at(frame)
+	frame = mini(frame, frames.size() - 1)
+	_refresh_frames()
+	_changed()
+
+
+func _move_frame(by: int) -> void:
+	var to := frame + by
+	if to < 0 or to >= frames.size():
+		return
+	_snapshot()
+	var img: Image = frames.pop_at(frame)
+	frames.insert(to, img)
+	frame = to
+	_refresh_frames()
+	_changed()
+
+
+func _clear_frame() -> void:
+	_snapshot()
+	frames[frame].fill(PixelCanvas.CLEAR)
+	_refresh_frames()
+	_changed()
+
+
+## Rebuilds everything that shows the pictures: canvas, strip, preview, swatches.
+func _refresh_frames() -> void:
+	_canvas.show_frame(frames[frame], frames[frame - 1] if _onion.button_pressed and frames.size() > 1 else null)
+	_preview_textures.clear()
+	for img in frames:
+		_preview_textures.append(ImageTexture.create_from_image(img))
+	for c in _frames_box.get_children():
+		_frames_box.remove_child(c)
+		c.queue_free()
+	var group := ButtonGroup.new()
+	for i in frames.size():
+		var b := Button.new()
+		b.icon = SpriteSet.icon(frames[i], 64)
+		b.text = str(i + 1)
+		b.toggle_mode = true
+		b.button_group = group
+		b.button_pressed = i == frame
+		b.focus_mode = Control.FOCUS_NONE
+		b.tooltip_text = "Frame %d" % (i + 1)
+		b.pressed.connect(func(): _show_frame.call_deferred(i))
+		_frames_box.add_child(b)
+	_add_frame_button.disabled = frames.size() >= SpriteFormat.MAX_FRAMES
+	_delete_frame_button.disabled = frames.size() <= 1
+	_preview_small.custom_minimum_size = frames[0].get_size()
+	_refresh_swatches()
+	_update_preview()
+
+
+func _process(delta: float) -> void:
+	_preview_time += delta
+	_update_preview()
+
+
+func _update_preview() -> void:
+	var i := int(_preview_time * int(sprite["fps"])) % _preview_textures.size()
+	if _preview.texture != _preview_textures[i]:
+		_preview.texture = _preview_textures[i]
+		_preview_small.texture = _preview_textures[i]
+
+
+# --- Save, open, export, import ------------------------------------------------------
+
+func _save() -> void:
+	var errors := _validate()
+	if not errors.is_empty():
+		_set_status("Not saved: %s" % errors[0])
+		return
+	var doc := to_document()
+	doc["version"] = int(doc["version"]) + 1
+	var err := SpriteLibrary.save(doc)
+	if err != OK:
+		_set_status("Could not save (error %d)." % err)
+		return
+	sprite["version"] = doc["version"]
+	dirty = false
+	_refresh_title()
+	_set_status("Saved \"%s\". Use it in the Arcade tab under My sprites." % sprite["title"])
+
+
+## Goes on with a copy, so the saved sprite stays as it is.
+func _make_copy() -> void:
+	sprite["sprite_id"] = SpriteFormat.new_id()
+	sprite["version"] = 0
+	sprite["title"] = ("%s copy" % sprite["title"]).left(SpriteFormat.MAX_TITLE)
+	_title_edit.text = sprite["title"]
+	_changed()
+	_set_status("This is a copy now. Save to keep it next to the first one.")
+
+
+func _show_open_dialog() -> void:
+	_open_list.clear()
+	for s in SpriteLibrary.list_saved():
+		_open_list.add_item("%s   (%d x %d)" % [s["title"], s["width"], s["height"]], SpriteSet.icon(SpriteFormat.images(s)[0], 32))
+		_open_list.set_item_metadata(_open_list.item_count - 1, s)
+	if _open_list.item_count == 0:
+		_open_list.add_item("No saved sprites yet.")
+		_open_list.set_item_disabled(0, true)
+	_open_dialog.popup_centered(Vector2i(520, 360))
+
+
+func _open_selected() -> void:
+	var sel := _open_list.get_selected_items()
+	if sel.is_empty() or _open_list.get_item_metadata(sel[0]) == null:
+		return
+	var s: Dictionary = _open_list.get_item_metadata(sel[0])
+	_open_dialog.hide()
+	_ask_discard(func(): _open_sprite(s, "Opened \"%s\"." % s["title"]))
+
+
+func _export() -> void:
+	var errors := _validate()
+	if not errors.is_empty():
+		_set_status("Not exported: %s" % errors[0])
+		return
+	var bytes := SpriteLibrary.to_text(to_document()).to_utf8_buffer()
+	var file_name := "%s.%s" % [_safe_name(sprite["title"]), SpriteFormat.EXTENSION]
+	if OS.has_feature("web"):
+		JavaScriptBridge.download_buffer(bytes, file_name, "application/json")
+		_set_status("Exported %s to your downloads." % file_name)
+		return
+	_file_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	_file_dialog.current_file = file_name
+	_file_dialog.set_meta("bytes", bytes)
+	_file_dialog.popup_centered_ratio(0.6)
+
+
+func _import() -> void:
+	if OS.has_feature("web"):
+		_web_pick_file()
+		return
+	_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_file_dialog.popup_centered_ratio(0.6)
+
+
+func _on_file_dialog_file(path: String) -> void:
+	if _file_dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE:
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		if f == null:
+			_set_status("Could not write %s." % path)
+			return
+		f.store_buffer(_file_dialog.get_meta("bytes"))
+		f.close()
+		_set_status("Exported to %s." % path)
+	else:
+		_ask_discard(func(): _import_text(FileAccess.get_file_as_string(path), path.get_file()))
+
+
+func _import_text(text: String, name: String) -> void:
+	var errors := PackedStringArray()
+	var s := SpriteLibrary.from_text(text, errors)
+	if not errors.is_empty():
+		_set_status("Could not open %s: %s" % [name, " ".join(errors)])
+		return
+	_open_sprite(s, "Imported \"%s\". Save to keep it." % s["title"])
+	dirty = true
+	_refresh_title()
+
+
+## Browser file picker (itch.io cannot store player files, so sprites travel as files).
+func _web_pick_file() -> void:
+	_js_import_callback = JavaScriptBridge.create_callback(func(args: Array):
+		var text := String(args[0])
+		var name := String(args[1]) if args.size() > 1 else "file"
+		_ask_discard(func(): _import_text(text, name)))
+	JavaScriptBridge.get_interface("window").gcSpriteImportCallback = _js_import_callback
+	JavaScriptBridge.eval("""
+		(function () {
+			var input = document.createElement('input');
+			input.type = 'file';
+			input.accept = '.gwsprite,.json';
+			input.onchange = function () {
+				var file = input.files[0];
+				if (!file) { return; }
+				var reader = new FileReader();
+				reader.onload = function () { window.gcSpriteImportCallback(reader.result, file.name); };
+				reader.readAsText(file);
+			};
+			input.click();
+		})();
+	""", true)
+
+
+func _ask_discard(then: Callable) -> void:
+	if not dirty:
+		then.call()
+		return
+	for c in _confirm.confirmed.get_connections():
+		_confirm.confirmed.disconnect(c["callable"])
+	_confirm.confirmed.connect(then, CONNECT_ONE_SHOT)
+	_confirm.popup_centered()
+
+
+static func _safe_name(title: String) -> String:
+	var out := ""
+	for ch in title.to_lower():
+		out += ch if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") else "-"
+	out = out.trim_prefix("-").trim_suffix("-")
+	return out if not out.is_empty() else "sprite"
+
+
+# --- UI construction -------------------------------------------------------------------
+
+func _build_ui() -> void:
+	var bg := ColorRect.new()
+	bg.color = Color("101225")
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	var root := VBoxContainer.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_theme_constant_override("separation", 0)
+	add_child(root)
+	root.add_child(_build_top_bar())
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(body)
+	_canvas = PixelCanvas.new()
+	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_canvas.stroke_started.connect(func(): _before_stroke = _state())
+	_canvas.stroke_finished.connect(_on_stroke_finished)
+	_canvas.color_picked.connect(_on_color_picked)
+	body.add_child(_scrolled(_build_left_panel()))
+	var middle := VBoxContainer.new()
+	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	middle.add_child(_canvas)
+	middle.add_child(_build_frame_strip())
+	body.add_child(middle)
+	body.add_child(_scrolled(_build_right_panel()))
+	var status_bar := PanelContainer.new()
+	_status = Label.new()
+	status_bar.add_child(_margin(_status, 4))
+	root.add_child(status_bar)
+	_build_dialogs()
+
+
+func _build_top_bar() -> Control:
+	var bar := PanelContainer.new()
+	var row := HBoxContainer.new()
+	bar.add_child(_margin(row, 6))
+	_title_label = Label.new()
+	_title_label.add_theme_font_size_override("font_size", 18)
+	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_label.clip_text = true
+	row.add_child(_title_label)
+	row.add_child(_button("Undo", func(): _undo_step(_undo, _redo, "undo"), "Undo (Ctrl+Z)"))
+	row.add_child(_button("Redo", func(): _undo_step(_redo, _undo, "redo"), "Redo (Ctrl+Y)"))
+	row.add_child(VSeparator.new())
+	row.add_child(_button("New", func(): _ask_discard(_new_sprite), "Start an empty sprite"))
+	row.add_child(_button("Open…", _show_open_dialog, "Open a saved sprite"))
+	row.add_child(_button("Copy", _make_copy, "Turn this into a copy with its own name, for a variation"))
+	row.add_child(_button("Save", _save, "Save this sprite (Ctrl+S). Saved sprites can be used in games."))
+	row.add_child(VSeparator.new())
+	row.add_child(_button("Export file", _export, "Download this sprite as a .gwsprite file to share"))
+	row.add_child(_button("Import file", _import, "Open a .gwsprite file someone shared"))
+	return bar
+
+
+func _build_left_panel() -> Control:
+	var panel := VBoxContainer.new()
+	panel.custom_minimum_size.x = 240
+	panel.add_child(_heading("Tools"))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	panel.add_child(grid)
+	var group := ButtonGroup.new()
+	for t in TOOLS:
+		var b := _button(t[1], func(): _canvas.tool = t[0], t[2])
+		b.toggle_mode = true
+		b.button_group = group
+		b.button_pressed = t[0] == "pencil"
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(b)
+		_tool_buttons[t[0]] = b
+	panel.add_child(_heading("Color"))
+	_wheel = ColorPicker.new()
+	_wheel.picker_shape = ColorPicker.SHAPE_HSV_WHEEL
+	_wheel.edit_alpha = false
+	_wheel.can_add_swatches = false
+	_wheel.presets_visible = false
+	_wheel.color_modes_visible = false
+	_wheel.sliders_visible = false
+	_wheel.sampler_visible = false
+	_wheel.add_theme_constant_override("sv_width", 200)
+	_wheel.add_theme_constant_override("sv_height", 200)
+	_wheel.color_changed.connect(_on_wheel_color)
+	panel.add_child(_wheel)
+	_palette_pick = OptionButton.new()
+	_palette_pick.focus_mode = Control.FOCUS_NONE
+	_palette_pick.tooltip_text = "Keep to 16 colors, so all sprites of a game match. The wheel then picks the closest palette color."
+	_palette_pick.add_item("Any color", 0)
+	for id in SpritePalettes.PALETTES:
+		_palette_pick.add_item("Palette: %s" % SpritePalettes.PALETTES[id]["label"])
+	_palette_pick.item_selected.connect(_on_palette_selected)
+	panel.add_child(_palette_pick)
+	_swatch_label = _dim_label("")
+	panel.add_child(_swatch_label)
+	_swatches = GridContainer.new()
+	_swatches.columns = 8
+	_swatches.add_theme_constant_override("h_separation", 2)
+	_swatches.add_theme_constant_override("v_separation", 2)
+	panel.add_child(_swatches)
+	_fit_button = _button("Fit drawing to palette", _fit_to_palette, "This drawing has colors outside the palette. Repaint them with the closest palette colors.")
+	panel.add_child(_fit_button)
+	return panel
+
+
+func _build_frame_strip() -> Control:
+	var bar := PanelContainer.new()
+	var row := HBoxContainer.new()
+	bar.add_child(_margin(row, 6))
+	_frames_box = HBoxContainer.new()
+	_frames_box.custom_minimum_size.y = 72
+	row.add_child(_frames_box)
+	var box := VBoxContainer.new()
+	row.add_child(box)
+	var buttons := HBoxContainer.new()
+	box.add_child(buttons)
+	_add_frame_button = _button("+ Frame", _add_frame, "Add a copy of this frame, up to %d frames" % SpriteFormat.MAX_FRAMES)
+	buttons.add_child(_add_frame_button)
+	buttons.add_child(_button("<", _move_frame.bind(-1), "Move this frame earlier"))
+	buttons.add_child(_button(">", _move_frame.bind(1), "Move this frame later"))
+	buttons.add_child(_button("Clear", _clear_frame, "Empty this frame"))
+	_delete_frame_button = _button("Delete", _delete_frame, "Delete this frame")
+	buttons.add_child(_delete_frame_button)
+	var options := HBoxContainer.new()
+	box.add_child(options)
+	var l := Label.new()
+	l.text = "Frames per second"
+	options.add_child(l)
+	_fps = SpinBox.new()
+	_fps.min_value = SpriteFormat.MIN_FPS
+	_fps.max_value = SpriteFormat.MAX_FPS
+	_fps.value_changed.connect(func(v):
+		_snapshot()
+		sprite["fps"] = int(v)
+		_changed())
+	options.add_child(_fps)
+	_onion = _check(options, "Show previous frame", false, "Shows the frame before this one faintly behind it", func(_on): _refresh_frames())
+	return bar
+
+
+func _build_right_panel() -> Control:
+	var panel := VBoxContainer.new()
+	panel.custom_minimum_size.x = 230
+	panel.add_child(_heading("Sprite"))
+	_title_edit = LineEdit.new()
+	_title_edit.placeholder_text = "Name"
+	_title_edit.max_length = SpriteFormat.MAX_TITLE
+	_title_edit.text_changed.connect(func(t):
+		sprite["title"] = t.strip_edges() if not t.strip_edges().is_empty() else "Untitled sprite"
+		_changed())
+	panel.add_child(_title_edit)
+	_tags_edit = LineEdit.new()
+	_tags_edit.placeholder_text = "Tags, separated by commas"
+	_tags_edit.text_changed.connect(func(t):
+		sprite["tags"] = Array(t.split(",", false)).map(func(s): return s.strip_edges()).filter(func(s): return s != "")
+		_changed())
+	panel.add_child(_tags_edit)
+	panel.add_child(_heading("Canvas"))
+	var row := HBoxContainer.new()
+	panel.add_child(row)
+	_width_pick = _size_pick(row, "Width in pixels")
+	var by := Label.new()
+	by.text = "x"
+	row.add_child(by)
+	_height_pick = _size_pick(row, "Height in pixels")
+	panel.add_child(_dim_label("Blocks are 16 x 16. Enemies and ships look good at 16 to 32, bosses at 48 to 64."))
+	_check(panel, "Mirror left and right", false, "Everything you draw also appears on the other half", func(on):
+		_canvas.mirror = on
+		_canvas.queue_redraw())
+	_check(panel, "Show grid", true, "Lines between the pixels", func(on):
+		_canvas.show_grid = on
+		_canvas.queue_redraw())
+	panel.add_child(_heading("Preview"))
+	var previews := HBoxContainer.new()
+	previews.add_theme_constant_override("separation", 16)
+	panel.add_child(previews)
+	_preview = _preview_rect(Vector2(128, 128))
+	previews.add_child(_preview)
+	_preview_small = _preview_rect(Vector2(16, 16))
+	_preview_small.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_preview_small.tooltip_text = "Actual size"
+	previews.add_child(_preview_small)
+	panel.add_child(HSeparator.new())
+	panel.add_child(_heading("Problems"))
+	_problems = Label.new()
+	_problems.autowrap_mode = TextServer.AUTOWRAP_WORD
+	panel.add_child(_problems)
+	panel.add_child(_dim_label("Left click: draw\nRight click: erase\nB, E, G, I: tools\nCtrl+Z, Ctrl+Y: undo, redo\nCtrl+S: save"))
+	return panel
+
+
+func _size_pick(row: Control, tip: String) -> OptionButton:
+	var pick := OptionButton.new()
+	pick.tooltip_text = tip
+	pick.focus_mode = Control.FOCUS_NONE
+	for s in SIZES:
+		pick.add_item(str(s), s)
+	pick.item_selected.connect(func(_i): _on_size_selected())
+	row.add_child(pick)
+	return pick
+
+
+func _preview_rect(min_size: Vector2) -> TextureRect:
+	var r := TextureRect.new()
+	r.custom_minimum_size = min_size
+	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	r.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	return r
+
+
+func _build_dialogs() -> void:
+	_open_dialog = AcceptDialog.new()
+	_open_dialog.title = "Open sprite"
+	_open_dialog.ok_button_text = "Open"
+	_open_list = ItemList.new()
+	_open_list.item_activated.connect(func(_i): _open_selected())
+	_open_dialog.add_child(_open_list)
+	_open_dialog.confirmed.connect(_open_selected)
+	add_child(_open_dialog)
+	_confirm = ConfirmationDialog.new()
+	_confirm.title = "Unsaved changes"
+	_confirm.dialog_text = "This sprite has unsaved changes. Discard them?"
+	_confirm.ok_button_text = "Discard"
+	add_child(_confirm)
+	_file_dialog = FileDialog.new()
+	_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_file_dialog.filters = PackedStringArray(["*.gwsprite ; GameCrafters sprite"])
+	_file_dialog.file_selected.connect(_on_file_dialog_file)
+	add_child(_file_dialog)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	if event.is_command_or_control_pressed():
+		match event.keycode:
+			KEY_S: _save()
+			KEY_Z: _undo_step(_undo, _redo, "undo")
+			KEY_Y: _undo_step(_redo, _undo, "redo")
+			_: return
+	elif TOOL_KEYS.has(event.keycode):
+		_set_tool(TOOL_KEYS[event.keycode])
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+# --- Small helpers -------------------------------------------------------------------
+
+func _button(text: String, on_press: Callable, tip: String = "") -> Button:
+	var b := Button.new()
+	b.text = text
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(on_press)
+	return b
+
+
+func _check(parent: Control, text: String, on: bool, tip: String, on_toggle: Callable) -> CheckBox:
+	var c := CheckBox.new()
+	c.text = text
+	c.tooltip_text = tip
+	c.button_pressed = on
+	c.focus_mode = Control.FOCUS_NONE
+	c.toggled.connect(on_toggle)
+	parent.add_child(c)
+	return c
+
+
+func _heading(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", 15)
+	l.add_theme_color_override("font_color", Color("5fd3f3"))
+	return l
+
+
+func _dim_label(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD
+	l.add_theme_color_override("font_color", Color(1, 1, 1, 0.45))
+	l.add_theme_font_size_override("font_size", 12)
+	return l
+
+
+func _margin(child: Control, m: int) -> MarginContainer:
+	var c := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		c.add_theme_constant_override("margin_" + side, m)
+	c.add_child(child)
+	return c
+
+
+func _scrolled(panel: Control) -> ScrollContainer:
+	var s := ScrollContainer.new()
+	s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	s.add_child(_margin(panel, 8))
+	return s

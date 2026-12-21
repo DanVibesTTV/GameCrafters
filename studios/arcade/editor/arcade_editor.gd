@@ -52,6 +52,9 @@ var _confirm: ConfirmationDialog
 var _file_dialog: FileDialog
 var _runtime: ShooterRuntime
 var _music_panel: MusicPanel
+var _sprite_panel: SpritePanel
+var _select_button: Button
+var _hitpoints_grid: GridContainer
 var _js_import_callback  # JavaScriptObject, kept alive while the browser file picker is open
 
 
@@ -112,7 +115,8 @@ func _new_document() -> void:
 
 func _load_into_ui(status: String) -> void:
 	_stop_playtest()
-	_canvas.set_definition(document["definition"])
+	_canvas.set_definition(document["definition"], document.get("assets", {}))
+	_use_select_tool()
 	var def: Dictionary = document["definition"]
 	_title_edit.text = document["manifest"]["title"]
 	_settings["lives"].set_value_no_signal(def["player"]["lives"])
@@ -122,6 +126,8 @@ func _load_into_ui(status: String) -> void:
 	_settings["scroll_speed"].set_value_no_signal(def["field"]["scroll_speed"])
 	_weapon_pick.select(maxi(0, ShooterBlocks.WEAPONS.find(def["player"].get("weapon", "single"))))
 	_music_panel.set_document(document)
+	_sprite_panel.set_document(document)
+	_rebuild_hitpoints()
 	_rebuild_rules()
 	_on_selection([], [])
 	_on_changed(false)
@@ -250,13 +256,14 @@ static func _is_editable(doc: Dictionary) -> bool:
 		return false
 	return typeof(def.get("field")) == TYPE_DICTIONARY and typeof(def.get("player")) == TYPE_DICTIONARY \
 		and typeof(def.get("enemies")) == TYPE_ARRAY and typeof(def.get("rules")) == TYPE_ARRAY \
-		and typeof(def.get("blocks")) == TYPE_ARRAY and def["blocks"].all(_is_block) \
+		and ArcadeFormat.check_own_types(def).is_empty() \
+		and typeof(def.get("blocks")) == TYPE_ARRAY and def["blocks"].all(_is_block.bind(ShooterBlocks.block_catalog(def))) \
 		and typeof(def.get("sections")) == TYPE_ARRAY and def["sections"].all(_is_section)
 
 
 ## The level map can only show blocks it knows.
-static func _is_block(b) -> bool:
-	return typeof(b) == TYPE_DICTIONARY and ShooterBlocks.BLOCK_TYPES.has(b.get("type", "")) \
+static func _is_block(b, types: Dictionary) -> bool:
+	return typeof(b) == TYPE_DICTIONARY and types.has(b.get("type", "")) \
 		and typeof(b.get("x")) in [TYPE_INT, TYPE_FLOAT] and typeof(b.get("at")) in [TYPE_INT, TYPE_FLOAT]
 
 
@@ -417,9 +424,12 @@ func _process(_delta: float) -> void:
 
 func _on_playtest_event(event: GameEvent) -> void:
 	match event.type:
-		&"player_fired", &"enemy_damaged", &"explosion", &"score_changed", &"every_second":
+		&"player_fired", &"enemy_damaged", &"explosion", &"score_changed", &"every_second", &"enemy_second":
 			return
-	_log("%s %s" % [event.type, _short(event.data)])
+	var data := event.data.duplicate()
+	if data.has("enemy_type"):
+		data["enemy_type"] = _canvas.art.enemy_types[data["enemy_type"]]["label"]
+	_log("%s %s" % [event.type, _short(data)])
 
 
 func _on_playtest_finished(results: Dictionary) -> void:
@@ -438,7 +448,7 @@ func _log(text: String) -> void:
 static func _short(data: Dictionary) -> String:
 	var parts := PackedStringArray()
 	for k in data:
-		if k == "pos":
+		if k in ["pos", "enemy_id"]:
 			continue
 		parts.append("%s=%s" % [k, data[k]])
 	return " ".join(parts)
@@ -695,6 +705,7 @@ func _rebuild_rules() -> void:
 		var row := RuleRow.new()
 		row.block_sections = document["definition"]["sections"]
 		row.music_sections = MusicPanel.section_names(document)
+		row.enemy_types = _canvas.art.enemy_types
 		row.setup(rules[i], ShooterBlocks.library(), i, document["definition"]["waves"])
 		row.changed.connect(_on_changed)
 		row.remove_requested.connect(func():
@@ -711,6 +722,69 @@ func _add_rule() -> void:
 	})
 	_rebuild_rules()
 	_on_changed()
+
+
+## The game's own types or a sprite changed: the map, rules and problems follow.
+func _on_types_changed() -> void:
+	_canvas.art = GameArt.new(document["definition"], document.get("assets", {}))
+	_rebuild_hitpoints()
+	_rebuild_rules()
+	_on_changed()
+
+
+func _use_select_tool() -> void:
+	_canvas.tool = "select"
+	_select_button.button_pressed = true
+
+
+## One number per enemy type, built-in and own.
+func _rebuild_hitpoints() -> void:
+	for c in _hitpoints_grid.get_children():
+		_hitpoints_grid.remove_child(c)
+		c.queue_free()
+	var types := _canvas.art.enemy_types
+	for id: String in types:
+		var label := Label.new()
+		label.text = types[id]["label"]
+		label.clip_text = true
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_hitpoints_grid.add_child(label)
+		var spin := SpinBox.new()
+		spin.min_value = 1
+		spin.max_value = ShooterBlocks.MAX_HITPOINTS
+		spin.value = int(types[id]["hp"])
+		spin.custom_minimum_size.x = 90
+		spin.tooltip_text = "How many shots destroy it. A bomb counts as three."
+		spin.value_changed.connect(func(v): _set_hitpoints(id, int(v)))
+		_hitpoints_grid.add_child(spin)
+
+
+## Only numbers that differ from the type's normal hitpoints are stored.
+func _set_hitpoints(type: String, hp: int) -> void:
+	var base: String = _canvas.art.enemy_types[type].get("base", type)
+	if hp == int(ShooterBlocks.ENEMY_TYPES[base]["hp"]):
+		document["definition"]["enemy_hp"].erase(type)
+	else:
+		document["definition"]["enemy_hp"][type] = hp
+	_canvas.art.enemy_types = ShooterBlocks.enemy_catalog(document["definition"])
+	_on_changed()
+
+
+## A healer to start from: the game's newest own enemy type heals the enemies
+## near it. Without own types, bosses heal themselves.
+func _add_healing_rule() -> void:
+	var own: Array = document["definition"]["enemy_types"]
+	document["definition"]["rules"].append({
+		"event": ShooterBlocks.EVENT_ENEMY_SECOND,
+		"condition": {"block": "all", "children": [
+			{"block": "enemy_type_is", "params": {"type": "boss" if own.is_empty() else own.back()["id"]}},
+			{"block": "cooldown", "params": {"seconds": 5}},
+		]},
+		"actions": [{"block": "add_hitpoints", "params": {"to": "this" if own.is_empty() else "near", "amount": 5 if own.is_empty() else 1}}],
+	})
+	_rebuild_rules()
+	_on_changed()
+	_set_status("Added a healing rule at the end of the list. Pick who heals, how often and how much.")
 
 
 # --- UI construction ----------------------------------------------------------------
@@ -804,8 +878,24 @@ func _build_left_panel() -> Control:
 		b.tooltip_text = TOOL_TIPS.get(t, "")
 		b.button_pressed = t == "select"
 		b.focus_mode = Control.FOCUS_NONE
-		b.pressed.connect(func(): _canvas.tool = t)
+		b.pressed.connect(func():
+			_canvas.tool = t
+			_sprite_panel.clear_tool())
+		if t == "select":
+			_select_button = b
 		panel.add_child(b)
+	_sprite_panel = SpritePanel.new()
+	_sprite_panel.tool_group = group
+	_sprite_panel.changed.connect(_on_types_changed)
+	_sprite_panel.tool_picked.connect(func(id): _canvas.tool = id)
+	_sprite_panel.tool_removed.connect(func(id):
+		if _canvas.tool == id:
+			_use_select_tool())
+	panel.add_child(_sprite_panel)
+	panel.add_child(_heading("Enemy hitpoints"))
+	_hitpoints_grid = GridContainer.new()
+	_hitpoints_grid.columns = 2
+	panel.add_child(_hitpoints_grid)
 	_enemy_count = Label.new()
 	_enemy_count.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
 	panel.add_child(_enemy_count)
@@ -886,7 +976,12 @@ func _build_right_panel() -> Control:
 	_rules_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_rules_box)
 	panel.add_child(scroll)
-	panel.add_child(_button("+ Add rule", _add_rule, "Add a new rule"))
+	var add_row := HBoxContainer.new()
+	for b: Button in [_button("+ Add rule", _add_rule, "Add a new rule"),
+			_button("+ Healing rule", _add_healing_rule, "Add a rule that heals enemies on a cooldown, ready to change")]:
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		add_row.add_child(b)
+	panel.add_child(add_row)
 	panel.add_child(HSeparator.new())
 	panel.add_child(_heading("Problems"))
 	_problems = Label.new()
@@ -951,6 +1046,10 @@ func _build_dialogs() -> void:
 ## The app calls these when it switches between studios.
 func studio_shown() -> void:
 	_music_panel.refresh()  # songs saved in TrackerStudio show up at once
+	_sprite_panel.refresh()  # and so do sprites saved in PixelStudio
+	var updated := _sprite_panel.update_from_library()
+	if not updated.is_empty():
+		_set_status("Updated to your latest drawing: %s." % ", ".join(updated))
 
 
 func studio_hidden() -> void:

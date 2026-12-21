@@ -44,6 +44,7 @@ func _on_load(game_definition: Dictionary) -> PackedStringArray:
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	add_child(viewport)
 	view = ShooterView.new()
+	view.art = GameArt.new(game_definition, assets)
 	viewport.add_child(view)
 	_load_music(game_definition.get("music", {}))
 	return PackedStringArray()

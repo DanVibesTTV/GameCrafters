@@ -21,6 +21,8 @@ var waves: Array = []
 var block_sections: Array = []
 ## Section names of the game's song, for music blocks. Set before setup().
 var music_sections: Array = []
+## The game's enemy types (ShooterBlocks.enemy_catalog). Set before setup().
+var enemy_types: Dictionary = ShooterBlocks.ENEMY_TYPES
 
 var _body: VBoxContainer
 var _content: VBoxContainer
@@ -348,6 +350,15 @@ func _build_params(container: Control, spec: Dictionary, block: Dictionary) -> v
 					pick.add_item(ShooterBlocks.value_label(v))
 				pick.select(maxi(0, p["values"].find(values.get(name))))
 				pick.item_selected.connect(func(i): values[name] = p["values"][i]; changed.emit())
+				container.add_child(pick)
+			"enemy_type":
+				var pick := OptionButton.new()
+				var ids := enemy_types.keys()
+				for id in ids:
+					pick.add_item(enemy_types[id]["label"])
+				# A removed enemy type shows as no choice; the problems panel says why.
+				pick.select(ids.find(values.get(name)))
+				pick.item_selected.connect(func(i): values[name] = ids[i]; changed.emit())
 				container.add_child(pick)
 			"wave", "block_section":
 				var groups := waves if p["type"] == "wave" else block_sections

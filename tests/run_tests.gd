@@ -48,6 +48,8 @@ func _initialize() -> void:
 	await load("res://tests/test_rule_editor.gd").new().run(check, root, func(n): _current = n)
 	await load("res://tests/test_midi_import.gd").new().run(check, root, func(n): _current = n)
 	await load("res://tests/test_terrain.gd").new().run(check, root, func(n): _current = n)
+	await load("res://tests/test_sprites.gd").new().run(check, root, func(n): _current = n)
+	await load("res://tests/test_hitpoints.gd").new().run(check, root, func(n): _current = n)
 	print("\n%d checks, %d failures" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -128,7 +130,7 @@ func test_compiler_reports_readable_errors() -> void:
 		{"event": "moon_landing", "actions": [{"block": "win_game"}]},
 		{"event": "player_hit", "actions": []},
 		{"event": "player_hit", "actions": [{"block": "run_gdscript", "params": {"code": "OS.execute()"}}]},
-		{"event": "player_hit", "condition": {"block": "enemy_type_is", "params": {"type": "dragon"}}, "actions": [{"block": "win_game"}]},
+		{"event": "player_hit", "condition": {"block": "weapon_is", "params": {"weapon": "dragon"}}, "actions": [{"block": "win_game"}]},
 	])
 	check(not r.ok(), "invalid graph rejected")
 	check(r.errors.size() == 5, "one error per broken rule (got %d)" % r.errors.size())
