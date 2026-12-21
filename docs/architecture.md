@@ -45,11 +45,13 @@ enemy_destroyed:
 ## Versioned format
 
 ```
-{ "format_version": 2,
+{ "format_version": 3,
   "manifest": { "format": "gamecrafters.game", "game_id", "title", "genre": "arcade.shooter",
                 "game_version", "min_runtime_version", "required_features", "player_modes" },
-  "definition": { "seed", "field", "player", "enemies", "rules" } }
+  "definition": { "seed", "field", "player", "enemies", "waves", "rules" } }
 ```
+
+Each enemy can name a wave by id (`"wave": "wave-1"`). A wave is "destroyed" when all of its enemies are gone and none escaped. It "escapes" when its last enemy is gone and at least one escaped. Validation reports enemies and rule blocks that point to a wave that no longer exists.
 
 `ArcadeFormat.migrations()` maps each version to the function that upgrades it to the next one. `tests/fixtures/shooter_v1.json` is a design in the old format, and a test checks that it still loads and scores the same after the upgrade.
 

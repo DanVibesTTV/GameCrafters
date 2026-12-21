@@ -83,6 +83,8 @@ func _draw() -> void:
 	# HUD
 	draw_rect(Rect2(0, 0, 240, 12), Color(0, 0, 0, 0.6))
 	draw_string(_font, Vector2(4, 9), "SCORE %07d" % sim.score, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color.WHITE)
+	if not is_equal_approx(sim.multiplier, 1.0):
+		draw_string(_font, Vector2(84, 9), "x%s" % str(snappedf(sim.multiplier, 0.01)), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("ffd166"))
 	for i in mini(sim.player_lives, 8):
 		PixelSprites.draw(self, "player", Vector2(232 - i * 10, 6), 1.0, Color(1, 1, 1, 0.9))
 	var progress := sim.distance / maxf(sim.level_length, 1.0)

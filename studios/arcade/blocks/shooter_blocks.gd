@@ -16,6 +16,8 @@ const EVENT_ENEMY_ESCAPED := "enemy_escaped"
 const EVENT_PLAYER_HIT := "player_hit"
 const EVENT_EVERY_SECOND := "every_second"
 const EVENT_LEVEL_COMPLETE := "level_complete"
+const EVENT_WAVE_DESTROYED := "wave_destroyed"
+const EVENT_WAVE_ESCAPED := "wave_escaped"
 
 static var _library: BlockLibrary
 
@@ -30,16 +32,22 @@ static func library() -> BlockLibrary:
 	var types := enemy_type_ids()
 	var lib := BlockLibrary.new("arcade.shooter")
 	lib.add_event(EVENT_GAME_START, "Game starts")
-	lib.add_event(EVENT_ENEMY_DESTROYED, "Enemy destroyed", ["enemy_type"])
-	lib.add_event(EVENT_ENEMY_ESCAPED, "Enemy escapes", ["enemy_type"])
+	lib.add_event(EVENT_ENEMY_DESTROYED, "Enemy destroyed", ["enemy_type", "wave"])
+	lib.add_event(EVENT_ENEMY_ESCAPED, "Enemy escapes", ["enemy_type", "wave"])
+	lib.add_event(EVENT_WAVE_DESTROYED, "Wave destroyed", ["wave"])
+	lib.add_event(EVENT_WAVE_ESCAPED, "Wave escapes", ["wave"])
 	lib.add_event(EVENT_PLAYER_HIT, "Player is hit")
 	lib.add_event(EVENT_EVERY_SECOND, "Every second", ["seconds"])
 	lib.add_event(EVENT_LEVEL_COMPLETE, "Level complete")
 	lib.add_condition("enemy_type_is", "Enemy is", {"type": {"type": "enum", "values": types}})
+	# "wave" params name a wave of this game; ArcadeFormat checks that it exists.
+	lib.add_condition("wave_is", "Wave is", {"wave": {"type": "wave"}})
 	lib.add_condition("score_at_least", "Score at least", {"amount": {"type": "int", "min": 0, "max": 9999999}})
 	lib.add_condition("lives_at_most", "Lives at most", {"amount": {"type": "int", "min": 0, "max": 99}})
 	lib.add_action("add_score", "Add score", {"amount": {"type": "int", "min": -100000, "max": 100000}})
 	lib.add_action("add_lives", "Add lives", {"amount": {"type": "int", "min": -9, "max": 9}})
+	lib.add_action("add_multiplier", "Add to score multiplier", {"value": {"type": "float", "min": -10.0, "max": 10.0}})
+	lib.add_action("reset_multiplier", "Reset score multiplier")
 	lib.add_action("set_multiplier", "Set score multiplier", {"value": {"type": "float", "min": 0.0, "max": 10.0}})
 	lib.add_action("spawn_enemy", "Spawn enemy", {
 		"type": {"type": "enum", "values": types},

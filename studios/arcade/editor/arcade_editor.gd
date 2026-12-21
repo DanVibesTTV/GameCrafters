@@ -29,6 +29,11 @@ var _problems: Label
 var _settings := {}
 var _title_edit: LineEdit
 var _enemy_count: Label
+var _selection_label: Label
+var _waves_box: VBoxContainer
+var _make_wave_button: Button
+var _unwave_button: Button
+var _selection: Array = []
 var _open_dialog: AcceptDialog
 var _open_list: ItemList
 var _confirm: ConfirmationDialog
@@ -54,6 +59,13 @@ func _new_document() -> void:
 	def["enemies"].append({"type": "zigzag", "x": 120, "at": 640})
 	def["enemies"].append({"type": "diver", "x": 60, "at": 820})
 	def["enemies"].append({"type": "diver", "x": 180, "at": 820})
+	# The grunt row is a wave: clearing it raises the multiplier, letting
+	# anything escape resets it.
+	def["waves"].append({"id": "wave-1", "name": "Grunt row"})
+	for i in 5:
+		def["enemies"][i]["wave"] = "wave-1"
+	def["rules"].append({"event": ShooterBlocks.EVENT_WAVE_DESTROYED, "actions": [{"block": "add_multiplier", "params": {"value": 0.5}}]})
+	def["rules"].append({"event": ShooterBlocks.EVENT_ENEMY_ESCAPED, "actions": [{"block": "reset_multiplier"}]})
 	def["enemies"].append({"type": "tank", "x": 120, "at": 1100})
 	_load_into_ui("New design")
 	dirty = false
@@ -71,6 +83,7 @@ func _load_into_ui(status: String) -> void:
 	_settings["level_length"].set_value_no_signal(def["field"]["level_length"])
 	_settings["scroll_speed"].set_value_no_signal(def["field"]["scroll_speed"])
 	_rebuild_rules()
+	_on_selection([])
 	_on_changed(false)
 	_set_status(status)
 
@@ -80,6 +93,7 @@ func _on_changed(mark_dirty: bool = true) -> void:
 		dirty = true
 	_refresh_title()
 	_enemy_count.text = "%d enemies placed" % document["definition"]["enemies"].size()
+	_rebuild_waves()
 	_canvas_scroll.max_value = _canvas.max_view_bottom()
 	_canvas_scroll.set_value_no_signal(_canvas.max_view_bottom() - _canvas.view_bottom)
 	_canvas.queue_redraw()
@@ -370,6 +384,96 @@ static func _short(data: Dictionary) -> String:
 	return " ".join(parts)
 
 
+# --- Selection and waves ------------------------------------------------------------
+
+func _on_selection(indices: Array) -> void:
+	_selection = indices
+	var n := indices.size()
+	_selection_label.text = "Nothing selected. Shift+click or drag a box to pick enemies." if n == 0 else "%d enem%s selected." % [n, "y" if n == 1 else "ies"]
+	_make_wave_button.disabled = n == 0
+	var any_in_wave := false
+	for i in indices:
+		if document["definition"]["enemies"][i].has("wave"):
+			any_in_wave = true
+	_unwave_button.disabled = not any_in_wave
+
+
+func _make_wave() -> void:
+	var def: Dictionary = document["definition"]
+	if _selection.is_empty() or def["waves"].size() >= ArcadeFormat.MAX_WAVES:
+		return
+	var used := {}
+	for w in def["waves"]:
+		used[w["id"]] = true
+	var n: int = def["waves"].size() + 1
+	while used.has("wave-%d" % n):
+		n += 1
+	var id := "wave-%d" % n
+	def["waves"].append({"id": id, "name": "Wave %d" % n})
+	for i in _selection:
+		def["enemies"][i]["wave"] = id
+	_after_wave_change()
+	_set_status("Made \"Wave %d\" from %d enemies. Use it in rules with \"Wave destroyed\" or \"Wave escapes\"." % [n, _selection.size()])
+
+
+func _remove_from_wave() -> void:
+	for i in _selection:
+		document["definition"]["enemies"][i].erase("wave")
+	_after_wave_change()
+
+
+func _delete_wave(id: String) -> void:
+	var def: Dictionary = document["definition"]
+	for w in def["waves"].size():
+		if def["waves"][w]["id"] == id:
+			def["waves"].remove_at(w)
+			break
+	for e in def["enemies"]:
+		if e.get("wave", "") == id:
+			e.erase("wave")
+	_after_wave_change()
+
+
+func _after_wave_change() -> void:
+	_rebuild_rules()
+	_on_selection(_selection)
+	_on_changed()
+
+
+func _rebuild_waves() -> void:
+	for c in _waves_box.get_children():
+		c.queue_free()
+	var def: Dictionary = document["definition"]
+	for w in def["waves"].size():
+		var wave: Dictionary = def["waves"][w]
+		var members := []
+		for i in def["enemies"].size():
+			if def["enemies"][i].get("wave", "") == wave["id"]:
+				members.append(i)
+		var row := HBoxContainer.new()
+		var swatch := ColorRect.new()
+		swatch.color = LevelCanvas.WAVE_COLORS[w % LevelCanvas.WAVE_COLORS.size()]
+		swatch.custom_minimum_size = Vector2(6, 0)
+		row.add_child(swatch)
+		var name_edit := LineEdit.new()
+		name_edit.text = wave["name"]
+		name_edit.max_length = 24
+		name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_edit.tooltip_text = "Wave name"
+		name_edit.text_changed.connect(func(t):
+			wave["name"] = t if not t.strip_edges().is_empty() else "Wave"
+			_canvas.queue_redraw()
+			dirty = true
+			_refresh_title())
+		name_edit.focus_exited.connect(_rebuild_rules)
+		row.add_child(name_edit)
+		var pick := _button("%d" % members.size(), func(): _canvas.select_enemies(members), "Select this wave's enemies")
+		pick.custom_minimum_size.x = 32
+		row.add_child(pick)
+		row.add_child(_button("x", func(): _delete_wave(wave["id"]), "Delete this wave (its enemies stay)"))
+		_waves_box.add_child(row)
+
+
 # --- Rules ------------------------------------------------------------------------
 
 func _rebuild_rules() -> void:
@@ -378,7 +482,7 @@ func _rebuild_rules() -> void:
 	var rules: Array = document["definition"]["rules"]
 	for i in rules.size():
 		var row := RuleRow.new()
-		row.setup(rules[i], ShooterBlocks.library(), i)
+		row.setup(rules[i], ShooterBlocks.library(), i, document["definition"]["waves"])
 		row.changed.connect(_on_changed)
 		row.remove_requested.connect(func():
 			rules.remove_at(i)
@@ -411,7 +515,10 @@ func _build_ui() -> void:
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(body)
-	body.add_child(_margin(_build_left_panel(), 8))
+	var left_scroll := ScrollContainer.new()
+	left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_scroll.add_child(_margin(_build_left_panel(), 8))
+	body.add_child(left_scroll)
 	_center = MarginContainer.new()
 	_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_child(_center)
@@ -421,6 +528,7 @@ func _build_ui() -> void:
 	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_canvas.changed.connect(_on_changed)
+	_canvas.selection_changed.connect(_on_selection)
 	_canvas.resized.connect(func(): _on_changed(false))
 	_editor_area.add_child(_canvas)
 	_canvas_scroll = VScrollBar.new()
@@ -483,6 +591,18 @@ func _build_left_panel() -> Control:
 	_enemy_count.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
 	panel.add_child(_enemy_count)
 	panel.add_child(HSeparator.new())
+	panel.add_child(_heading("Waves"))
+	_selection_label = Label.new()
+	_selection_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	_selection_label.autowrap_mode = TextServer.AUTOWRAP_WORD
+	panel.add_child(_selection_label)
+	_make_wave_button = _button("Make wave from selection", _make_wave, "Group the selected enemies into a new wave")
+	panel.add_child(_make_wave_button)
+	_unwave_button = _button("Take out of wave", _remove_from_wave, "The selected enemies no longer belong to a wave")
+	panel.add_child(_unwave_button)
+	_waves_box = VBoxContainer.new()
+	panel.add_child(_waves_box)
+	panel.add_child(HSeparator.new())
 	panel.add_child(_heading("Game"))
 	_title_edit = LineEdit.new()
 	_title_edit.placeholder_text = "Title"
@@ -497,7 +617,7 @@ func _build_left_panel() -> Control:
 	_settings["level_length"] = _spin_setting(panel, "Level length", 320, 20000, 80, func(v): document["definition"]["field"]["level_length"] = int(v))
 	_settings["scroll_speed"] = _spin_setting(panel, "Scroll speed", 5, 200, 5, func(v): document["definition"]["field"]["scroll_speed"] = int(v))
 	var hint := Label.new()
-	hint.text = "Left click: place or drag\nRight click: erase\nMouse wheel: scroll level\nDelete: remove selected"
+	hint.text = "Left click: place, select, drag\nShift+click: add to selection\nDrag on empty space: box select\nCtrl+A: select all enemies\nRight click: erase\nMouse wheel: scroll level\nDelete: remove selected"
 	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
 	hint.add_theme_font_size_override("font_size", 12)
 	panel.add_child(hint)

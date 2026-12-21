@@ -11,6 +11,8 @@ signal remove_requested
 var rule: Dictionary
 var library: BlockLibrary
 var index := 0
+## The game's waves, for blocks with a "wave" setting.
+var waves: Array = []
 
 var _body: VBoxContainer
 var _event_pick: OptionButton
@@ -23,7 +25,8 @@ var _cond_ids: Array = []
 var _action_ids: Array = []
 
 
-func setup(p_rule: Dictionary, p_library: BlockLibrary, p_index: int) -> void:
+func setup(p_rule: Dictionary, p_library: BlockLibrary, p_index: int, p_waves: Array = []) -> void:
+	waves = p_waves
 	rule = p_rule
 	library = p_library
 	index = p_index
@@ -129,6 +132,8 @@ func _fill_conditions() -> void:
 			continue
 		if id == "enemy_type_is" and not "enemy_type" in provides:
 			continue
+		if id == "wave_is" and not "wave" in provides:
+			continue
 		_cond_ids.append(id)
 		_cond_pick.add_item(library.conditions[id]["label"])
 	var cond = rule.get("condition", null)
@@ -159,7 +164,7 @@ func _on_condition_selected(i: int) -> void:
 	if id.is_empty():
 		rule.erase("condition")
 	else:
-		rule["condition"] = {"block": id, "params": _defaults(library.conditions[id])}
+		rule["condition"] = {"block": id, "params": _defaults(library.conditions[id], waves)}
 	_rebuild_condition_params()
 	changed.emit()
 
@@ -169,7 +174,7 @@ func _on_action_selected(i: int) -> void:
 	var spec: Dictionary = library.actions[id]
 	var action := {"block": id}
 	if not spec.get("params", {}).is_empty():
-		action["params"] = _defaults(spec)
+		action["params"] = _defaults(spec, waves)
 	rule["actions"] = [action]
 	for c in _action_params.get_children():
 		c.queue_free()
@@ -177,7 +182,7 @@ func _on_action_selected(i: int) -> void:
 	changed.emit()
 
 
-static func _defaults(spec: Dictionary) -> Dictionary:
+static func _defaults(spec: Dictionary, p_waves: Array = []) -> Dictionary:
 	var out := {}
 	var params: Dictionary = spec.get("params", {})
 	for name in params:
@@ -187,6 +192,7 @@ static func _defaults(spec: Dictionary) -> Dictionary:
 			"int": out[name] = int(p.get("default", maxi(int(p.get("min", 0)), mini(100, int(p.get("max", 100))))))
 			"float": out[name] = float(p.get("default", clampf(1.0, float(p.get("min", 0)), float(p.get("max", 1)))))
 			"bool": out[name] = false
+			"wave": out[name] = p_waves[0]["id"] if not p_waves.is_empty() else ""
 			_: out[name] = p.get("default", "Nice!")
 	return out
 
@@ -198,7 +204,7 @@ func _build_params(container: HBoxContainer, spec: Dictionary, block: Dictionary
 		block.erase("params")
 		return
 	if not block.has("params"):
-		block["params"] = _defaults(spec)
+		block["params"] = _defaults(spec, waves)
 	var values: Dictionary = block["params"]
 	for name in params:
 		var p: Dictionary = params[name]
@@ -214,6 +220,20 @@ func _build_params(container: HBoxContainer, spec: Dictionary, block: Dictionary
 					pick.add_item(label)
 				pick.select(maxi(0, p["values"].find(values.get(name))))
 				pick.item_selected.connect(func(i): values[name] = p["values"][i]; changed.emit())
+				container.add_child(pick)
+			"wave":
+				var pick := OptionButton.new()
+				var ids := []
+				for w in waves:
+					ids.append(w["id"])
+					pick.add_item(w["name"])
+				if ids.is_empty():
+					pick.add_item("No waves yet")
+					pick.disabled = true
+				else:
+					# A deleted wave shows as no choice; the problems panel says why.
+					pick.select(ids.find(values.get(name)))
+				pick.item_selected.connect(func(i): values[name] = ids[i]; changed.emit())
 				container.add_child(pick)
 			"int", "float":
 				var spin := SpinBox.new()

@@ -47,6 +47,10 @@ var player_bullets: Array[Vector2] = []
 var enemy_bullets: Array[Dictionary] = []
 ## Enemies from the definition not yet spawned, sorted by "at".
 var _pending: Array = []
+## Waves: wave id -> enemies of that wave still to resolve (spawned or not).
+var _wave_left: Dictionary = {}
+## Waves: wave id -> how many of its enemies escaped.
+var _wave_escaped: Dictionary = {}
 ## Events produced during the current tick. The runtime drains these.
 var events: Array[GameEvent] = []
 ## Errors from the rule interpreter (shown in the editor).
@@ -67,6 +71,12 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 	fire_cooldown = maxi(2, int(p.get("fire_cooldown", 8)))
 	_pending = definition["enemies"].duplicate(true)
 	_pending.sort_custom(func(a, b): return float(a.get("at", 0)) < float(b.get("at", 0)))
+	for w in definition.get("waves", []):
+		_wave_left[w["id"]] = 0
+		_wave_escaped[w["id"]] = 0
+	for e in _pending:
+		if _wave_left.has(e.get("wave", "")):
+			_wave_left[e["wave"]] += 1
 	interpreter = BlockInterpreter.new(program, _queries(), _actions())
 	interpreter.runtime_error.connect(func(msg): rule_errors.append(msg))
 	_dispatch(ShooterBlocks.EVENT_GAME_START, {})
@@ -125,17 +135,17 @@ func _spawn_due_enemies() -> void:
 	while not _pending.is_empty() and float(_pending[0].get("at", 0)) <= distance + field.y:
 		var e: Dictionary = _pending.pop_front()
 		var screen_y := field.y - (float(e.get("at", 0)) - distance)
-		_spawn(String(e["type"]), float(e.get("x", field.x / 2)), minf(screen_y, -8.0))
+		_spawn(String(e["type"]), float(e.get("x", field.x / 2)), minf(screen_y, -8.0), String(e.get("wave", "")))
 
 
-func _spawn(type: String, x: float, y: float = -8.0) -> void:
+func _spawn(type: String, x: float, y: float = -8.0, wave: String = "") -> void:
 	if enemies.size() >= MAX_ENEMIES or not ShooterBlocks.ENEMY_TYPES.has(type):
 		return
 	var spec: Dictionary = ShooterBlocks.ENEMY_TYPES[type]
 	enemies.append({
 		"type": type, "pos": Vector2(x, y), "hp": int(spec["hp"]), "age": 0,
 		"base_x": x, "fire_timer": int(spec["fire_every"]) / 2 + rng.randi_range(0, 30),
-		"radius": float(spec["radius"]),
+		"radius": float(spec["radius"]), "wave": wave,
 	})
 
 
@@ -166,7 +176,8 @@ func _move_enemies() -> void:
 					enemy_bullets.append({"pos": e["pos"], "vel": aim * ENEMY_BULLET_SPEED})
 		if e["pos"].y > field.y + 12:
 			enemies.remove_at(i)
-			_dispatch(ShooterBlocks.EVENT_ENEMY_ESCAPED, {"enemy_type": e["type"]})
+			_dispatch(ShooterBlocks.EVENT_ENEMY_ESCAPED, {"enemy_type": e["type"], "wave": e["wave"]})
+			_resolve_wave(e, true)
 		i -= 1
 
 
@@ -206,10 +217,12 @@ func _collide() -> void:
 		if e["hp"] <= 0:
 			enemies.remove_at(ei)
 			_event(&"explosion", {"pos": e["pos"], "size": e["radius"]})
-			_dispatch(ShooterBlocks.EVENT_ENEMY_DESTROYED, {"enemy_type": e["type"], "pos": e["pos"]})
+			_dispatch(ShooterBlocks.EVENT_ENEMY_DESTROYED, {"enemy_type": e["type"], "wave": e["wave"], "pos": e["pos"]})
+			_resolve_wave(e, false)
 		elif player_invulnerable == 0 and e["pos"].distance_to(player_pos) <= e["radius"] + PLAYER_RADIUS:
 			enemies.remove_at(ei)
 			_event(&"explosion", {"pos": e["pos"], "size": e["radius"]})
+			_resolve_wave(e, false)  # rammed: gone, and it did not escape
 			_hit_player()
 		ei -= 1
 	if player_invulnerable == 0:
@@ -218,6 +231,20 @@ func _collide() -> void:
 				enemy_bullets.remove_at(i)
 				_hit_player()
 				break
+
+
+## Counts one wave member as gone. When the last one is gone, the wave is
+## "destroyed" if none escaped, otherwise it "escapes".
+func _resolve_wave(e: Dictionary, escaped: bool) -> void:
+	var wave: String = e.get("wave", "")
+	if not _wave_left.has(wave) or _wave_left[wave] <= 0:
+		return
+	_wave_left[wave] -= 1
+	if escaped:
+		_wave_escaped[wave] += 1
+	if _wave_left[wave] == 0:
+		var event_id := ShooterBlocks.EVENT_WAVE_ESCAPED if _wave_escaped[wave] > 0 else ShooterBlocks.EVENT_WAVE_DESTROYED
+		_dispatch(event_id, {"wave": wave, "escaped": _wave_escaped[wave], "pos": e["pos"]})
 
 
 func _hit_player() -> void:
@@ -252,6 +279,7 @@ func _dispatch(event_id: String, data: Dictionary) -> void:
 func _queries() -> Dictionary:
 	return {
 		"enemy_type_is": func(p, ctx): return ctx.get("enemy_type", "") == p["type"],
+		"wave_is": func(p, ctx): return ctx.get("wave", "") == p["wave"],
 		"score_at_least": func(p, _ctx): return score >= int(p["amount"]),
 		"lives_at_most": func(p, _ctx): return player_lives <= int(p["amount"]),
 	}
@@ -266,6 +294,13 @@ func _actions() -> Dictionary:
 		"add_lives": func(p, _ctx):
 			player_lives = clampi(player_lives + int(p["amount"]), 0, 99)
 			_event(&"lives_changed", {"lives": player_lives}),
+		"add_multiplier": func(p, _ctx):
+			multiplier = clampf(multiplier + float(p["value"]), 0.0, 10.0)
+			_event(&"message", {"text": "x%s" % str(snappedf(multiplier, 0.01))}),
+		"reset_multiplier": func(_p, _ctx):
+			if not is_equal_approx(multiplier, 1.0):
+				multiplier = 1.0
+				_event(&"message", {"text": "x1"}),
 		"set_multiplier": func(p, _ctx):
 			multiplier = float(p["value"])
 			_event(&"message", {"text": "x%s" % str(multiplier)}),

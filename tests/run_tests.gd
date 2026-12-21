@@ -23,6 +23,9 @@ func _initialize() -> void:
 		"test_sim_scores_with_rules_and_wins",
 		"test_sim_loses_when_out_of_lives",
 		"test_runtime_lifecycle_and_results",
+		"test_wave_destroyed_raises_multiplier",
+		"test_wave_escape_and_reset",
+		"test_wave_references_checked",
 	]:
 		_current = t
 		call(t)
@@ -86,6 +89,7 @@ func test_v1_design_migrates_to_current() -> void:
 	check(not def.has("points_per_enemy"), "old field removed")
 	check(def["field"]["level_length"] == 900, "level length carried over")
 	check(def["rules"].size() == 3, "two scoring rules + win rule")
+	check(def["waves"] == [], "v3 adds an empty wave list")
 	check(doc["format_version"] == 1, "input document untouched")
 	# The migrated game still scores what the old one did.
 	var sim := _sim_for(def)
@@ -231,6 +235,69 @@ func test_runtime_lifecycle_and_results() -> void:
 	check(not rt.load_game(bad, GameSession.new("g")).is_empty(), "invalid definition refused")
 	check(rt.lifecycle.is_in(GameLifecycle.State.UNLOADED), "back to unloaded after refusal")
 	rt.free()
+
+
+func _wave_def() -> Dictionary:
+	var def := ArcadeFormat.default_definition()
+	def["field"]["level_length"] = 600
+	def["field"]["scroll_speed"] = 200
+	def["waves"] = [{"id": "w1", "name": "Row"}]
+	def["enemies"] = [
+		{"type": "grunt", "x": 100, "at": 340, "wave": "w1"},
+		{"type": "grunt", "x": 140, "at": 340, "wave": "w1"},
+	]
+	def["rules"] = ArcadeFormat.default_rules() + [
+		{"event": "wave_destroyed", "condition": {"block": "wave_is", "params": {"wave": "w1"}},
+			"actions": [{"block": "add_multiplier", "params": {"value": 0.5}}]},
+		{"event": "enemy_escaped", "actions": [{"block": "reset_multiplier"}]},
+	]
+	return def
+
+
+func test_wave_destroyed_raises_multiplier() -> void:
+	var def := _wave_def()
+	check(ArcadeFormat.validate_definition(def).is_empty(), "wave definition valid: %s" % ", ".join(ArcadeFormat.validate_definition(def)))
+	var sim := _sim_for(def)
+	var fired := []
+	sim.interpreter.rule_fired.connect(func(e, _i): fired.append(e))
+	# Kill both members directly through the sim's destroy path.
+	for k in 2:
+		sim._spawn_due_enemies()
+	sim.distance = 100
+	sim._spawn_due_enemies()
+	check(sim.enemies.size() == 2, "both wave members spawned (got %d)" % sim.enemies.size())
+	for e in sim.enemies:
+		e["hp"] = 0
+	sim._collide()
+	check("wave_destroyed" in fired, "wave_destroyed fired")
+	check(is_equal_approx(sim.multiplier, 1.5), "multiplier raised to 1.5 (got %s)" % sim.multiplier)
+
+
+func test_wave_escape_and_reset() -> void:
+	var def := _wave_def()
+	var sim := _sim_for(def)
+	sim.multiplier = 2.0
+	var seen := []
+	var guard := 0
+	while not sim.is_over() and guard < 60 * 40:
+		sim.step({"x": -1.0, "y": 0.0, "fire": false})  # hide at the left edge, never shoot
+		for ev in sim.events:
+			seen.append(String(ev.type))
+		sim.events.clear()
+		guard += 1
+	check("wave_escaped" in seen and not "wave_destroyed" in seen, "wave escaped, not destroyed")
+	check(is_equal_approx(sim.multiplier, 1.0), "escape reset the multiplier (got %s)" % sim.multiplier)
+
+
+func test_wave_references_checked() -> void:
+	var def := _wave_def()
+	def["waves"] = []
+	var errors := "\n".join(ArcadeFormat.validate_definition(def))
+	check(errors.contains("wave that no longer exists"), "dangling enemy and rule wave refs reported")
+	def = _wave_def()
+	def["rules"].append({"event": "wave_escaped", "condition": {"block": "wave_is", "params": {"wave": "gone"}}, "actions": [{"block": "reset_multiplier"}]})
+	errors = "\n".join(ArcadeFormat.validate_definition(def))
+	check(errors.contains("Rule 8 names a wave"), "rule names the missing wave: %s" % errors)
 
 
 func _sim_for(def: Dictionary) -> ShooterSim:
