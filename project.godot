@@ -9,6 +9,7 @@ config/name="GameCrafters: Arcade"
 config/description="Prototype of the arcade editor built on the shared creation framework."
 config/version="0.1.0"
 run/main_scene="res://app/main.tscn"
+run/main_scene.tracker_bench="res://experiments/tracker_bench/tracker_bench.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 
 [autoload]
