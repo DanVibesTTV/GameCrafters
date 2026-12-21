@@ -63,6 +63,7 @@ var outcome := ""
 var level_complete_sent := false
 
 ## {type, pos: Vector2, hp, age, base_x, fire_timer, radius, margin, wave, path, speed,
+##  id, seen (ticks on screen), healed,
 ##  terrain, waiting, wait_tick, fire, fire_every, heading, turned, hold, spin, max_hp, boss, phase, arrived, hit}
 var enemies: Array[Dictionary] = []
 ## {pos: Vector2, vel: Vector2}
@@ -71,6 +72,7 @@ var player_bullets: Array[Dictionary] = []
 var enemy_bullets: Array[Dictionary] = []
 ## Power-ups falling down the screen: {kind, pos: Vector2}
 var pickups: Array[Dictionary] = []
+var _next_enemy_id := 1
 ## Terrain blocks still standing: grid cell (column, row) -> {type, hp, hit}.
 ## Row 0 is the bottom of the start screen. Read-only outside the simulation.
 var blocks: Dictionary = {}
@@ -182,6 +184,7 @@ func step(controls: Dictionary) -> void:
 	_move_pickups()
 	_report_broken_blocks()
 	_collide()
+	_count_enemy_seconds()
 	if tick % TICK_RATE == 0:
 		_dispatch(ShooterBlocks.EVENT_EVERY_SECOND, {"seconds": tick / TICK_RATE})
 	if not level_complete_sent and distance >= level_length and _pending.is_empty() and _queued.is_empty() and enemies.is_empty():
@@ -378,11 +381,13 @@ func _spawn(type: String, x: float, y: float = -DEFAULT_MARGIN, wave: String = "
 		"path": path, "speed": float(spec["speed"]) * float(settings.get("speed", 100)) / 100.0,
 		"fire": "none", "fire_every": 0, "heading": PI / 2, "turned": 0.0, "hold": 0, "spin": 0.0, "spin_x": 0.0,
 		"shot_speed": ENEMY_BULLET_SPEED * float(settings.get("shot_speed", 100)) / 100.0,
+		"id": _next_enemy_id, "seen": 0, "healed": false,
 		"max_hp": int(spec["hp"]), "boss": spec.get("boss", false), "phase": 1, "arrived": false, "hit": 0,
 		"terrain": "pass" if spec.get("boss", false) else String(settings.get("terrain", "blocked")),
 		"waiting": waiting, "wait_tick": -1,
 	}
 	_set_attack(e, settings.get("fire", "default"))
+	_next_enemy_id += 1
 	enemies.append(e)
 
 
@@ -413,7 +418,7 @@ func _move_enemies() -> void:
 		if not e["arrived"] and e["pos"].y > 0:
 			e["arrived"] = true
 			if e["boss"]:
-				_dispatch(ShooterBlocks.EVENT_BOSS_ARRIVES, {"wave": e["wave"], "pos": e["pos"]})
+				_dispatch(ShooterBlocks.EVENT_BOSS_ARRIVES, {"wave": e["wave"], "pos": e["pos"], "enemy_id": e["id"]})
 		var free: bool = e["path"] in FREE_PATHS
 		if not e["waiting"] and e["fire"] != "none" and e["pos"].y > 0:
 			e["fire_timer"] -= 1
@@ -720,11 +725,53 @@ func _damage(e: Dictionary, amount: int) -> void:
 			phase += 1
 	while e["phase"] < phase:
 		e["phase"] += 1
-		_dispatch(ShooterBlocks.EVENT_BOSS_PHASE, {"phase": e["phase"], "wave": e["wave"], "pos": e["pos"]})
+		_dispatch(ShooterBlocks.EVENT_BOSS_PHASE, {"phase": e["phase"], "wave": e["wave"], "pos": e["pos"], "enemy_id": e["id"]})
 
 
 func _bosses() -> Array:
 	return enemies.filter(func(e): return e["boss"] and e["arrived"])
+
+
+## Sends "Each second an enemy is on screen", for each enemy on its own clock.
+## Without a rule that listens, only the clocks run.
+func _count_enemy_seconds() -> void:
+	var listening := interpreter.has_handler(ShooterBlocks.EVENT_ENEMY_SECOND)
+	for e in enemies.duplicate():  # a rule may spawn more
+		if e["waiting"] or not e["arrived"]:
+			continue
+		e["seen"] += 1
+		if listening and e["seen"] % TICK_RATE == 0 and not is_over():
+			_dispatch(ShooterBlocks.EVENT_ENEMY_SECOND, {"enemy_type": e["type"], "wave": e["wave"],
+				"seconds": e["seen"] / TICK_RATE, "pos": e["pos"], "enemy_id": e["id"]})
+
+
+## The living enemy an event is about, or {}.
+func _enemy_of(ctx: Dictionary) -> Dictionary:
+	for e in enemies:
+		if e["id"] == ctx.get("enemy_id", 0) and e["hp"] > 0:
+			return e
+	return {}
+
+
+## Gives hitpoints back to damaged enemies on screen, up to what they started
+## with. A boss stays in the phase it has reached.
+func _heal(to: String, amount: int, ctx: Dictionary) -> void:
+	for e in enemies:
+		if e["hp"] <= 0 or e["hp"] >= e["max_hp"] or not e["arrived"]:
+			continue
+		var is_this: bool = e["id"] == ctx.get("enemy_id", 0)
+		var chosen := false
+		match to:
+			"this": chosen = is_this
+			"near": chosen = not is_this and ctx.has("pos") and e["pos"].distance_to(ctx["pos"]) <= ShooterBlocks.HEAL_RANGE
+			"wave": chosen = e["wave"] != "" and e["wave"] == ctx.get("wave", "")
+			"all": chosen = true
+			"bosses": chosen = e["boss"]
+		if chosen:
+			var added := mini(amount, e["max_hp"] - e["hp"])
+			e["hp"] += added
+			e["healed"] = true
+			_event(&"enemy_healed", {"enemy_type": e["type"], "amount": added, "pos": e["pos"]})
 
 
 ## Counts one wave member as gone. When the last one is gone, the wave is
@@ -779,6 +826,10 @@ func _dispatch(event_id: String, data: Dictionary) -> void:
 func _queries() -> Dictionary:
 	return {
 		"enemy_type_is": func(p, ctx): return ctx.get("enemy_type", "") == p["type"],
+		"cooldown": func(p, ctx): return int(ctx.get("seconds", 0)) > 0 and int(ctx["seconds"]) % int(p["seconds"]) == 0,
+		"enemy_health": func(p, ctx):
+			var e := _enemy_of(ctx)
+			return not e.is_empty() and e["hp"] * 100 <= e["max_hp"] * int(p["percent"]),
 		"wave_is": func(p, ctx): return ctx.get("wave", "") == p["wave"],
 		"score_at_least": func(p, _ctx): return score >= int(p["amount"]),
 		"lives_at_most": func(p, _ctx): return player_lives <= int(p["amount"]),
@@ -813,6 +864,7 @@ func _actions() -> Dictionary:
 			multiplier = float(p["value"])
 			_event(&"message", {"text": "x%s" % str(multiplier)}),
 		"spawn_enemy": func(p, _ctx): _spawn(String(p["type"]), float(p["x"]), -_margin(p["type"])),
+		"add_hitpoints": func(p, ctx): _heal(String(p["to"]), int(p["amount"]), ctx),
 		"drop_powerup": func(p, ctx): _drop_powerup(String(p["kind"]), ctx.get("pos", Vector2(field.x / 2, 16))),
 		"give_powerup": func(p, _ctx): _apply_powerup(String(p["kind"])),
 		"set_weapon": func(p, _ctx): weapon = String(p["weapon"]),

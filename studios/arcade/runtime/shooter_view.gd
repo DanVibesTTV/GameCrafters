@@ -17,6 +17,7 @@ var _message_life := 0
 var _font: Font
 var _flash := 0
 
+const HEAL_COLOR := Color("7ae582")
 const PICKUP_COLORS := {
 	"double": Color("5fd3f3"), "spread": Color("ffd166"), "rapid": Color("ff8fab"),
 	"shield": Color("06d6a0"), "life": Color("ef476f"), "bomb": Color("ffffff"),
@@ -51,6 +52,8 @@ func on_event(event: GameEvent) -> void:
 		&"score_changed":
 			if event.data.get("amount", 0) != 0:
 				_floaters.append({"pos": event.data.get("pos", Vector2(120, 160)), "text": "%+d" % event.data["amount"], "life": 40})
+		&"enemy_healed":
+			_floaters.append({"pos": event.data["pos"] + Vector2(4, -6), "text": "+%d" % event.data["amount"], "life": 30, "color": HEAL_COLOR})
 		&"message":
 			_message = event.data.get("text", "")
 			_message_life = 90
@@ -103,6 +106,17 @@ func _draw_blocks() -> void:
 			draw_texture(art.block_texture(b["type"], hits, sim.tick), Vector2(col * size, y), Color(1.6, 1.6, 1.6) if flash else Color.WHITE)
 
 
+## A small health bar over a damaged enemy, where it tells the player
+## something: its hitpoints were set in this design, or it has been healed.
+## Bosses have their own bar at the top.
+func _draw_health(e: Dictionary) -> void:
+	if e["boss"] or e["hp"] >= e["max_hp"] or not (e["healed"] or sim.enemy_types[e["type"]].get("own_hp", false)):
+		return
+	var top: Vector2 = (e["pos"] - Vector2(7, e["margin"] + 4)).floor()
+	draw_rect(Rect2(top, Vector2(14, 2)), Color(0, 0, 0, 0.7))
+	draw_rect(Rect2(top, Vector2(maxf(1.0, roundf(14.0 * e["hp"] / e["max_hp"])), 2)), HEAL_COLOR)
+
+
 func _draw() -> void:
 	draw_rect(Rect2(0, 0, 240, 320), Color("0b0d1f"))
 	if sim == null:
@@ -123,6 +137,7 @@ func _draw() -> void:
 	for e in sim.enemies:
 		var tint := Color(3, 3, 3) if e.get("hit", 0) > 0 and (e.get("hit", 0) % 2 == 1) else Color.WHITE
 		art.draw_enemy(self, e["type"], e["pos"], 1.0, tint, sim.tick)
+		_draw_health(e)
 	for b in sim.enemy_bullets:
 		draw_rect(Rect2(b["pos"] - Vector2(1, 1), Vector2(2, 2)), Color("ff8fab"))
 	if sim.player_lives > 0 and (sim.player_invulnerable == 0 or (sim.tick / 4) % 2 == 0):
@@ -132,7 +147,7 @@ func _draw() -> void:
 	for p in _particles:
 		draw_rect(Rect2(p["pos"].floor(), Vector2.ONE), p["color"])
 	for f in _floaters:
-		draw_string(_font, f["pos"] - Vector2(8, 0), f["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("ffd166"))
+		draw_string(_font, f["pos"] - Vector2(8, 0), f["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 8, f.get("color", Color("ffd166")))
 	# HUD
 	draw_rect(Rect2(0, 0, 240, 12), Color(0, 0, 0, 0.6))
 	draw_string(_font, Vector2(4, 9), "SCORE %07d" % sim.score, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color.WHITE)

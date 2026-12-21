@@ -53,11 +53,11 @@ enemy_destroyed:
 ## Versioned format
 
 ```
-{ "format_version": 9,
+{ "format_version": 10,
   "manifest": { "format": "gamecrafters.game", "game_id", "title", "genre": "arcade.shooter",
                 "game_version", "min_runtime_version", "required_features", "player_modes" },
   "definition": { "seed", "field", "player", "enemies", "waves", "blocks", "sections", "rules",
-                  "enemy_types", "block_types" } }
+                  "enemy_types", "block_types", "enemy_hp" } }
 ```
 
 Each enemy can name a wave by id (`"wave": "wave-1"`). A wave is "destroyed" when all of its enemies are gone and none escaped. It "escapes" when its last enemy is gone and at least one escaped. Validation reports enemies and rule blocks that point to a wave that no longer exists.
@@ -122,6 +122,14 @@ A sprite (`SpriteFormat`) is only a picture. Its role is set in the game that us
 Frames are stored as raw RGBA pixels in base64 rather than PNG. A shared file therefore never reaches an image decoder, and its exact size is checked before use. Sprite ids are limited to letters, digits, "-" and "_", because they become file names.
 
 **Moderation:** there is no upload yet, so there is no filter in the code either. Sprite names, tags and own type names are plain text in the package, where the planned word filter can read them on upload. The planned report-and-hide flow works on whole packages, which include their sprites.
+
+## Hitpoints and healing (format 10)
+
+`definition.enemy_hp` maps enemy type ids to hitpoints (1 to 999). Types that are not listed keep their normal number. `ShooterBlocks.enemy_catalog` applies it.
+
+The sim counts the seconds each enemy has been on screen and sends "Each second an enemy is on screen" (`enemy_second`) for each one, but only if a rule listens. "Cooldown (seconds)" is true when that count is a multiple of the cooldown, so every enemy runs on its own clock and no extra state is saved. Under "Every second" the same condition counts game time.
+
+Events about a living enemy carry its `enemy_id`. "Add hitpoints" uses it for "This enemy" and "Others near it" (64 pixels). Healing stops at the hitpoints the enemy started with, and a boss stays in the phase it has reached. `ArcadeFormat.hints` points out a heal target that the rule's event cannot provide.
 
 ## Teasers
 

@@ -39,6 +39,11 @@ const SHOT_PATTERNS := ["aimed", "down", "spread3", "spread5", "ring8", "ring16"
 const WEAPONS := ["single", "double", "spread", "rapid"]
 ## Pickups. Weapons switch the ship's gun; shield takes one hit; life adds a
 ## life; bomb clears enemy shots and damages every enemy on screen.
+## Who "Add hitpoints" heals. "this", "near" and "wave" start from the enemy in the event.
+const HEAL_TARGETS := ["this", "near", "wave", "all", "bosses"]
+## How far "near" reaches, in pixels.
+const HEAL_RANGE := 64.0
+const MAX_HITPOINTS := 999
 const POWERUPS := ["double", "spread", "rapid", "shield", "life", "bomb"]
 ## Labels for enum values the editor shows. Unlisted values are capitalized.
 const VALUE_LABELS := {
@@ -47,11 +52,13 @@ const VALUE_LABELS := {
 	"spread3": "Spread 3", "spread5": "Spread 5", "ring8": "Ring 8", "ring16": "Ring 16", "spiral": "Spiral",
 	"single": "Single shot", "double": "Double shot", "spread": "Spread shot", "rapid": "Rapid fire",
 	"blocked": "Stopped by blocks", "pass": "Fly through blocks",
+	"this": "This enemy", "near": "Others near it", "wave": "Its whole wave", "all": "All enemies", "bosses": "All bosses",
 	"shield": "Shield", "life": "Extra life", "bomb": "Bomb",
 }
 
 const EVENT_GAME_START := "game_start"
 const EVENT_ENEMY_DESTROYED := "enemy_destroyed"
+const EVENT_ENEMY_SECOND := "enemy_second"
 const EVENT_ENEMY_ESCAPED := "enemy_escaped"
 const EVENT_PLAYER_HIT := "player_hit"
 const EVENT_EVERY_SECOND := "every_second"
@@ -80,10 +87,18 @@ static func value_label(value) -> String:
 
 ## The enemy types a game can use: the built-in ones, and its own
 ## ("enemy_types", format 9). An own type behaves like its "base" type, with its
-## own name, sprite and hit size. "height" is the height of its art, so the
+## own name, sprite and hit size. "enemy_hp" (format 10) sets the hitpoints of
+## any type. "height" is the height of its art, so the
 ## simulation can bring big enemies in from fully off screen.
 static func enemy_catalog(definition: Dictionary) -> Dictionary:
-	return _catalog(ENEMY_TYPES, definition.get("enemy_types", []), ["sprite", "radius", "height"])
+	var out := _catalog(ENEMY_TYPES, definition.get("enemy_types", []), ["sprite", "radius", "height"])
+	var hitpoints: Dictionary = definition.get("enemy_hp", {})
+	for type in hitpoints:
+		var spec: Dictionary = out[type].duplicate()
+		spec["hp"] = int(hitpoints[type])
+		spec["own_hp"] = true
+		out[type] = spec
+	return out
 
 
 ## The terrain block types a game can use, built-in and its own ("block_types").
@@ -130,13 +145,17 @@ static func library() -> BlockLibrary:
 	lib.add_event(EVENT_WAVE_ESCAPED, "Wave escapes", ["wave"])
 	lib.add_event(EVENT_PLAYER_HIT, "Player is hit")
 	lib.add_event(EVENT_EVERY_SECOND, "Every second", ["seconds"])
+	# Sent for each enemy on its own, counting the seconds that enemy has been on screen.
+	lib.add_event(EVENT_ENEMY_SECOND, "Each second an enemy is on screen", ["enemy_type", "wave", "seconds", "enemy"])
 	lib.add_event(EVENT_LEVEL_COMPLETE, "Level complete")
 	lib.add_event(EVENT_POWERUP_COLLECTED, "Power-up collected", ["powerup"])
-	lib.add_event(EVENT_BOSS_ARRIVES, "Boss arrives", ["wave"])
-	lib.add_event(EVENT_BOSS_PHASE, "Boss phase begins", ["phase", "wave"])
+	lib.add_event(EVENT_BOSS_ARRIVES, "Boss arrives", ["wave", "enemy"])
+	lib.add_event(EVENT_BOSS_PHASE, "Boss phase begins", ["phase", "wave", "enemy"])
 	lib.add_event(EVENT_BLOCK_DESTROYED, "Block destroyed")
 	lib.add_event(EVENT_SECTION_PASSED, "Section passed", ["section"])
 	lib.add_condition("enemy_type_is", "Enemy is", {"type": enemy_param}, "enemy_type")
+	lib.add_condition("cooldown", "Cooldown (seconds)", {"seconds": {"type": "int", "min": 1, "max": 120, "default": 5}}, "seconds")
+	lib.add_condition("enemy_health", "Enemy health at most (%)", {"percent": {"type": "int", "min": 1, "max": 100, "default": 50}}, "enemy")
 	# "wave" params name a wave of this game; ArcadeFormat checks that it exists.
 	lib.add_condition("wave_is", "Wave is", {"wave": {"type": "wave"}}, "wave")
 	lib.add_condition("powerup_is", "Power-up is", {"kind": {"type": "enum", "values": POWERUPS}}, "powerup")
@@ -158,6 +177,10 @@ static func library() -> BlockLibrary:
 	lib.add_action("spawn_enemy", "Spawn enemy", {
 		"type": enemy_param,
 		"x": {"type": "int", "min": 8, "max": 232},
+	})
+	lib.add_action("add_hitpoints", "Add hitpoints", {
+		"to": {"type": "enum", "values": HEAL_TARGETS},
+		"amount": {"type": "int", "min": 1, "max": MAX_HITPOINTS, "default": 1},
 	})
 	lib.add_action("drop_powerup", "Drop power-up", {"kind": {"type": "enum", "values": POWERUPS}})
 	lib.add_action("give_powerup", "Give power-up", {"kind": {"type": "enum", "values": POWERUPS}})

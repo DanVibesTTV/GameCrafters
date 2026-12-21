@@ -54,6 +54,7 @@ var _runtime: ShooterRuntime
 var _music_panel: MusicPanel
 var _sprite_panel: SpritePanel
 var _select_button: Button
+var _hitpoints_grid: GridContainer
 var _js_import_callback  # JavaScriptObject, kept alive while the browser file picker is open
 
 
@@ -126,6 +127,7 @@ func _load_into_ui(status: String) -> void:
 	_weapon_pick.select(maxi(0, ShooterBlocks.WEAPONS.find(def["player"].get("weapon", "single"))))
 	_music_panel.set_document(document)
 	_sprite_panel.set_document(document)
+	_rebuild_hitpoints()
 	_rebuild_rules()
 	_on_selection([], [])
 	_on_changed(false)
@@ -422,7 +424,7 @@ func _process(_delta: float) -> void:
 
 func _on_playtest_event(event: GameEvent) -> void:
 	match event.type:
-		&"player_fired", &"enemy_damaged", &"explosion", &"score_changed", &"every_second":
+		&"player_fired", &"enemy_damaged", &"explosion", &"score_changed", &"every_second", &"enemy_second":
 			return
 	var data := event.data.duplicate()
 	if data.has("enemy_type"):
@@ -446,7 +448,7 @@ func _log(text: String) -> void:
 static func _short(data: Dictionary) -> String:
 	var parts := PackedStringArray()
 	for k in data:
-		if k == "pos":
+		if k in ["pos", "enemy_id"]:
 			continue
 		parts.append("%s=%s" % [k, data[k]])
 	return " ".join(parts)
@@ -725,6 +727,7 @@ func _add_rule() -> void:
 ## The game's own types or a sprite changed: the map, rules and problems follow.
 func _on_types_changed() -> void:
 	_canvas.art = GameArt.new(document["definition"], document.get("assets", {}))
+	_rebuild_hitpoints()
 	_rebuild_rules()
 	_on_changed()
 
@@ -732,6 +735,56 @@ func _on_types_changed() -> void:
 func _use_select_tool() -> void:
 	_canvas.tool = "select"
 	_select_button.button_pressed = true
+
+
+## One number per enemy type, built-in and own.
+func _rebuild_hitpoints() -> void:
+	for c in _hitpoints_grid.get_children():
+		_hitpoints_grid.remove_child(c)
+		c.queue_free()
+	var types := _canvas.art.enemy_types
+	for id: String in types:
+		var label := Label.new()
+		label.text = types[id]["label"]
+		label.clip_text = true
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_hitpoints_grid.add_child(label)
+		var spin := SpinBox.new()
+		spin.min_value = 1
+		spin.max_value = ShooterBlocks.MAX_HITPOINTS
+		spin.value = int(types[id]["hp"])
+		spin.custom_minimum_size.x = 90
+		spin.tooltip_text = "How many shots destroy it. A bomb counts as three."
+		spin.value_changed.connect(func(v): _set_hitpoints(id, int(v)))
+		_hitpoints_grid.add_child(spin)
+
+
+## Only numbers that differ from the type's normal hitpoints are stored.
+func _set_hitpoints(type: String, hp: int) -> void:
+	var base: String = _canvas.art.enemy_types[type].get("base", type)
+	if hp == int(ShooterBlocks.ENEMY_TYPES[base]["hp"]):
+		document["definition"]["enemy_hp"].erase(type)
+	else:
+		document["definition"]["enemy_hp"][type] = hp
+	_canvas.art.enemy_types = ShooterBlocks.enemy_catalog(document["definition"])
+	_on_changed()
+
+
+## A healer to start from: the game's newest own enemy type heals the enemies
+## near it. Without own types, bosses heal themselves.
+func _add_healing_rule() -> void:
+	var own: Array = document["definition"]["enemy_types"]
+	document["definition"]["rules"].append({
+		"event": ShooterBlocks.EVENT_ENEMY_SECOND,
+		"condition": {"block": "all", "children": [
+			{"block": "enemy_type_is", "params": {"type": "boss" if own.is_empty() else own.back()["id"]}},
+			{"block": "cooldown", "params": {"seconds": 5}},
+		]},
+		"actions": [{"block": "add_hitpoints", "params": {"to": "this" if own.is_empty() else "near", "amount": 5 if own.is_empty() else 1}}],
+	})
+	_rebuild_rules()
+	_on_changed()
+	_set_status("Added a healing rule at the end of the list. Pick who heals, how often and how much.")
 
 
 # --- UI construction ----------------------------------------------------------------
@@ -839,6 +892,10 @@ func _build_left_panel() -> Control:
 		if _canvas.tool == id:
 			_use_select_tool())
 	panel.add_child(_sprite_panel)
+	panel.add_child(_heading("Enemy hitpoints"))
+	_hitpoints_grid = GridContainer.new()
+	_hitpoints_grid.columns = 2
+	panel.add_child(_hitpoints_grid)
 	_enemy_count = Label.new()
 	_enemy_count.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
 	panel.add_child(_enemy_count)
@@ -919,7 +976,12 @@ func _build_right_panel() -> Control:
 	_rules_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_rules_box)
 	panel.add_child(scroll)
-	panel.add_child(_button("+ Add rule", _add_rule, "Add a new rule"))
+	var add_row := HBoxContainer.new()
+	for b: Button in [_button("+ Add rule", _add_rule, "Add a new rule"),
+			_button("+ Healing rule", _add_healing_rule, "Add a rule that heals enemies on a cooldown, ready to change")]:
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		add_row.add_child(b)
+	panel.add_child(add_row)
 	panel.add_child(HSeparator.new())
 	panel.add_child(_heading("Problems"))
 	_problems = Label.new()
