@@ -40,6 +40,10 @@ func _initialize() -> void:
 	]:
 		_current = t
 		call(t)
+	# TrackerStudio and game-music tests live in their own file. They build
+	# editor UI, so they wait for the first frame, when the scene tree is live.
+	await process_frame
+	load("res://tests/test_tracker.gd").new().run(check, root, func(n): _current = n)
 	print("\n%d checks, %d failures" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 

@@ -42,6 +42,7 @@ var _open_list: ItemList
 var _confirm: ConfirmationDialog
 var _file_dialog: FileDialog
 var _runtime: ShooterRuntime
+var _music_panel: MusicPanel
 var _js_import_callback  # JavaScriptObject, kept alive while the browser file picker is open
 
 
@@ -84,6 +85,7 @@ func _new_document() -> void:
 	def["rules"].append({"event": ShooterBlocks.EVENT_ENEMY_DESTROYED,
 		"condition": {"block": "enemy_type_is", "params": {"type": "tank"}},
 		"actions": [{"block": "fire_bullets", "params": {"pattern": "ring8", "speed": 90}}]})
+	MusicPanel.apply_default(document)
 	_load_into_ui("New design")
 	dirty = false
 	_refresh_title()
@@ -100,6 +102,7 @@ func _load_into_ui(status: String) -> void:
 	_settings["level_length"].set_value_no_signal(def["field"]["level_length"])
 	_settings["scroll_speed"].set_value_no_signal(def["field"]["scroll_speed"])
 	_weapon_pick.select(maxi(0, ShooterBlocks.WEAPONS.find(def["player"].get("weapon", "single"))))
+	_music_panel.set_document(document)
 	_rebuild_rules()
 	_on_selection([])
 	_on_changed(false)
@@ -333,6 +336,8 @@ func _start_playtest() -> void:
 	_runtime.rule_fired.connect(func(e, i): _log("Rule %d fired (%s)" % [i + 1, e]))
 	_runtime.rule_error.connect(func(m): _log("RULE ERROR: " + m))
 	_runtime.finished.connect(_on_playtest_finished)
+	_runtime.assets = result.document.get("assets", {})
+	_music_panel.stop_preview()
 	var errors := _runtime.load_game(result.document["definition"].duplicate(true), GameSession.new(document["manifest"]["game_id"], true))
 	if not errors.is_empty():
 		_set_status("Could not start: %s" % " ".join(errors))
@@ -563,6 +568,7 @@ func _rebuild_rules() -> void:
 	var rules: Array = document["definition"]["rules"]
 	for i in rules.size():
 		var row := RuleRow.new()
+		row.music_sections = MusicPanel.section_names(document)
 		row.setup(rules[i], ShooterBlocks.library(), i, document["definition"]["waves"])
 		row.changed.connect(_on_changed)
 		row.remove_requested.connect(func():
@@ -711,6 +717,12 @@ func _build_left_panel() -> Control:
 		_on_changed())
 	weapon_row.add_child(_weapon_pick)
 	panel.add_child(weapon_row)
+	panel.add_child(HSeparator.new())
+	_music_panel = MusicPanel.new()
+	_music_panel.changed.connect(func():
+		_rebuild_rules()
+		_on_changed())
+	panel.add_child(_music_panel)
 	var hint := Label.new()
 	hint.text = "Left click: place, select, drag\nShift+click: add to selection\nDrag on empty space: box select\nCtrl+A: select all enemies\nRight click: erase\nMouse wheel: scroll level\nDelete: remove selected"
 	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
@@ -794,6 +806,16 @@ func _build_dialogs() -> void:
 	_file_dialog.filters = PackedStringArray(["*.gwgame ; GameCrafters design"])
 	_file_dialog.file_selected.connect(_on_file_dialog_file)
 	add_child(_file_dialog)
+
+
+## The app calls these when it switches between studios.
+func studio_shown() -> void:
+	_music_panel.refresh()  # songs saved in TrackerStudio show up at once
+
+
+func studio_hidden() -> void:
+	_stop_playtest()
+	_music_panel.stop_preview()
 
 
 func _unhandled_key_input(event: InputEvent) -> void:

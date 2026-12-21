@@ -14,10 +14,21 @@ This repository starts with the first roadmap step, **GameCrafters: Arcade**. It
   - `logic/` holds the visual-block pipeline. Each studio's blocks live in a `BlockLibrary`. The `BlockCompiler` validates rule graphs, gives readable errors and compiles them to a small instruction format (IR). The `BlockInterpreter` runs that IR with a step limit, and it can only call actions on the host's allowlist. User GDScript never runs.
   - `input/` holds the shared arcade controls: keyboard (arrows/WASD, Space, Esc) and gamepad.
 - **Arcade studio: space shooter** (`studios/arcade/`)
-  - `arcade_format.gd` is the versioned shooter definition, currently at format 3, with migrations from v1 and v2.
+  - `arcade_format.gd` is the versioned shooter definition, currently at format 5, with migrations from every older version.
   - `blocks/shooter_blocks.gd` holds the enemy catalog and the shooter's events, conditions and actions.
   - `runtime/` holds the fixed-timestep simulation (`ShooterSim`, pure logic), the presentation layer (`ShooterView`, which only reacts to events) and `ShooterRuntime`. The runtime renders into its own 240×320 SubViewport, so it can sit on a cabinet screen later.
   - `editor/` holds the editor. You place the player ship and enemies on a scrolling level map, select several enemies at once (shift-click or a box) and group them into waves, build scoring and game rules from blocks, and playtest right away. Wave blocks include "Wave destroyed", "Wave escapes", "Wave is", "Add to score multiplier" and "Reset score multiplier". The playtest panel shows a live log of events and fired rules. Designs can be saved, opened, exported and imported.
+
+- **Shared audio service** (`framework/audio/`)
+  - `song_format.gd` is the versioned song asset (format 1): instruments, patterns of cells and named sections such as intro, loop and boss. Each section plays its patterns in order and then goes on to its "next" section, loops, or stops.
+  - `tracker_synth.gd` is the tracker synth and sequencer, built from the optimized synth in `experiments/tracker_bench`. Timing is sample-accurate (no Timer node). Sounds are generated in code: pulse/square (50%, 25%, 12.5%), triangle, saw, sine, noise, and kick, snare and hi-hat drums. Effects: arpeggio (0xy), slide up and down (1xx, 2xx), vibrato (4xy) and volume (Cxx).
+  - `live_tracker_player.gd` synthesizes live for the editor. On the web it uses stream playback and a short pre-roll, as the web test showed.
+  - `song_renderer.gd` and `music_player.gd` are for games. A game's song is rendered once at load, one looping AudioStreamWAV per section, and rule events switch sections.
+  - `builtin_songs.gd` holds the pre-made soundtracks: "Neon Run" (intro, loop, boss, victory) and "Pixel Café" (intro, loop). `song_library.gd` lists them together with the songs saved in TrackerStudio.
+- **TrackerStudio** (`studios/tracker/`): a tracker-style editor with 4 channels. Type notes with the computer keyboard, pick instruments, arrange patterns into sections, and hear every edit live. It has undo, per-channel mute, save, open, export and import (`.gwsong` files). Saved songs show up in the Arcade editor's Music panel.
+- **Music in arcade games**: the Music panel picks one song per game and the section it starts with. The song is copied into the `.gwgame` package (`assets/songs/<id>.json`), so exported games bring their music along. The blocks "Play music section" (for example "boss"), "Stop the music" and "Set music speed (%)" control it from rules. New designs start with "Neon Run", switch to "boss" after the first wave and play "victory" at the end.
+
+The browser app shows both studios as tabs: **Arcade** and **TrackerStudio**.
 
 ## Running it
 
@@ -45,6 +56,23 @@ CI runs the tests and uploads the browser build as a workflow artifact on every 
 | Restart the playtest with your latest edits | R |
 | Save | Ctrl+S |
 | In game: move, fire, pause | Arrows/WASD, Space, Esc |
+
+## TrackerStudio controls
+
+Click the pattern grid first. Each cell shows note, instrument and effect, for example `C-5 00 C20`.
+
+| Action | Control |
+| --- | --- |
+| Notes in the current octave | Z S X D C V G B H N J M (lower keyboard row) |
+| Notes one octave up | Q 2 W 3 E R 5 T 6 Y 7 U I |
+| Note off | 1 |
+| Instrument or effect digits | 0–9, A–F in the instrument or effect column |
+| Clear | Delete or Backspace |
+| Move | Arrows, Tab, Page Up/Down, Home/End |
+| Octave up or down | Ctrl+Up / Ctrl+Down |
+| Play or stop the pattern | Space |
+| Mute a channel | Click its header |
+| Undo, redo, save | Ctrl+Z, Ctrl+Y, Ctrl+S |
 
 ## Design rules this code follows
 

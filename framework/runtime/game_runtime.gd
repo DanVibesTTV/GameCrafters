@@ -16,6 +16,9 @@ signal finished(results: Dictionary)
 var lifecycle := GameLifecycle.new()
 var session: GameSession
 var definition: Dictionary = {}
+## The package's shared assets ({"songs": {id: song}}), set by the host before
+## [method load_game]. Runtimes read the assets their definition names.
+var assets: Dictionary = {}
 
 
 func _init() -> void:

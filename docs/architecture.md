@@ -10,12 +10,16 @@ framework/            shared by every studio, no genre code
   package/            GamePackage (.gwgame zip: manifest + definition)
   logic/              BlockLibrary, BlockCompiler (graph -> IR), BlockInterpreter (IR VM)
   input/              ArcadeControls (shared control actions)
+  audio/              SongFormat, TrackerSynth, LiveTrackerPlayer (editor), SongRenderer +
+                      MusicPlayer (games), BuiltinSongs, SongLibrary
 studios/arcade/       the arcade studio (space shooter for now)
   arcade_format.gd    definition schema, validation, migrations
   blocks/             shooter block set (events, conditions, actions, enemy catalog)
   runtime/            ShooterSim (logic), ShooterView (presentation), ShooterRuntime
-  editor/             ArcadeEditor, LevelCanvas, RuleRow
-app/main.tscn         browser editor entry point
+  editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel
+studios/tracker/      TrackerStudio
+  editor/             TrackerEditor, PatternGrid
+app/main.tscn         browser app entry point (StudioHost: one tab per studio)
 tests/                headless test runner and fixtures
 ```
 
@@ -69,6 +73,16 @@ Shooter blocks added in format 4: event "Power-up collected"; conditions "Power-
 
 `ArcadeFormat.migrations()` maps each version to the function that upgrades it to the next one. `tests/fixtures/shooter_v1.json` is a design in the old format, and a test checks that it still loads and scores the same after the upgrade.
 
+## Music
+
+Songs are shared assets with their own format version (`SongFormat`). A song has instruments, patterns (rows × channels of `[note, instrument, effect, param]` cells) and named sections. Each section plays a list of patterns and then goes on to its `next` section.
+
+- **In TrackerStudio** the `LiveTrackerPlayer` feeds `TrackerSynth.render_stereo()` into an AudioStreamGenerator every frame, so edits are heard at the next row. Web builds need `playback_type = STREAM` and a short pre-roll.
+- **In games** nothing is synthesized while playing. When the runtime loads, `SongRenderer` renders each section, together with the sections after it, into one AudioStreamWAV. The loop point sits where the chain comes back to a section it already played. The renders are cached, so a playtest restart is instant.
+- **Rules** never touch audio. Music blocks make the sim emit a `music` event, and the runtime passes it to its `MusicPlayer`. The sim stays pure logic and deterministic.
+
+A game names its song in `definition.music` (`{"song": id, "start_section": name}`, arcade format 5) and carries the song in the package under `assets/songs/<id>.json`. `ArcadeFormat.prepare` checks that the song exists and is valid, that the start section exists, and that every music block names a section the song has. Hosts pass the package assets to the runtime with `runtime.assets` before `load_game`.
+
 ## Not built yet
 
-These come later on the roadmap: pinball and board-game studios, assets inside packages (sprites, audio, thumbnail), the asset browser, multiple block sets per arcade genre (beat 'em ups), and standalone per-genre export templates. Café integration comes later too.
+These come later on the roadmap: pinball and board-game studios, more package assets (sprites, sound effects, thumbnail), the asset browser, multiple block sets per arcade genre (beat 'em ups), and standalone per-genre export templates. Café integration comes later too.
