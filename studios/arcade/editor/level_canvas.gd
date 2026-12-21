@@ -330,7 +330,12 @@ func _draw_waves() -> void:
 		box = box.grow(3)
 		draw_rect(box, Color(c, 0.08))
 		draw_rect(box, Color(c, 0.8), false, 1.0)
-		draw_string(_font, box.position + Vector2(2, -4), waves[w]["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, c)
+		var label: String = waves[w]["name"]
+		if waves[w].get("on_cue", false):
+			label += "  (on cue)"
+		elif waves[w].get("path", "default") != "default":
+			label += "  · " + ShooterBlocks.value_label(waves[w]["path"])
+		draw_string(_font, box.position + Vector2(2, -4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, c)
 
 
 # --- Drawing --------------------------------------------------------------------

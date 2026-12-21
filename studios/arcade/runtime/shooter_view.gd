@@ -13,6 +13,13 @@ var _floaters: Array[Dictionary] = []
 var _message := ""
 var _message_life := 0
 var _font: Font
+var _flash := 0
+
+const PICKUP_COLORS := {
+	"double": Color("5fd3f3"), "spread": Color("ffd166"), "rapid": Color("ff8fab"),
+	"shield": Color("06d6a0"), "life": Color("ef476f"), "bomb": Color("ffffff"),
+}
+const PICKUP_LETTERS := {"double": "D", "spread": "S", "rapid": "R", "shield": "O", "life": "+", "bomb": "B"}
 
 
 func _ready() -> void:
@@ -38,6 +45,14 @@ func on_event(event: GameEvent) -> void:
 		&"message":
 			_message = event.data.get("text", "")
 			_message_life = 90
+		&"bomb":
+			_flash = 10
+		&"shield_lost":
+			for i in 10:
+				_particles.append({
+					"pos": event.data["pos"], "vel": Vector2.from_angle(TAU * i / 10.0) * 40.0,
+					"life": 14, "color": Color("06d6a0"),
+				})
 		&"game_over":
 			_message = "STAGE CLEAR" if event.data.get("outcome") == "win" else "GAME OVER"
 			_message_life = 1 << 30
@@ -58,6 +73,8 @@ func advance_effects() -> void:
 			_floaters.remove_at(i)
 	if _message_life > 0:
 		_message_life -= 1
+	if _flash > 0:
+		_flash -= 1
 	queue_redraw()
 
 
@@ -69,13 +86,22 @@ func _draw() -> void:
 		var y := fposmod(s.y + sim.distance * s.z * 1.5, 320.0)
 		draw_rect(Rect2(floorf(s.x), floorf(y), 1, 1), Color(1, 1, 1, s.z * 0.8))
 	for b in sim.player_bullets:
-		draw_rect(Rect2(b.x - 0.5, b.y - 3, 1, 4), Color("fff3b0"))
+		draw_rect(Rect2(b["pos"].x - 0.5, b["pos"].y - 3, 1, 4), Color("fff3b0"))
+	for pk in sim.pickups:
+		var c: Color = PICKUP_COLORS.get(pk["kind"], Color.WHITE)
+		var blink := 0.6 if (sim.tick / 8) % 2 == 0 else 1.0
+		var r := Rect2(pk["pos"].floor() - Vector2(4, 4), Vector2(9, 9))
+		draw_rect(r, Color(c, 0.35 * blink))
+		draw_rect(r, Color(c, blink), false, 1.0)
+		draw_string(_font, r.position + Vector2(2, 8), PICKUP_LETTERS.get(pk["kind"], "?"), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, c)
 	for e in sim.enemies:
 		PixelSprites.draw(self, e["type"], e["pos"])
 	for b in sim.enemy_bullets:
 		draw_rect(Rect2(b["pos"] - Vector2(1, 1), Vector2(2, 2)), Color("ff8fab"))
 	if sim.player_lives > 0 and (sim.player_invulnerable == 0 or (sim.tick / 4) % 2 == 0):
 		PixelSprites.draw(self, "player", sim.player_pos)
+		if sim.shield:
+			draw_arc(sim.player_pos.floor() + Vector2(0.5, 0.5), 7.0, 0, TAU, 16, Color("06d6a0", 0.8), 1.0)
 	for p in _particles:
 		draw_rect(Rect2(p["pos"].floor(), Vector2.ONE), p["color"])
 	for f in _floaters:
@@ -90,5 +116,9 @@ func _draw() -> void:
 	var progress := sim.distance / maxf(sim.level_length, 1.0)
 	draw_rect(Rect2(237, 14, 2, 300), Color(1, 1, 1, 0.15))
 	draw_rect(Rect2(237, 14 + 300 * (1.0 - progress), 2, 2), Color("5fd3f3"))
+	if sim.weapon != "single":
+		draw_string(_font, Vector2(4, 318), ShooterBlocks.value_label(sim.weapon).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(1, 1, 1, 0.6))
+	if _flash > 0:
+		draw_rect(Rect2(0, 0, 240, 320), Color(1, 1, 1, _flash / 20.0))
 	if _message_life > 0 and not _message.is_empty():
 		draw_string(_font, Vector2(0, 160), _message, HORIZONTAL_ALIGNMENT_CENTER, 240, 16, Color.WHITE)
