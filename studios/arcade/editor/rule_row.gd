@@ -126,13 +126,8 @@ func _fill_conditions() -> void:
 	_cond_pick.clear()
 	_cond_ids = [""]
 	_cond_pick.add_item("Always")
-	var provides: Array = library.events[rule["event"]].get("provides", [])
 	for id in library.conditions:
-		if library.is_builtin_condition(id):
-			continue
-		if id == "enemy_type_is" and not "enemy_type" in provides:
-			continue
-		if id == "wave_is" and not "wave" in provides:
+		if library.is_builtin_condition(id) or not library.condition_fits(id, rule["event"]):
 			continue
 		_cond_ids.append(id)
 		_cond_pick.add_item(library.conditions[id]["label"])
@@ -216,8 +211,7 @@ func _build_params(container: HBoxContainer, spec: Dictionary, block: Dictionary
 			"enum":
 				var pick := OptionButton.new()
 				for v in p["values"]:
-					var label: String = ShooterBlocks.ENEMY_TYPES.get(v, {}).get("label", String(v).capitalize())
-					pick.add_item(label)
+					pick.add_item(ShooterBlocks.value_label(v))
 				pick.select(maxi(0, p["values"].find(values.get(name))))
 				pick.item_selected.connect(func(i): values[name] = p["values"][i]; changed.emit())
 				container.add_child(pick)

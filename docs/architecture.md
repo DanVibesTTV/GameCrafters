@@ -53,6 +53,20 @@ enemy_destroyed:
 
 Each enemy can name a wave by id (`"wave": "wave-1"`). A wave is "destroyed" when all of its enemies are gone and none escaped. It "escapes" when its last enemy is gone and at least one escaped. Validation reports enemies and rule blocks that point to a wave that no longer exists.
 
+Since format 4 each wave also has behaviour settings, edited in the waves panel ("..." on a wave):
+
+| Setting | Values |
+|---|---|
+| `path` | `default` (the enemy type's own), `straight`, `zigzag`, `dive`, `swoop_left`, `swoop_right`, `loop`, `hover` |
+| `fire` | `default`, `none`, `aimed`, `down`, `spread3`, `spread5`, `ring8`, `ring16`, `spiral` |
+| `speed` | 25–300 (% of the type's speed) |
+| `gap` | 0–10 seconds between enemies entering one by one (0 = as placed) |
+| `on_cue` | the wave stays off screen until a rule runs "Send wave" on it; it keeps its formation |
+
+The ship has a starting `weapon` (`single`, `double`, `spread`, `rapid`). Power-ups (`double`, `spread`, `rapid`, `shield`, `life`, `bomb`) are dropped by rules and fall down the screen. A hit removes a shield first; otherwise it costs a life and returns the ship to its starting weapon.
+
+Shooter blocks added in format 4: event "Power-up collected"; conditions "Power-up is", "Random chance (%)" (seeded, so replays match) and "Ship weapon is"; actions "Drop power-up", "Give power-up", "Set ship weapon", "Fire bullets", "Clear enemy shots", "Send wave" and "Set scroll speed". Conditions declare which event value they need (`needs`), so the editor only offers them under events that provide it.
+
 `ArcadeFormat.migrations()` maps each version to the function that upgrades it to the next one. `tests/fixtures/shooter_v1.json` is a design in the old format, and a test checks that it still loads and scores the same after the upgrade.
 
 ## Not built yet

@@ -26,6 +26,17 @@ func _initialize() -> void:
 		"test_wave_destroyed_raises_multiplier",
 		"test_wave_escape_and_reset",
 		"test_wave_references_checked",
+		"test_v3_waves_migrate_to_v4",
+		"test_wave_settings_validated",
+		"test_powerup_drop_and_collect",
+		"test_shield_and_weapon_loss",
+		"test_bomb_clears_shots",
+		"test_on_cue_wave_sent_by_rule",
+		"test_wave_gap_staggers_entry",
+		"test_swoop_path_escapes_sideways",
+		"test_fire_patterns",
+		"test_chance_is_deterministic",
+		"test_new_blocks_compile_in_rules",
 	]:
 		_current = t
 		call(t)
@@ -298,6 +309,252 @@ func test_wave_references_checked() -> void:
 	def["rules"].append({"event": "wave_escaped", "condition": {"block": "wave_is", "params": {"wave": "gone"}}, "actions": [{"block": "reset_multiplier"}]})
 	errors = "\n".join(ArcadeFormat.validate_definition(def))
 	check(errors.contains("Rule 8 names a wave"), "rule names the missing wave: %s" % errors)
+
+
+# --- Shooter blocks (format v4) -------------------------------------------------
+
+func _run(sim: ShooterSim, ticks: int, controls := {"x": 0.0, "y": 0.0, "fire": false}) -> Array:
+	var seen := []
+	for t in ticks:
+		if sim.is_over():
+			break
+		sim.step(controls)
+		for ev in sim.events:
+			seen.append(String(ev.type))
+		sim.events.clear()
+	return seen
+
+
+func _blank_def() -> Dictionary:
+	var def := ArcadeFormat.default_definition()
+	def["rules"] = []
+	return def
+
+
+func test_v3_waves_migrate_to_v4() -> void:
+	var doc := ArcadeFormat.new_document("Old")
+	doc["format_version"] = 3
+	doc["definition"]["player"].erase("weapon")
+	doc["definition"]["waves"] = [{"id": "w1", "name": "Row"}]
+	doc["definition"]["enemies"] = [{"type": "grunt", "x": 100, "at": 400, "wave": "w1"}]
+	var result := ArcadeFormat.prepare(doc)
+	check(result.ok(), "v3 design upgrades: %s" % ", ".join(result.errors))
+	var w: Dictionary = result.document["definition"]["waves"][0]
+	check(w["path"] == "default" and w["fire"] == "default" and w["speed"] == 100 and is_zero_approx(w["gap"]) and w["on_cue"] == false, "wave got default settings: %s" % w)
+	check(w["id"] == "w1" and w["name"] == "Row", "wave keeps its id and name")
+	check(result.document["definition"]["player"]["weapon"] == "single", "ship starts with a single shot")
+	check(result.document["format_version"] == ArcadeFormat.CURRENT_VERSION, "now at the current version")
+
+
+func test_wave_settings_validated() -> void:
+	var def := _blank_def()
+	var w := ShooterBlocks.default_wave("w1", "Row")
+	w.merge({"path": "teleport", "fire": "laser", "speed": 1000, "gap": -1}, true)
+	def["waves"] = [w]
+	def["player"]["weapon"] = "railgun"
+	var errors := "\n".join(ArcadeFormat.validate_definition(def))
+	for bit in ["unknown movement path", "unknown shot pattern", "speed must be", "gap must be", "starting weapon"]:
+		check(errors.contains(bit), "reports %s" % bit)
+	def = _blank_def()
+	var cued := ShooterBlocks.default_wave("w1", "Late")
+	cued["on_cue"] = true
+	def["waves"] = [cued]
+	check(ArcadeFormat.validate_definition(def).is_empty(), "an unsent on-cue wave is not an error")
+	check(" ".join(ArcadeFormat.hints(def)).contains("no rule uses"), "but it is a hint")
+	def["rules"] = [{"event": "game_start", "actions": [{"block": "send_wave", "params": {"wave": "w1"}}]}]
+	check(ArcadeFormat.hints(def).is_empty(), "no hint once a rule sends it")
+	def["rules"][0]["actions"][0]["params"]["wave"] = "gone"
+	check("\n".join(ArcadeFormat.validate_definition(def)).contains("names a wave"), "send_wave to a missing wave is reported")
+
+
+func test_powerup_drop_and_collect() -> void:
+	var def := _blank_def()
+	def["rules"] = [
+		{"event": "enemy_destroyed", "actions": [{"block": "drop_powerup", "params": {"kind": "spread"}}]},
+		{"event": "powerup_collected", "condition": {"block": "powerup_is", "params": {"kind": "spread"}},
+			"actions": [{"block": "add_score", "params": {"amount": 7}}]},
+	]
+	var sim := _sim_for(def)
+	sim._spawn("grunt", sim.player_pos.x, sim.player_pos.y - 4)
+	sim.enemies[0]["hp"] = 0
+	sim.player_invulnerable = 999
+	sim._collide()
+	check(sim.pickups.size() == 1 and sim.pickups[0]["kind"] == "spread", "enemy dropped a spread power-up")
+	var seen := _run(sim, 2)
+	check("powerup_collected" in seen, "flying over it collects it")
+	check(sim.weapon == "spread" and sim.score == 7, "weapon is spread and the rule scored (score %d)" % sim.score)
+	sim.player_bullets.clear()
+	sim._fire_timer = 0
+	sim.step({"fire": true})
+	check(sim.player_bullets.size() == 3, "spread shot fires three bullets (got %d)" % sim.player_bullets.size())
+	sim.weapon = "double"
+	sim.player_bullets.clear()
+	sim._fire_player_weapon()
+	check(sim.player_bullets.size() == 2, "double shot fires two")
+
+
+func test_shield_and_weapon_loss() -> void:
+	var sim := _sim_for(_blank_def())
+	sim._apply_powerup("rapid")
+	sim._apply_powerup("shield")
+	var lives := sim.player_lives
+	sim._hit_player()
+	check(sim.player_lives == lives and not sim.shield, "shield takes the hit")
+	check(sim.weapon == "rapid", "weapon kept while the shield absorbed the hit")
+	sim._hit_player()
+	check(sim.player_lives == lives - 1 and sim.weapon == "single", "next hit costs a life and the weapon")
+	sim._apply_powerup("life")
+	check(sim.player_lives == lives, "extra life")
+
+
+func test_bomb_clears_shots() -> void:
+	var sim := _sim_for(_blank_def())
+	sim._spawn("tank", 120, 60)
+	sim._spawn("grunt", 60, 60)
+	sim._fire_pattern("ring16", Vector2(120, 100), 50)
+	check(sim.enemy_bullets.size() == 16, "ring16 fired 16 shots")
+	sim._apply_powerup("bomb")
+	sim._collide()
+	check(sim.enemy_bullets.is_empty(), "bomb cleared the shots")
+	check(sim.enemies.size() == 1 and sim.enemies[0]["hp"] == 2, "grunt destroyed, tank damaged by 3")
+
+
+func test_on_cue_wave_sent_by_rule() -> void:
+	var def := _blank_def()
+	def["field"]["level_length"] = 400
+	def["field"]["scroll_speed"] = 200
+	var w := ShooterBlocks.default_wave("w1", "Late")
+	w["on_cue"] = true
+	def["waves"] = [w]
+	def["enemies"] = [
+		{"type": "grunt", "x": 80, "at": 350, "wave": "w1"},
+		{"type": "grunt", "x": 160, "at": 380, "wave": "w1"},
+	]
+	def["rules"] = [{"event": "every_second", "condition": {"block": "var_compare", "params": {"var": "sent", "op": "==", "value": 0}},
+		"actions": [{"block": "send_wave", "params": {"wave": "w1"}}, {"block": "set_var", "params": {"var": "sent", "value": 1}}]}]
+	check(ArcadeFormat.validate_definition(def).is_empty(), "valid: %s" % ", ".join(ArcadeFormat.validate_definition(def)))
+	var sim := _sim_for(def)
+	_run(sim, 59)
+	check(sim.enemies.is_empty(), "cued wave waits even though the scroll passed it")
+	_run(sim, 1)
+	check(sim.enemies.size() == 2, "rule sent the wave (got %d)" % sim.enemies.size())
+	if sim.enemies.size() == 2:
+		var dy: float = sim.enemies[0]["pos"].y - sim.enemies[1]["pos"].y
+		check(is_equal_approx(dy, 30.0), "formation kept (dy %s)" % dy)
+	# An unsent cued wave does not block the level from finishing.
+	def["rules"] = []
+	sim = _sim_for(def)
+	var seen := _run(sim, 60 * 10)
+	check("level_complete" in seen and sim.outcome == "win", "level completes without the unsent wave")
+
+
+func test_wave_gap_staggers_entry() -> void:
+	var def := _blank_def()
+	var w := ShooterBlocks.default_wave("w1", "Line")
+	w["gap"] = 0.5
+	def["waves"] = [w]
+	for i in 3:
+		def["enemies"].append({"type": "grunt", "x": 60 + i * 40, "at": 330, "wave": "w1"})
+	var sim := _sim_for(def)
+	var counts := []
+	for t in 100:
+		sim.step({})
+		sim.events.clear()
+		counts.append(sim.enemies.size())
+	var first: int = counts.find(1)
+	check(first >= 0 and counts.find(2) == first + 30 and counts.find(3) == first + 60, "enemies enter 30 ticks apart: first %d, %d, %d" % [first, counts.find(2), counts.find(3)])
+
+
+func test_swoop_path_escapes_sideways() -> void:
+	var def := _blank_def()
+	var w := ShooterBlocks.default_wave("w1", "Swoop")
+	w.merge({"path": "swoop_left", "speed": 200}, true)
+	def["waves"] = [w]
+	def["enemies"] = [{"type": "grunt", "x": 120, "at": 330, "wave": "w1"}]
+	var sim := _sim_for(def)
+	var min_x := 999.0
+	var seen := []
+	for t in 60 * 8:
+		sim.step({"x": 1.0, "y": 1.0})
+		for e in sim.enemies:
+			min_x = minf(min_x, e["pos"].x)
+		for ev in sim.events:
+			seen.append(String(ev.type))
+		sim.events.clear()
+		if "wave_escaped" in seen:
+			break
+	check(min_x < 0.0, "swooper left the screen on the left (min x %s)" % min_x)
+	check("enemy_escaped" in seen and "wave_escaped" in seen, "and counts as escaped")
+	var hover := ShooterBlocks.default_wave("h", "Hover")
+	hover["path"] = "hover"
+	def["waves"] = [hover]
+	def["enemies"] = [{"type": "grunt", "x": 120, "at": 330, "wave": "h"}]
+	sim = _sim_for(def)
+	_run(sim, 200)
+	var y1: float = sim.enemies[0]["pos"].y
+	_run(sim, 60)
+	check(is_equal_approx(sim.enemies[0]["pos"].y, y1), "hover holds still")
+
+
+func test_fire_patterns() -> void:
+	var sim := _sim_for(_blank_def())
+	var expect := {"aimed": 1, "down": 1, "spread3": 3, "spread5": 5, "ring8": 8, "ring16": 16, "spiral": 2}
+	for pattern in expect:
+		sim.enemy_bullets.clear()
+		sim._fire_pattern(pattern, Vector2(120, 40), 100)
+		check(sim.enemy_bullets.size() == expect[pattern], "%s fires %d" % [pattern, expect[pattern]])
+	sim.enemy_bullets.clear()
+	sim._fire_pattern("down", Vector2(120, 40), 100)
+	check(sim.enemy_bullets[0]["vel"].is_equal_approx(Vector2(0, 100)), "down goes straight down")
+	# A wave can make a non-shooting type shoot.
+	var def := _blank_def()
+	var w := ShooterBlocks.default_wave("w1", "Gunners")
+	w["fire"] = "spread3"
+	def["waves"] = [w]
+	sim = _sim_for(def)
+	sim._spawn("grunt", 120, 40, "w1")
+	_run(sim, 130)
+	check(not sim.enemy_bullets.is_empty(), "grunts in a spread3 wave shoot")
+	w["fire"] = "none"
+	sim = _sim_for(def)
+	sim._spawn("tank", 120, 40, "w1")
+	_run(sim, 130)
+	check(sim.enemy_bullets.is_empty(), "tanks in a no-shots wave hold fire")
+
+
+func test_chance_is_deterministic() -> void:
+	var def := _blank_def()
+	def["rules"] = [{"event": "every_second", "condition": {"block": "chance", "params": {"percent": 50}},
+		"actions": [{"block": "add_score", "params": {"amount": 1}}]}]
+	var a := _sim_for(def)
+	var b := _sim_for(def)
+	_run(a, 60 * 20)
+	_run(b, 60 * 20)
+	check(a.score == b.score and a.score > 0 and a.score < 20, "same seed, same luck (score %d)" % a.score)
+
+
+func test_new_blocks_compile_in_rules() -> void:
+	var def: Dictionary = ArcadeFormat.new_document()["definition"]
+	def["waves"] = [ShooterBlocks.default_wave("w1", "Row")]
+	def["rules"] = [
+		{"event": "game_start", "actions": [
+			{"block": "give_powerup", "params": {"kind": "shield"}},
+			{"block": "set_weapon", "params": {"weapon": "rapid"}},
+			{"block": "set_scroll_speed", "params": {"speed": 60}},
+			{"block": "fire_bullets", "params": {"pattern": "spread5", "speed": 120}},
+			{"block": "clear_bullets"},
+			{"block": "send_wave", "params": {"wave": "w1"}},
+		]},
+		{"event": "player_hit", "condition": {"block": "weapon_is", "params": {"weapon": "single"}},
+			"actions": [{"block": "drop_powerup", "params": {"kind": "bomb"}}]},
+	]
+	check(ArcadeFormat.validate_definition(def).is_empty(), "all new blocks valid: %s" % ", ".join(ArcadeFormat.validate_definition(def)))
+	var sim := _sim_for(def)
+	check(sim.shield and sim.weapon == "rapid" and is_equal_approx(sim.scroll_speed, 60.0) and sim.enemy_bullets.is_empty(), "game_start actions ran")
+	check(sim.rule_errors.is_empty(), "no runtime errors: %s" % ", ".join(sim.rule_errors))
+	var lib := ShooterBlocks.library()
+	check(not lib.condition_fits("powerup_is", "enemy_destroyed") and lib.condition_fits("powerup_is", "powerup_collected"), "power-up condition only under power-up events")
+	check(lib.condition_fits("chance", "every_second"), "chance fits anywhere")
 
 
 func _sim_for(def: Dictionary) -> ShooterSim:
