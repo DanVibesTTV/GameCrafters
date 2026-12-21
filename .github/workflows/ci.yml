@@ -52,3 +52,16 @@ jobs:
         with:
           name: gamecrafters-arcade-web
           path: build/web
+
+      - name: Export Comet Crown teaser
+        run: |
+          mkdir -p build/comet_crown
+          godot --headless --path . --export-release "Web (Comet Crown teaser)" build/comet_crown/index.html
+
+      # The artifact's contents, zipped with index.html at the top, are what
+      # itch.io takes as an HTML game.
+      - name: Upload Comet Crown teaser
+        uses: actions/upload-artifact@v4
+        with:
+          name: comet-crown-itch-web
+          path: build/comet_crown

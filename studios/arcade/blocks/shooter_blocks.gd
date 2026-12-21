@@ -8,10 +8,15 @@ const ENEMY_TYPES := {
 	"zigzag": {"label": "Zigzag", "hp": 2, "speed": 35.0, "move": "zigzag", "fire_every": 110, "radius": 6.0},
 	"diver": {"label": "Diver", "hp": 1, "speed": 70.0, "move": "dive", "fire_every": 0, "radius": 5.0},
 	"tank": {"label": "Tank", "hp": 5, "speed": 22.0, "move": "straight", "fire_every": 70, "radius": 9.0},
+	# A boss stays on screen until destroyed, survives ramming, shows a health
+	# bar and goes through phases 2 and 3 at two thirds and one third of its health.
+	"boss": {"label": "Boss", "hp": 120, "speed": 30.0, "move": "strafe", "fire_every": 50, "radius": 13.0, "boss": true},
 }
+## Bosses change phase when their health falls to these fractions (phase 2, phase 3).
+const BOSS_PHASES := [0.66, 0.33]
 
 ## How a wave's enemies move. "default" keeps each enemy type's own movement.
-const PATHS := ["default", "straight", "zigzag", "dive", "swoop_left", "swoop_right", "loop", "hover"]
+const PATHS := ["default", "straight", "zigzag", "dive", "swoop_left", "swoop_right", "loop", "hover", "strafe"]
 ## Enemy shot patterns. "default" keeps each enemy type's own (aimed, or none).
 const FIRE_PATTERNS := ["default", "none", "aimed", "down", "spread3", "spread5", "ring8", "ring16", "spiral"]
 ## Patterns the "Fire bullets" action can use.
@@ -24,7 +29,7 @@ const POWERUPS := ["double", "spread", "rapid", "shield", "life", "bomb"]
 ## Labels for enum values the editor shows. Unlisted values are capitalized.
 const VALUE_LABELS := {
 	"default": "Type default", "swoop_left": "Swoop left", "swoop_right": "Swoop right",
-	"loop": "Loop", "hover": "Hover", "none": "No shots", "aimed": "Aimed", "down": "Straight down",
+	"loop": "Loop", "hover": "Hover", "strafe": "Strafe (stays)", "none": "No shots", "aimed": "Aimed", "down": "Straight down",
 	"spread3": "Spread 3", "spread5": "Spread 5", "ring8": "Ring 8", "ring16": "Ring 16", "spiral": "Spiral",
 	"single": "Single shot", "double": "Double shot", "spread": "Spread shot", "rapid": "Rapid fire",
 	"shield": "Shield", "life": "Extra life", "bomb": "Bomb",
@@ -39,6 +44,8 @@ const EVENT_LEVEL_COMPLETE := "level_complete"
 const EVENT_WAVE_DESTROYED := "wave_destroyed"
 const EVENT_WAVE_ESCAPED := "wave_escaped"
 const EVENT_POWERUP_COLLECTED := "powerup_collected"
+const EVENT_BOSS_ARRIVES := "boss_arrives"
+const EVENT_BOSS_PHASE := "boss_phase"
 
 static var _library: BlockLibrary
 
@@ -54,9 +61,14 @@ static func value_label(value) -> String:
 	return VALUE_LABELS.get(v, v.capitalize())
 
 
-## Default settings of a wave. Format v4 fills these into older waves.
+static func is_boss(type: String) -> bool:
+	return ENEMY_TYPES.get(type, {}).get("boss", false)
+
+
+## Default settings of a wave. Format v4 fills these into older waves, and v6
+## adds "shot_speed".
 static func default_wave(id: String, name: String) -> Dictionary:
-	return {"id": id, "name": name, "path": "default", "fire": "default", "speed": 100, "gap": 0.0, "on_cue": false}
+	return {"id": id, "name": name, "path": "default", "fire": "default", "speed": 100, "gap": 0.0, "on_cue": false, "shot_speed": 100}
 
 
 static func library() -> BlockLibrary:
@@ -73,10 +85,14 @@ static func library() -> BlockLibrary:
 	lib.add_event(EVENT_EVERY_SECOND, "Every second", ["seconds"])
 	lib.add_event(EVENT_LEVEL_COMPLETE, "Level complete")
 	lib.add_event(EVENT_POWERUP_COLLECTED, "Power-up collected", ["powerup"])
+	lib.add_event(EVENT_BOSS_ARRIVES, "Boss arrives", ["wave"])
+	lib.add_event(EVENT_BOSS_PHASE, "Boss phase begins", ["phase", "wave"])
 	lib.add_condition("enemy_type_is", "Enemy is", {"type": {"type": "enum", "values": types}}, "enemy_type")
 	# "wave" params name a wave of this game; ArcadeFormat checks that it exists.
 	lib.add_condition("wave_is", "Wave is", {"wave": {"type": "wave"}}, "wave")
 	lib.add_condition("powerup_is", "Power-up is", {"kind": {"type": "enum", "values": POWERUPS}}, "powerup")
+	lib.add_condition("boss_phase_is", "Boss phase is", {"phase": {"type": "int", "min": 2, "max": 3, "default": 2}}, "phase")
+	lib.add_condition("boss_on_screen", "A boss is on screen")
 	lib.add_condition("chance", "Random chance (%)", {"percent": {"type": "int", "min": 1, "max": 100, "default": 25}})
 	lib.add_condition("weapon_is", "Ship weapon is", {"weapon": {"type": "enum", "values": WEAPONS}})
 	lib.add_condition("score_at_least", "Score at least", {"amount": {"type": "int", "min": 0, "max": 9999999}})
@@ -97,6 +113,12 @@ static func library() -> BlockLibrary:
 		"pattern": {"type": "enum", "values": SHOT_PATTERNS},
 		"speed": {"type": "int", "min": 30, "max": 240, "default": 110},
 	})
+	lib.add_action("boss_fires", "Boss fires", {
+		"pattern": {"type": "enum", "values": SHOT_PATTERNS},
+		"speed": {"type": "int", "min": 30, "max": 240, "default": 100},
+	})
+	lib.add_action("set_boss_attack", "Set boss attack", {"fire": {"type": "enum", "values": FIRE_PATTERNS}})
+	lib.add_action("set_boss_speed", "Set boss speed (%)", {"percent": {"type": "int", "min": 25, "max": 300, "default": 150}})
 	lib.add_action("clear_bullets", "Clear enemy shots")
 	lib.add_action("send_wave", "Send wave", {"wave": {"type": "wave"}})
 	lib.add_action("set_scroll_speed", "Set scroll speed", {"speed": {"type": "int", "min": 5, "max": 200, "default": 30}})

@@ -7,7 +7,7 @@ extends Control
 ## same [ShooterRuntime] a standalone export or a café cabinet uses.
 
 const DESIGNS_DIR := "user://designs"
-const TOOLS := ["select", "player", "grunt", "zigzag", "diver", "tank", "erase"]
+const TOOLS := ["select", "player", "grunt", "zigzag", "diver", "tank", "boss", "erase"]
 const TOOL_LABELS := {"select": "Select / move", "player": "Player ship", "erase": "Erase"}
 
 var document: Dictionary
@@ -548,6 +548,7 @@ func _wave_settings(wave: Dictionary) -> Control:
 			_on_changed())
 		grid.add_child(spin)
 	spin_row.call("Speed %", "speed", 25, 300, 5, "Movement speed compared with the enemy type's normal speed")
+	spin_row.call("Shot speed %", "shot_speed", 50, 250, 5, "How fast this wave's shots fly, compared with normal")
 	spin_row.call("Gap (s)", "gap", 0, 10, 0.1, "Seconds between enemies entering one by one (0 = all as placed)")
 	var cue := CheckBox.new()
 	cue.text = "Wait for \"Send wave\""

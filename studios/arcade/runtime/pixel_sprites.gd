@@ -45,13 +45,31 @@ const TANK := [
 	"....###....",
 ]
 
-const SPRITES := {"player": PLAYER, "grunt": GRUNT, "zigzag": ZIGZAG, "diver": DIVER, "tank": TANK}
+const BOSS := [
+	"......##.......##......",
+	".....####.....####.....",
+	"....##..##...##..##....",
+	"...##################..",
+	"..####################.",
+	".###...##########...###",
+	"#####.############.####",
+	"#######################",
+	"##.#.##.#########.##.##",
+	"#..#..###..###..###..##",
+	"...#...###.###.###...#.",
+	"..###...#########...###",
+	"........##.#.#.##......",
+	".........#.....#.......",
+]
+
+const SPRITES := {"player": PLAYER, "grunt": GRUNT, "zigzag": ZIGZAG, "diver": DIVER, "tank": TANK, "boss": BOSS}
 const COLORS := {
 	"player": Color("5fd3f3"),
 	"grunt": Color("ff5a5a"),
 	"zigzag": Color("ffb84d"),
 	"diver": Color("c77dff"),
 	"tank": Color("7ae582"),
+	"boss": Color("f15bb5"),
 }
 
 
