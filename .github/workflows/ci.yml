@@ -44,7 +44,7 @@ jobs:
 
       - name: Export web build
         run: |
-          mkdir -p build/web
+          mkdir -p build/web && touch build/.gdignore
           godot --headless --path . --export-release "Web" build/web/index.html
 
       - name: Upload web build
