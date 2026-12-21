@@ -1,0 +1,62 @@
+extends Control
+## The browser app: GameCrafters studios side by side, one visible at a time.
+## Arcade is where games are built; TrackerStudio writes the songs they use.
+## Hidden studios stop processing, so their keys and audio stay quiet.
+
+const STUDIOS := [
+	["Arcade", "res://studios/arcade/editor/arcade_editor.gd"],
+	["TrackerStudio", "res://studios/tracker/editor/tracker_editor.gd"],
+]
+
+var _tabs: TabBar
+var _studios: Array[Control] = []
+var _current := -1
+
+
+func _ready() -> void:
+	var root := VBoxContainer.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_theme_constant_override("separation", 0)
+	add_child(root)
+	var bar := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("0a0b18")
+	bar.add_theme_stylebox_override("panel", style)
+	root.add_child(bar)
+	_tabs = TabBar.new()
+	_tabs.focus_mode = Control.FOCUS_NONE
+	bar.add_child(_tabs)
+	var area := Control.new()
+	area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(area)
+	for entry in STUDIOS:
+		_tabs.add_tab(entry[0])
+		var studio: Control = load(entry[1]).new()
+		studio.set_anchors_preset(Control.PRESET_FULL_RECT)
+		studio.visible = false
+		studio.process_mode = Node.PROCESS_MODE_DISABLED
+		area.add_child(studio)
+		_studios.append(studio)
+	_tabs.tab_changed.connect(show_studio)
+	show_studio(0)
+
+
+func show_studio(index: int) -> void:
+	if index == _current:
+		return
+	if _current >= 0:
+		var old := _studios[_current]
+		if old.has_method("studio_hidden"):
+			old.studio_hidden()
+		if old.has_method("stop_audio"):
+			old.stop_audio()
+		old.visible = false
+		old.process_mode = Node.PROCESS_MODE_DISABLED
+	_current = index
+	var studio := _studios[index]
+	studio.process_mode = Node.PROCESS_MODE_INHERIT
+	studio.visible = true
+	if studio.has_method("studio_shown"):
+		studio.studio_shown()
+	if _tabs.current_tab != index:
+		_tabs.current_tab = index

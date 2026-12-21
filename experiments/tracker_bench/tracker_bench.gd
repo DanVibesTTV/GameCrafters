@@ -95,7 +95,7 @@ func _make_synth(kind: String, hz: int, channels: int):
 	var pattern := TrackerDemoSong.pattern(channels)
 	if kind == "naive":
 		return NaiveTracker.new(pattern, hz)
-	return TrackerSynth.new(pattern, TrackerDemoSong.INSTRUMENTS, hz)
+	return BenchTrackerSynth.new(pattern, TrackerDemoSong.INSTRUMENTS, hz)
 
 
 # --- 2. Live playback -----------------------------------------------------------

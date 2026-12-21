@@ -308,4 +308,8 @@ func _actions() -> Dictionary:
 		"show_message": func(p, _ctx): _event(&"message", {"text": String(p["text"]).left(32)}),
 		"win_game": func(_p, _ctx): _end("win"),
 		"lose_game": func(_p, _ctx): _end("lose"),
+		# Music blocks only send events; the runtime's MusicPlayer acts on them.
+		"play_music_section": func(p, _ctx): _event(&"music", {"op": "section", "section": String(p["section"])}),
+		"stop_music": func(_p, _ctx): _event(&"music", {"op": "stop"}),
+		"set_music_speed": func(p, _ctx): _event(&"music", {"op": "speed", "percent": int(p["percent"])}),
 	}

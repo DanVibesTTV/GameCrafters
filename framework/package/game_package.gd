@@ -7,14 +7,20 @@ extends RefCounted
 ## On disk a package is a zip archive:
 ##   manifest.json    - format version, game id, genre, versions, features, player modes
 ##   definition.json  - the genre's game definition
+##   assets/<kind>/<id>.json - shared assets the game uses, such as its
+##                      TrackerStudio song (assets/songs/<song_id>.json). Each
+##                      asset carries its own format version.
 ##
 ## The document used in memory is:
-##   { "format_version": int, "manifest": {...}, "definition": {...} }
+##   { "format_version": int, "manifest": {...}, "definition": {...},
+##     "assets": { "songs": { song_id: song } } }   ("assets" is optional)
 
 const EXTENSION := "gwgame"
 const FORMAT_ID := "gamecrafters.game"
 const MANIFEST_FILE := "manifest.json"
 const DEFINITION_FILE := "definition.json"
+const ASSETS_DIR := "assets/"
+const ASSET_KINDS := ["songs"]
 
 ## Manifest keys every package must have, with their expected type.
 const MANIFEST_SCHEMA := {
@@ -62,6 +68,11 @@ static func to_bytes(document: Dictionary) -> PackedByteArray:
 		return PackedByteArray()
 	_zip_write(zip, MANIFEST_FILE, JSON.stringify(manifest, "\t"))
 	_zip_write(zip, DEFINITION_FILE, JSON.stringify(document.get("definition", {}), "\t"))
+	var assets: Dictionary = document.get("assets", {})
+	for kind in ASSET_KINDS:
+		var items: Dictionary = assets.get(kind, {})
+		for id in items:
+			_zip_write(zip, "%s%s/%s.json" % [ASSETS_DIR, kind, _safe_id(id)], JSON.stringify(items[id]))
 	zip.close()
 	var bytes := FileAccess.get_file_as_bytes(path)
 	DirAccess.remove_absolute(path)
@@ -109,6 +120,21 @@ static func read_file(path: String, errors: PackedStringArray) -> Dictionary:
 		return {}
 	var manifest = JSON.parse_string(zip.read_file(MANIFEST_FILE).get_string_from_utf8())
 	var definition = JSON.parse_string(zip.read_file(DEFINITION_FILE).get_string_from_utf8())
+	var assets := {}
+	for f in files:
+		if not f.begins_with(ASSETS_DIR) or f.get_extension() != "json":
+			continue
+		var kind := f.trim_prefix(ASSETS_DIR).get_slice("/", 0)
+		if not kind in ASSET_KINDS:
+			continue
+		var item = JSON.parse_string(zip.read_file(f).get_string_from_utf8())
+		if typeof(item) != TYPE_DICTIONARY:
+			errors.append("%s is not valid JSON." % f)
+			continue
+		if not assets.has(kind):
+			assets[kind] = {}
+		# Songs are keyed by the id inside them, so a renamed file still matches.
+		assets[kind][String(item.get("song_id", f.get_file().get_basename()))] = item
 	zip.close()
 	if typeof(manifest) != TYPE_DICTIONARY:
 		errors.append("manifest.json is not valid JSON.")
@@ -121,13 +147,24 @@ static func read_file(path: String, errors: PackedStringArray) -> Dictionary:
 		return {}
 	var version = manifest.get("format_version", null)
 	manifest.erase("format_version")
-	return {"format_version": version, "manifest": manifest, "definition": definition}
+	var doc := {"format_version": version, "manifest": manifest, "definition": definition}
+	if not assets.is_empty():
+		doc["assets"] = assets
+	return doc
 
 
 static func _zip_write(zip: ZIPPacker, name: String, text: String) -> void:
 	zip.start_file(name)
 	zip.write_file(text.to_utf8_buffer())
 	zip.close_file()
+
+
+## Ids become file names inside the zip: keep letters, digits, "-" and "_".
+static func _safe_id(id: String) -> String:
+	var out := ""
+	for ch in id:
+		out += ch if ch.is_valid_identifier() or ch == "-" or (ch >= "0" and ch <= "9") else "_"
+	return out
 
 
 static func _new_game_id() -> String:

@@ -17,6 +17,8 @@ var sim: ShooterSim
 var program: Dictionary = {}
 var viewport: SubViewport
 var view: ShooterView
+## Plays the game's song (pre-rendered at load). Null when the game has no music.
+var music: MusicPlayer
 
 
 func get_genre() -> String:
@@ -43,10 +45,28 @@ func _on_load(game_definition: Dictionary) -> PackedStringArray:
 	add_child(viewport)
 	view = ShooterView.new()
 	viewport.add_child(view)
+	_load_music(game_definition.get("music", {}))
 	return PackedStringArray()
 
 
+func _load_music(settings: Dictionary) -> void:
+	var song = assets.get("songs", {}).get(String(settings.get("song", "")))
+	if typeof(song) != TYPE_DICTIONARY:
+		return
+	music = MusicPlayer.new()
+	add_child(music)
+	var errors := music.load_song(song, String(settings.get("start_section", "")))
+	if not errors.is_empty():
+		push_warning("Music not loaded: %s" % " ".join(errors))
+		music.queue_free()
+		music = null
+
+
 func _on_initialize() -> PackedStringArray:
+	if music:
+		# Rules on "Game starts" may pick another section before the music starts.
+		music.reset()
+		music.start_section = String(definition.get("music", {}).get("start_section", music.start_section))
 	sim = ShooterSim.new()
 	sim.setup(definition, program)
 	sim.interpreter.rule_fired.connect(func(e, i): rule_fired.emit(e, i))
@@ -57,7 +77,20 @@ func _on_initialize() -> PackedStringArray:
 	return PackedStringArray()
 
 
+func _on_start() -> void:
+	if music:
+		music.start()
+
+
+func _on_pause(paused: bool) -> void:
+	if music:
+		music.set_paused(paused)
+
+
 func _on_unload() -> void:
+	if music:
+		music.queue_free()
+	music = null
 	if viewport:
 		viewport.queue_free()
 	viewport = null
@@ -92,6 +125,8 @@ func step_once(controls: Dictionary) -> void:
 
 func _flush_events() -> void:
 	for ev in sim.events:
+		if music and ev.type == &"music":
+			music.handle_event(ev.data)
 		if view:
 			view.on_event(ev)
 		_emit_event(ev)

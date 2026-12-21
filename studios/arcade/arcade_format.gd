@@ -6,20 +6,22 @@ extends RefCounted
 ##   1  First draft format: fixed points per enemy type ("points_per_enemy").
 ##   2  Scoring and game rules as block graphs ("rules"); field and scroll settings.
 ##   3  Enemy waves: "waves" list, and an optional "wave" id on each enemy.
+##   4  Music: "music" names the game's song (a TrackerStudio song stored in the
+##      package's assets) and the section it starts with.
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
 ## old migration once it has shipped.
 
 const GENRE := "arcade.shooter"
-const CURRENT_VERSION := 3
+const CURRENT_VERSION := 4
 const MAX_WAVES := 64
 const FIELD_WIDTH := 240
 const FIELD_HEIGHT := 320
 
 
 static func migrations() -> Dictionary:
-	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3}
+	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4}
 
 
 static func new_document(title: String = "Untitled shooter") -> Dictionary:
@@ -38,7 +40,14 @@ static func default_definition() -> Dictionary:
 		"enemies": [],
 		"waves": [],
 		"rules": default_rules(),
+		"music": no_music(),
 	}
+
+
+## A game without music. One song per game: "song" is a song id in the
+## document's assets ("assets": {"songs": {id: song}}).
+static func no_music() -> Dictionary:
+	return {"song": "", "start_section": ""}
 
 
 static func default_rules() -> Array:
@@ -74,7 +83,46 @@ static func prepare(document: Dictionary) -> FormatMigrator.Result:
 	if not result.ok():
 		return result
 	result.errors.append_array(validate_definition(result.document.get("definition", {})))
+	if result.ok():
+		result.errors.append_array(_check_music(result.document))
 	return result
+
+
+## The game's song must be in its assets, play, and have the sections its rules name.
+static func _check_music(document: Dictionary) -> PackedStringArray:
+	var errors := PackedStringArray()
+	var definition: Dictionary = document["definition"]
+	var music: Dictionary = definition.get("music", no_music())
+	var song_id := String(music.get("song", ""))
+	var sections := []
+	if song_id != "":
+		var songs = document.get("assets", {}).get("songs", {})
+		var song = songs.get(song_id) if typeof(songs) == TYPE_DICTIONARY else null
+		if typeof(song) != TYPE_DICTIONARY:
+			errors.append("The game's song is missing. Pick a song in Music.")
+			return errors
+		var prepared := SongFormat.prepare(song)
+		if not prepared.ok():
+			errors.append("The game's song is broken: %s" % prepared.errors[0])
+			return errors
+		songs[song_id] = prepared.document
+		sections = SongFormat.section_names(prepared.document)
+		if not String(music.get("start_section", "")) in sections:
+			errors.append("Music starts with a section the song does not have. Pick another start section.")
+	var rules: Array = definition["rules"]
+	var lib := ShooterBlocks.library()
+	for i in rules.size():
+		for a in rules[i].get("actions", []):
+			var spec: Dictionary = lib.actions.get(a.get("block", ""), {})
+			for pname in spec.get("params", {}):
+				if spec["params"][pname].get("type") != "section":
+					continue
+				var wanted := String(a.get("params", {}).get(pname, ""))
+				if song_id == "":
+					errors.append("Rule %d plays music, but the game has no song. Pick one in Music." % (i + 1))
+				elif not wanted in sections:
+					errors.append("Rule %d plays music section \"%s\", which the song does not have." % [i + 1, wanted])
+	return errors
 
 
 static func validate_definition(definition) -> PackedStringArray:
@@ -86,6 +134,10 @@ static func validate_definition(definition) -> PackedStringArray:
 		if not definition.has(key):
 			errors.append("The game definition is missing \"%s\"." % key)
 	if not errors.is_empty():
+		return errors
+	var music = definition.get("music", no_music())
+	if typeof(music) != TYPE_DICTIONARY or typeof(music.get("song")) != TYPE_STRING or typeof(music.get("start_section")) != TYPE_STRING:
+		errors.append("The music settings are broken.")
 		return errors
 	var player: Dictionary = definition["player"]
 	if int(player.get("lives", 0)) < 1:
@@ -142,6 +194,15 @@ static func _check_wave_refs(rules: Array, wave_names: Dictionary) -> PackedStri
 
 
 # --- Migrations ---------------------------------------------------------------
+
+## v4 adds music. Older designs have none.
+static func _migrate_v3_to_v4(doc: Dictionary) -> Dictionary:
+	var def: Dictionary = doc.get("definition", {})
+	if not def.has("music"):
+		def["music"] = no_music()
+	doc["definition"] = def
+	return doc
+
 
 ## v3 adds enemy waves. Older designs have none.
 static func _migrate_v2_to_v3(doc: Dictionary) -> Dictionary:

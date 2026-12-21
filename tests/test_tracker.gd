@@ -1,0 +1,295 @@
+extends RefCounted
+## TrackerStudio and game-music tests. run_tests.gd runs every test_* method
+## here with its own check() and the scene tree root.
+
+var check: Callable
+var root: Node
+
+
+func run(p_check: Callable, p_root: Node, set_current: Callable) -> void:
+	check = p_check
+	root = p_root
+	for m in get_method_list():
+		var name: String = m["name"]
+		if name.begins_with("test_"):
+			set_current.call(name)
+			call(name)
+
+
+func _song() -> Dictionary:
+	return SongFormat.prepare(BuiltinSongs.neon_run()).document
+
+
+# --- Song format -----------------------------------------------------------------
+
+func test_builtin_songs_are_valid_and_survive_json() -> void:
+	for s in BuiltinSongs.all():
+		var r := SongFormat.prepare(JSON.parse_string(SongLibrary.to_text(s)))
+		check.call(r.ok(), "%s valid after a JSON round trip: %s" % [s["title"], ", ".join(r.errors)])
+		check.call(typeof(r.document["patterns"][0]["cells"][0][0][0]) == TYPE_INT, "%s notes are ints again" % s["title"])
+	var neon := _song()
+	check.call(SongFormat.section_names(neon) == ["intro", "loop", "boss", "victory"], "Neon Run sections")
+	check.call(neon["channels"] == 4, "four channels")
+
+
+func test_note_names() -> void:
+	check.call(SongFormat.note_name(60) == "C-4", "60 is C-4")
+	check.call(SongFormat.note_name(61) == "C#4", "61 is C#4")
+	check.call(SongFormat.note_name(-1) == "===", "note off")
+	for n in [24, 37, 60, 69, 95, 108]:
+		check.call(SongFormat.parse_note(SongFormat.note_name(n)) == n, "note %d round trips" % n)
+	check.call(SongFormat.parse_note("A4") == 69 and SongFormat.parse_note("Db4") == 61, "short names parse")
+	check.call(SongFormat.parse_note("X9") == 0, "garbage is not a note")
+
+
+func test_song_validation_is_readable() -> void:
+	var s := _song()
+	s["sections"][1]["order"].append(99)
+	check.call("\n".join(SongFormat.validate(s)).contains("pattern that does not exist"), "bad order reported")
+	s = _song()
+	s["sections"][0]["next"] = "nowhere"
+	check.call("\n".join(SongFormat.validate(s)).contains("does not exist"), "bad next reported")
+	s = _song()
+	s["patterns"][0]["cells"][0][0] = [60, 15, "", 0]
+	check.call("\n".join(SongFormat.validate(s)).contains("instrument 0F"), "missing instrument reported")
+	s = _song()
+	s["sections"][1]["name"] = "intro"
+	check.call("\n".join(SongFormat.validate(s)).contains("Two sections"), "duplicate section names reported")
+	var newer := _song()
+	newer["format_version"] = SongFormat.CURRENT_VERSION + 1
+	var r := SongFormat.prepare(newer)
+	check.call(not r.ok() and r.errors[0].contains("newer version"), "newer song format refused")
+
+
+# --- Synth -----------------------------------------------------------------------
+
+func test_synth_rows_are_sample_accurate() -> void:
+	var s := _song()
+	var hz := 22050
+	var spt := SongFormat.samples_per_tick(s["bpm"], hz)
+	var synth := TrackerSynth.new(s, hz)
+	synth.play_section("loop")
+	var row_frames: int = spt * s["speed"]
+	synth.render_pcm16(row_frames - 1)
+	check.call(synth.row == 0, "still row 0 one frame before the row ends")
+	synth.render_pcm16(2)
+	check.call(synth.row == 1, "row 1 right after (got %d)" % synth.row)
+	# Through the whole loop section and back to its start.
+	synth.render_pcm16(SongFormat.section_frames(s, 1, hz) - row_frames)
+	check.call(synth.current_section_name() == "loop" and synth.order_pos == 0 and synth.row == 0, "loop section loops")
+
+
+func test_synth_follows_next_and_stops() -> void:
+	var s := _song()
+	var synth := TrackerSynth.new(s, 22050)
+	synth.play_section("intro")
+	synth.render_pcm16(SongFormat.section_frames(s, 0, 22050) + 10)
+	check.call(synth.current_section_name() == "loop", "intro goes on to loop")
+	synth.play_section("victory")
+	synth.render_pcm16(SongFormat.section_frames(s, 3, 22050) + 10)
+	check.call(synth.finished and not synth.playing, "victory stops at its end")
+
+
+func test_synth_is_deterministic_and_makes_sound() -> void:
+	var s := _song()
+	var a := TrackerSynth.new(s, 22050)
+	var b := TrackerSynth.new(s, 22050)
+	a.play_section("boss")
+	b.play_section("boss")
+	var pa := a.render_pcm16(22050)
+	check.call(pa == b.render_pcm16(22050), "same song renders the same bytes")
+	var peak := 0
+	for i in range(0, pa.size(), 2):
+		peak = maxi(peak, absi(pa.decode_s16(i)))
+	check.call(peak > 3000 and peak < 32767, "boss section is audible and not clipped (peak %d)" % peak)
+	var idle := TrackerSynth.new(s, 22050)
+	var silent := idle.render_stereo(512)
+	check.call(silent[100] == Vector2.ZERO, "idle synth is silent")
+	for wave in SongFormat.WAVES:
+		var one := SongFormat.new_song()
+		one["instruments"] = [{"name": "x", "wave": wave, "vol": 0.5, "decay": 0.0}]
+		var t := TrackerSynth.new(one, 22050)
+		t.preview_note(0, 60, 0)
+		var out := t.render_stereo(2048)
+		var loud := 0.0
+		for v in out:
+			loud = maxf(loud, absf(v.x))
+		check.call(loud > 0.05, "%s makes sound (peak %.3f)" % [wave, loud])
+
+
+func test_effects_change_the_sound() -> void:
+	var plain := SongFormat.new_song()
+	plain["patterns"][0]["cells"][0][0] = [60, 0, "", 0]
+	var with_arp := plain.duplicate(true)
+	for r in 4:
+		with_arp["patterns"][0]["cells"][r][0][2] = "arp"
+		with_arp["patterns"][0]["cells"][r][0][3] = 0x37
+	var quiet := plain.duplicate(true)
+	quiet["patterns"][0]["cells"][0][0] = [60, 0, "volume", 0x10]
+	var renders := []
+	for s in [plain, with_arp, quiet]:
+		var t := TrackerSynth.new(s, 22050)
+		t.play_pattern(0)
+		renders.append(t.render_pcm16(8000))
+	check.call(renders[0] != renders[1], "arpeggio changes the output")
+	var peak := [0, 0]
+	for k in 2:
+		var buf: PackedByteArray = renders[0 if k == 0 else 2]
+		for i in range(4000, buf.size(), 2):
+			peak[k] = maxi(peak[k], absi(buf.decode_s16(i)))
+	check.call(peak[1] < peak[0] / 2, "volume C10 is quieter (%d vs %d)" % [peak[1], peak[0]])
+
+
+# --- Pre-rendered game music -------------------------------------------------------
+
+func test_renderer_sets_loop_points() -> void:
+	SongRenderer.clear_cache()
+	var s := _song()
+	var hz := SongRenderer.SAMPLE_HZ
+	var streams := SongRenderer.render_all(s)
+	var intro: AudioStreamWAV = streams["intro"]
+	var intro_frames := SongFormat.section_frames(s, 0, hz)
+	var loop_frames := SongFormat.section_frames(s, 1, hz)
+	check.call(intro.loop_mode == AudioStreamWAV.LOOP_FORWARD, "intro chain loops")
+	check.call(intro.loop_begin == intro_frames and intro.loop_end == intro_frames + loop_frames,
+		"intro loops back to the start of loop (%d-%d)" % [intro.loop_begin, intro.loop_end])
+	var boss: AudioStreamWAV = streams["boss"]
+	check.call(boss.loop_begin == 0 and boss.loop_end == SongFormat.section_frames(s, 2, hz), "boss loops on itself")
+	var victory: AudioStreamWAV = streams["victory"]
+	check.call(victory.loop_mode == AudioStreamWAV.LOOP_DISABLED, "victory plays once")
+	check.call(SongRenderer.render_all(s) == streams, "second render comes from the cache")
+
+
+func test_music_player_follows_events() -> void:
+	var mp := MusicPlayer.new()
+	root.add_child(mp)
+	check.call(mp.load_song(_song(), "intro").is_empty(), "song loads")
+	mp.handle_event({"op": "section", "section": "boss"})
+	check.call(mp.current_section == "" and mp.start_section == "boss", "before start, a switch picks the starting section")
+	mp.start()
+	check.call(mp.current_section == "boss", "starts with boss")
+	mp.handle_event({"op": "section", "section": "nope"})
+	check.call(mp.current_section == "boss", "unknown section ignored")
+	mp.handle_event({"op": "stop"})
+	check.call(mp.current_section == "", "stop")
+	mp.free()
+
+
+# --- Arcade integration -------------------------------------------------------------
+
+func _music_doc() -> Dictionary:
+	var doc := ArcadeFormat.new_document("Music test")
+	MusicPanel.apply_default(doc)
+	return doc
+
+
+func test_v3_design_upgrades_to_music_format() -> void:
+	var doc := ArcadeFormat.new_document("Old")
+	doc["format_version"] = 3
+	doc["definition"].erase("music")
+	var r := ArcadeFormat.prepare(doc)
+	check.call(r.ok() and r.from_version == 3, "v3 design prepares: %s" % ", ".join(r.errors))
+	check.call(r.document["definition"]["music"] == ArcadeFormat.no_music(), "v4 adds empty music settings")
+
+
+func test_music_design_is_valid_and_packs_its_song() -> void:
+	var doc := _music_doc()
+	var r := ArcadeFormat.prepare(doc)
+	check.call(r.ok(), "default music design valid: %s" % ", ".join(r.errors))
+	var bytes := GamePackage.to_bytes(doc)
+	var errors := PackedStringArray()
+	var loaded := GamePackage.from_bytes(bytes, errors)
+	check.call(errors.is_empty(), "package read: %s" % ", ".join(errors))
+	check.call(loaded.get("assets", {}).get("songs", {}).has(BuiltinSongs.NEON_RUN_ID), "song travels in the package")
+	r = ArcadeFormat.prepare(loaded)
+	check.call(r.ok(), "loaded music design valid: %s" % ", ".join(r.errors))
+	var plain := GamePackage.from_bytes(GamePackage.to_bytes(ArcadeFormat.new_document()), errors)
+	check.call(not plain.has("assets"), "games without music have no assets")
+
+
+func test_music_references_checked() -> void:
+	var doc := _music_doc()
+	doc["definition"]["rules"].append({"event": "game_start", "actions": [{"block": "play_music_section", "params": {"section": "final boss"}}]})
+	var errors := "\n".join(ArcadeFormat.prepare(doc).errors)
+	check.call(errors.contains("\"final boss\", which the song does not have"), "missing section reported: %s" % errors)
+	doc = _music_doc()
+	doc["definition"]["music"]["start_section"] = "gone"
+	check.call("\n".join(ArcadeFormat.prepare(doc).errors).contains("start section"), "bad start section reported")
+	doc = _music_doc()
+	doc["assets"]["songs"].clear()
+	check.call("\n".join(ArcadeFormat.prepare(doc).errors).contains("song is missing"), "missing song reported")
+	doc = ArcadeFormat.new_document()
+	doc["definition"]["rules"].append({"event": "game_start", "actions": [{"block": "stop_music"}]})
+	check.call(ArcadeFormat.prepare(doc).ok(), "stop music without a song is harmless")
+	doc["definition"]["rules"].append({"event": "game_start", "actions": [{"block": "play_music_section", "params": {"section": "boss"}}]})
+	check.call("\n".join(ArcadeFormat.prepare(doc).errors).contains("no song"), "section block without a song reported")
+
+
+func test_runtime_plays_and_switches_music() -> void:
+	var doc := _music_doc()
+	var prepared := ArcadeFormat.prepare(doc).document
+	var def: Dictionary = prepared["definition"]
+	def["rules"].append({"event": "player_hit", "actions": [{"block": "set_music_speed", "params": {"percent": 150}}]})
+	var rt := ShooterRuntime.new()
+	root.add_child(rt)
+	rt.assets = prepared["assets"]
+	var errors := rt.load_game(def, GameSession.new("g", true))
+	check.call(errors.is_empty() and rt.music != null, "runtime loads its music")
+	check.call(rt.music.current_section == "", "silent until the game starts")
+	rt.start()
+	check.call(rt.music.current_section == "intro", "starts with intro")
+	rt.sim._dispatch(ShooterBlocks.EVENT_WAVE_DESTROYED, {"wave": "wave-1"})
+	rt.step_once({"x": 0.0, "y": 0.0, "fire": false})
+	check.call(rt.music.current_section == "boss", "wave rule switches to boss (got %s)" % rt.music.current_section)
+	rt.sim._dispatch(ShooterBlocks.EVENT_PLAYER_HIT, {"lives": 2})
+	rt.step_once({"x": 0.0, "y": 0.0, "fire": false})
+	check.call(is_equal_approx(rt.music._player.pitch_scale, 1.5), "music speed block")
+	check.call(rt.restart() and rt.music.current_section == "", "restart resets the music")
+	rt.unload()
+	check.call(rt.music == null, "music freed on unload")
+	rt.free()
+
+
+# --- Editors ----------------------------------------------------------------------------
+
+func test_tracker_editor_types_notes() -> void:
+	var ed := TrackerEditor.new()
+	root.add_child(ed)
+	var grid: PatternGrid = ed._grid
+	ed._new_song()
+	grid.cursor_row = 0
+	grid.cursor_ch = 0
+	grid.octave = 4
+	grid.instrument = 2
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.physical_keycode = KEY_Q  # C one octave above the base octave
+	grid._gui_input(key)
+	var cell: Array = ed.song["patterns"][0]["cells"][0][0]
+	check.call(cell[0] == 72 and cell[1] == 2, "Q types C-5 with the selected instrument (got %s)" % str(cell))
+	check.call(grid.cursor_row == 1, "cursor steps down")
+	grid.cursor_row = 0
+	grid.cursor_field = 2
+	for ch in ["C", "2", "0"]:
+		var k := InputEventKey.new()
+		k.pressed = true
+		k.unicode = ch.unicode_at(0)
+		grid._gui_input(k)
+	check.call(cell[2] == "volume" and cell[3] == 0x20, "typing C20 sets volume 20 (got %s)" % str(cell))
+	check.call(ed.dirty, "editing marks the song changed")
+	ed._undo_step(ed._undo, ed._redo, "undo")
+	check.call(ed.song["patterns"][0]["cells"][0][0][2] == "arp", "undo steps back one edit")
+	check.call(SongFormat.validate(ed.song).is_empty(), "edited song still valid")
+	ed.free()
+
+
+func test_app_switches_studios() -> void:
+	var host: Control = load("res://app/studio_host.gd").new()
+	root.add_child(host)
+	check.call(host._studios.size() == 2 and host._studios[0].visible, "arcade shows first")
+	host.show_studio(1)
+	check.call(host._studios[1].visible and not host._studios[0].visible, "TrackerStudio shows")
+	check.call(host._studios[0].process_mode == Node.PROCESS_MODE_DISABLED, "hidden studio stops processing")
+	var arcade = host._studios[0]
+	check.call(ArcadeFormat.prepare(arcade.document).ok(), "new arcade design with music is valid: %s" % ", ".join(ArcadeFormat.prepare(arcade.document).errors))
+	host.free()

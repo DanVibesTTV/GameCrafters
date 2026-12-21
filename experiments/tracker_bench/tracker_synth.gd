@@ -1,8 +1,9 @@
-class_name TrackerSynth
+class_name BenchTrackerSynth
 extends RefCounted
 ## Optimized tracker synth for the TrackerStudio performance test.
 ##
-## Same sound model as [NaiveTracker], arranged for GDScript speed:
+## Same sound model as [NaiveTracker], arranged for GDScript speed (the product
+## version is [TrackerSynth] in framework/audio):
 ## - channel state lives in packed arrays, not one Dictionary per channel;
 ## - the buffer is rendered in segments between tracker ticks, one channel at a
 ##   time, so the waveform is chosen once per segment instead of once per sample;

@@ -56,5 +56,9 @@ static func library() -> BlockLibrary:
 	lib.add_action("show_message", "Show message", {"text": {"type": "string"}})
 	lib.add_action("win_game", "Win the game")
 	lib.add_action("lose_game", "Lose the game")
+	# Music triggers. "section" params name a section of the game's song; ArcadeFormat checks it.
+	lib.add_action("play_music_section", "Play music section", {"section": {"type": "section", "default": "boss"}})
+	lib.add_action("stop_music", "Stop the music")
+	lib.add_action("set_music_speed", "Set music speed (%)", {"percent": {"type": "int", "min": 50, "max": 200, "default": 125}})
 	_library = lib
 	return lib

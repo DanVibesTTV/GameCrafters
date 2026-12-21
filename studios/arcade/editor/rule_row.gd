@@ -13,6 +13,8 @@ var library: BlockLibrary
 var index := 0
 ## The game's waves, for blocks with a "wave" setting.
 var waves: Array = []
+## Section names of the game's song, for music blocks. Set before setup().
+var music_sections: Array = []
 
 var _body: VBoxContainer
 var _event_pick: OptionButton
@@ -234,6 +236,16 @@ func _build_params(container: HBoxContainer, spec: Dictionary, block: Dictionary
 					# A deleted wave shows as no choice; the problems panel says why.
 					pick.select(ids.find(values.get(name)))
 				pick.item_selected.connect(func(i): values[name] = ids[i]; changed.emit())
+				container.add_child(pick)
+			"section":
+				var pick := OptionButton.new()
+				var names := music_sections.duplicate()
+				if not values.get(name, "") in names:
+					names.push_front(String(values.get(name, "")))  # kept, so the problems panel can explain it
+				for n in names:
+					pick.add_item(n if n in music_sections else "%s (not in song)" % n)
+				pick.select(names.find(values.get(name, "")))
+				pick.item_selected.connect(func(i): values[name] = names[i]; changed.emit())
 				container.add_child(pick)
 			"int", "float":
 				var spin := SpinBox.new()
