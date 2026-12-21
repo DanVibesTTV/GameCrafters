@@ -46,6 +46,7 @@ func _initialize() -> void:
 	load("res://tests/test_tracker.gd").new().run(check, root, func(n): _current = n)
 	await load("res://tests/test_teaser.gd").new().run(check, root, func(n): _current = n)
 	await load("res://tests/test_rule_editor.gd").new().run(check, root, func(n): _current = n)
+	await load("res://tests/test_midi_import.gd").new().run(check, root, func(n): _current = n)
 	print("\n%d checks, %d failures" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
