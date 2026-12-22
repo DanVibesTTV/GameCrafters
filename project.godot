@@ -7,7 +7,7 @@ config_version=5
 
 config/name="GameCrafters: Arcade"
 config/description="Build arcade games from blocks, in the browser."
-config/version="0.1.0"
+config/version="0.1.1"
 run/main_scene="res://app/main.tscn"
 run/main_scene.tracker_bench="res://experiments/tracker_bench/tracker_bench.tscn"
 run/main_scene.teaser_comet_crown="res://teasers/comet_crown/comet_crown.tscn"

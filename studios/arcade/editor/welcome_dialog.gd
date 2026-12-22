@@ -7,12 +7,15 @@ signal guide_picked
 signal example_picked(example: Dictionary)
 signal new_picked
 
+const DISCORD_URL := "https://discord.gg/5gVrJQXy7C"
 const EXAMPLES := [
 	{"title": "Comet Crown", "path": "res://teasers/comet_crown/comet_crown.gwgame", "icon": "res://teasers/comet_crown/icon.png",
 		"about": "26 waves, power-ups and a boss with three phases"},
 	{"title": "Static Hive", "path": "res://teasers/static_hive/static_hive.gwgame", "icon": "res://teasers/static_hive/icon.png",
 		"about": "Own sprites, walls, healing enemies and a queen"},
 ]
+
+var _discord: Button
 
 
 func _init() -> void:
@@ -38,12 +41,34 @@ func _init() -> void:
 	fresh.text = "Start a new game"
 	fresh.pressed.connect(_pick.bind(new_picked.emit))
 	box.add_child(fresh)
+	_discord = Button.new()
+	_discord.text = "Join the Discord: share your games, get help, suggest ideas"
+	_discord.tooltip_text = DISCORD_URL
+	_discord.add_theme_color_override("font_color", Color("a5b4ff"))
+	_discord.pressed.connect(_open_discord)
+	box.add_child(_discord)
 	box.add_child(_text("\"Save\" keeps your designs in this browser. Use \"Export file\" for a backup or to share a game.\nVersion %s" % ProjectSettings.get_setting("application/config/version"), 12, Color(1, 1, 1, 0.6)))
 
 
 func _pick(then: Callable) -> void:
 	hide()
 	then.call()
+
+
+## Opens a new tab, because Discord refuses to load inside itch.io's frame. If
+## the browser blocks the tab, the button shows the address instead.
+func _open_discord() -> void:
+	var opened := true
+	if OS.has_feature("web"):
+		opened = bool(JavaScriptBridge.eval("""(function () {
+			var tab = window.open('%s', '_blank');
+			if (tab) { tab.opener = null; }
+			return Boolean(tab);
+		})()""" % DISCORD_URL, true))
+	else:
+		opened = OS.shell_open(DISCORD_URL) == OK
+	if not opened:
+		_discord.text = "Your browser blocked the new tab. Visit %s" % DISCORD_URL.trim_prefix("https://")
 
 
 static func _choice(head: String, about: String, icon: Texture2D) -> Button:
