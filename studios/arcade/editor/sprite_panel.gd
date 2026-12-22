@@ -90,6 +90,8 @@ func refresh() -> void:
 		_info.text = "Blocks are 16 x 16 pixels; other sizes are scaled. The ship keeps its small hit area."
 		if ScrollFrame.is_sideways(document["definition"]):
 			_info.text += " Sprites show as drawn: in a side-scroller, draw the ship facing right and enemies facing left."
+		elif ScrollFrame.is_still(document["definition"]):
+			_info.text += " Sprites show as drawn and do not turn. A dot shows where the ship aims."
 	_rebuild_rows()
 
 
@@ -142,6 +144,10 @@ func remove_type(kind: String, id: String) -> void:
 		if placed["type"] == id:
 			placed["type"] = base
 	if kind == "enemy_types":
+		for w in def["waves"]:
+			for g in w.get("groups", []):
+				if g["type"] == id:
+					g["type"] = base
 		def["enemy_hp"].erase(id)
 		def["sounds"]["enemies"].erase(id)
 		def["rules"].assign(def["rules"].filter(func(r):
@@ -264,7 +270,8 @@ func _type_row(kind: String, type: Dictionary, art: GameArt) -> Control:
 	pick.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pick.focus_mode = Control.FOCUS_NONE
-	pick.tooltip_text = "Place this %s on the level map" % ("enemy" if kind == "enemy_types" else "block. Drag to paint")
+	pick.tooltip_text = "Its enemies come in waves" if kind == "enemy_types" and ScrollFrame.is_still(document["definition"]) \
+		else "Place this %s on the level map" % ("enemy" if kind == "enemy_types" else "block. Drag to paint")
 	pick.pressed.connect(func(): _pick_tool(type["id"]))
 	row.add_child(pick)
 	row.add_child(_x_button(func(): remove_type(kind, type["id"]), "Take it out of this game. Placed ones turn into the built-in type."))

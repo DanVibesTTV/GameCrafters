@@ -15,12 +15,13 @@ framework/            shared by every studio, no genre code
                       SoundPlayer (games), SoundPreview (editors), BuiltinSounds, SoundLibrary
   storage/            WebStorage (what the browser build has to know about saving)
   sprites/            SpriteFormat, SpriteLibrary, SpritePalettes, SpriteSet (draws a game's sprites)
-studios/arcade/       the arcade studio (space shooter for now)
+studios/arcade/       the arcade studio (scrolling shooters and Wave Survival)
   arcade_format.gd    definition schema, validation, migrations
   blocks/             shooter block set (events, conditions, actions, enemy catalog)
-  runtime/            ShooterSim (logic), ShooterView (presentation), GameArt (built-in art
+  runtime/            ShooterSim (logic), ArenaSim (its Wave Survival version), ShooterView (presentation), GameArt (built-in art
                       or the game's sprites), ShooterSounds, ShooterRuntime
   editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SoundPanel, SpritePanel,
+                      ArenaWavesPanel and StarterArena (Wave Survival),
                       WelcomeDialog, GuidedStart
 studios/tracker/      TrackerStudio
   editor/             TrackerStudio (Songs and Sounds pages), TrackerEditor, PatternGrid,
@@ -57,7 +58,7 @@ enemy_destroyed:
 ## Versioned format
 
 ```
-{ "format_version": 11,
+{ "format_version": 14,
   "manifest": { "format": "gamecrafters.game", "game_id", "title", "genre": "arcade.shooter",
                 "game_version", "min_runtime_version", "required_features", "player_modes" },
   "definition": { "seed", "field", "player", "enemies", "waves", "blocks", "sections", "rules",
@@ -119,6 +120,33 @@ The migrations to v7 and v8 add empty block and section lists and the default wa
 `ScrollFrame` does the turning, by 90 degrees clockwise. `ShooterRuntime` uses it for the size of the screen (320 × 240) and to turn the controls into field directions, and `ShooterView` for everything it draws. `LevelCanvas` lays its map out in the same direction. Labels that name a side ("Swoop left") have a second name in `ShooterBlocks.SIDEWAYS_LABELS`.
 
 `GameArt` turns the built-in ships, but shows the game's own sprites as they were drawn. That is why own enemy types have a `width` next to `height`: the simulation needs the size along the flight path to bring big enemies in from fully off screen. Types without a `width` use their `height`.
+
+## Wave Survival (format 14)
+
+A second genre, `"genre": "arcade.survival"` in the manifest and `"scroll": "none"` in `definition.field`. The two must match. It shares the format, the migrations and most of the runtime with the scrolling shooter, so a new feature for one usually works in the other. `ArcadeFormat.is_arena(definition)` tells them apart.
+
+What a definition has instead of placed enemies, sections and a level length:
+
+| Key | Meaning |
+|---|---|
+| `field` | 288 × 288, `scroll` is `none`. Blocks use the same grid, with `at` measured from the lower edge |
+| `waves[].groups` | `[{"type", "count"}]`, which come in one after the other, `gap` seconds between enemies |
+| `waves[].spawn` | `around` (96 to 150 pixels from the ship), `edges`, `top`, `bottom`, `left`, `right` |
+| `waves[].delay` | break in seconds after the wave before it is cleared |
+| `waves[].next_after` | the next wave comes after this many seconds even if enemies are left; 0 = only when all are gone |
+| `waves[].path` | `default`, `chase`, `weave`, `charge`, `keep_away`, `wander`. `ShooterBlocks.ARENA_MOVES` maps each type's scrolling movement to one of these |
+| `arena` | `endless`, and `growth`: percent more enemies each time the waves repeat |
+| `player.aim` | `free` (mouse or right stick), `move` (where it flies), `auto` (aims and fires at the nearest enemy) |
+
+`ArenaSim` extends `ShooterSim` and replaces what scrolling did: how enemies come in and move, how the ship flies and aims, and when the game is won. Damage, bosses, rules, blocks and power-ups are inherited.
+
+- **Finding a way:** a breadth-first count of steps from the ship to every grid square, renewed when the ship enters another square or a block breaks. An enemy that sees the ship flies straight at it, others go to the neighbouring square with fewer steps. No body counts as wider than 14 pixels against blocks, so every enemy fits through a gap of one block.
+- **Appearing:** only on squares from which there is a way to the ship, so no enemy can be stuck behind a wall and every wave can end. At most 120 enemies are on the map; the rest of a wave waits.
+- **Controls:** the runtime adds `aim_x` and `aim_y` to the controls. Only the host knows where the screen is shown, so it gives the runtime a `pointer_provider` for the mouse (`ArcadeControls.pointer_on`).
+- **Rules:** `ShooterBlocks.library_for(definition)` leaves out the blocks about scrolling and adds the arena's own.
+- **Screen:** `ScrollFrame` adds a 16-pixel strip above the map for score, wave and lives. The screen is 288 × 304.
+
+The migration to v14 changes nothing in older designs.
 
 ## Sprites (format 9)
 

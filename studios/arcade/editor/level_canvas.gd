@@ -7,6 +7,9 @@ extends Control
 ## Level coordinates: x in field pixels, "at" = distance from the level start.
 ## The first screen (at < field height) is the player's start area; enemies are
 ## placed above it and fly in from the top when the scroll reaches them.
+##
+## A Wave Survival map is one square that shows as a whole. Its enemies come in
+## waves (see [ArenaWavesPanel]), so only the ship and blocks are placed on it.
 
 signal changed
 ## The selected enemies or blocks changed (indices into the definition's lists).
@@ -74,16 +77,27 @@ func sideways() -> bool:
 	return ScrollFrame.is_sideways(definition)
 
 
-func pixel_scale() -> int:
+## True for a Wave Survival map.
+func still() -> bool:
+	return ScrollFrame.is_still(definition)
+
+
+func field_size() -> Vector2i:
+	return ArcadeFormat.field_size(definition)
+
+
+func pixel_scale() -> float:
+	if still():  # quarter steps, to use the space there is
+		return maxf(1.0, floorf(minf(size.x, size.y) / (field_size().x + 12) * 4.0) / 4.0)
 	if sideways():
-		return maxi(1, int(minf((size.y - LABEL_ROOM - MINIMAP_ROOM) / ArcadeFormat.FIELD_WIDTH, size.x / 240.0)))
-	return maxi(1, int(minf(size.x / ArcadeFormat.FIELD_WIDTH, size.y / 240.0)))
+		return maxi(1, int(minf((size.y - LABEL_ROOM - MINIMAP_ROOM) / field_size().x, size.x / 240.0)))
+	return maxi(1, int(minf(size.x / field_size().x, size.y / 240.0)))
 
 
 ## Where the field begins on the canvas, across the flight path: its left
 ## edge, or its upper edge in a side-scroller.
 func field_origin() -> float:
-	var across := ArcadeFormat.FIELD_WIDTH * pixel_scale()
+	var across := field_size().x * pixel_scale()
 	if sideways():
 		return LABEL_ROOM + maxf(0.0, floorf((size.y - LABEL_ROOM - MINIMAP_ROOM - across) / 2.0))
 	return floorf((size.x - across) / 2.0)
@@ -94,11 +108,18 @@ func visible_length() -> float:
 
 
 func level_length() -> float:
+	if still():
+		return field_size().y
 	return float(definition.get("field", {}).get("level_length", 1600))
 
 
 func max_view_bottom() -> float:
 	return maxf(0.0, level_length() - visible_length())
+
+
+## Level distance at the bottom edge of the canvas: a square map sits in the middle.
+func _bottom() -> float:
+	return (level_length() - visible_length()) / 2.0 if still() else view_bottom
 
 
 func scroll_by(amount: float) -> void:
@@ -154,7 +175,7 @@ func level_to_screen(x: float, at: float) -> Vector2:
 	var s := pixel_scale()
 	if sideways():
 		return Vector2((at - view_bottom) * s, field_origin() + x * s)
-	return Vector2(field_origin() + x * s, size.y - (at - view_bottom) * s)
+	return Vector2(field_origin() + x * s, size.y - (at - _bottom()) * s)
 
 
 ## Canvas rectangle of a part of the level.
@@ -166,11 +187,11 @@ func screen_to_level(p: Vector2) -> Vector2:
 	var s := pixel_scale()
 	if sideways():
 		return Vector2((p.y - field_origin()) / s, view_bottom + p.x / s)
-	return Vector2((p.x - field_origin()) / s, view_bottom + (size.y - p.y) / s)
+	return Vector2((p.x - field_origin()) / s, _bottom() + (size.y - p.y) / s)
 
 
 func _player_at() -> float:
-	return ArcadeFormat.FIELD_HEIGHT - float(definition["player"]["y"])
+	return field_size().y - float(definition["player"]["y"])
 
 
 # --- Input ----------------------------------------------------------------------
@@ -248,7 +269,7 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 				_paint_from = p
 				_on_drag(screen_pos)
 				return
-			if not art.enemy_types.has(tool):
+			if still() or not art.enemy_types.has(tool):
 				return
 			var pos := _clamp_enemy(p)
 			definition["enemies"].append({"type": tool, "x": int(pos.x), "at": int(pos.y)})
@@ -293,12 +314,12 @@ func _drag_group(p: Vector2) -> void:
 	var lo := Vector2(-INF, -INF)
 	var hi := Vector2(INF, INF)
 	for o in _drag_origins.values():
-		lo = lo.max(Vector2(8, ArcadeFormat.FIELD_HEIGHT) - o)
-		hi = hi.min(Vector2(ArcadeFormat.FIELD_WIDTH - 8, level_length()) - o)
+		lo = lo.max(Vector2(8, field_size().y) - o)
+		hi = hi.min(Vector2(field_size().x - 8, level_length()) - o)
 	var size := ShooterBlocks.BLOCK_SIZE
 	for o in _drag_block_origins.values():
 		lo = lo.max(-o)
-		hi = hi.min(Vector2(ArcadeFormat.FIELD_WIDTH - size, level_length() - size) - o)
+		hi = hi.min(Vector2(field_size().x - size, level_length() - size) - o)
 	var step := Vector2(SNAP, SNAP)
 	if not _drag_block_origins.is_empty():
 		step = Vector2(size, size)
@@ -327,9 +348,9 @@ func _on_drag(screen_pos: Vector2) -> void:
 	match _drag:
 		Drag.PLAYER:
 			var player: Dictionary = definition["player"]
-			player["x"] = int(clampf(snappedf(p.x, SNAP), 8, ArcadeFormat.FIELD_WIDTH - 8))
-			var at := clampf(snappedf(p.y, SNAP), 6, ArcadeFormat.FIELD_HEIGHT - 20)
-			player["y"] = int(ArcadeFormat.FIELD_HEIGHT - at)
+			player["x"] = int(clampf(snappedf(p.x, SNAP), 8, field_size().x - 8))
+			var at := clampf(snappedf(p.y, SNAP), 8 if still() else 6, field_size().y - (8 if still() else 20))
+			player["y"] = int(field_size().y - at)
 			changed.emit()
 		Drag.GROUP:
 			_drag_group(p)
@@ -359,7 +380,7 @@ func _set_block(p: Vector2, type: String) -> bool:
 	var size := ShooterBlocks.BLOCK_SIZE
 	var x := floori(p.x / size) * size
 	var at := floori(p.y / size) * size
-	if x < 0 or x >= ArcadeFormat.FIELD_WIDTH or at < 0 or at >= level_length():
+	if x < 0 or x >= field_size().x or at < 0 or at >= level_length():
 		return false
 	var blocks: Array = definition["blocks"]
 	for i in blocks.size():
@@ -396,8 +417,8 @@ func _finish_box() -> void:
 
 func _clamp_enemy(p: Vector2) -> Vector2:
 	return Vector2(
-		clampf(snappedf(p.x, SNAP), 8, ArcadeFormat.FIELD_WIDTH - 8),
-		clampf(snappedf(p.y, SNAP), ArcadeFormat.FIELD_HEIGHT, level_length()))
+		clampf(snappedf(p.x, SNAP), 8, field_size().x - 8),
+		clampf(snappedf(p.y, SNAP), field_size().y, level_length()))
 
 
 ## Returns -1 for the player, an enemy index, or -2 for nothing.
@@ -454,7 +475,9 @@ func _set_selection(indices: Array, block_indices: Array = []) -> void:
 # --- Minimap: the whole level at a glance; click to jump --------------------------
 
 func _minimap_rect() -> Rect2:
-	var after := field_origin() + ArcadeFormat.FIELD_WIDTH * pixel_scale() + 14
+	if still():
+		return Rect2()
+	var after := field_origin() + field_size().x * pixel_scale() + 14
 	return Rect2(4, after, size.x - 8, MINIMAP_SIZE) if sideways() else Rect2(after, 4, MINIMAP_SIZE, size.y - 8)
 
 
@@ -463,9 +486,9 @@ func _minimap_part(x: float, at: float, across: float, length: float) -> Rect2:
 	var r := _minimap_rect()
 	var total := maxf(level_length(), 1.0)
 	if sideways():
-		var k := Vector2(r.size.x / total, r.size.y / ArcadeFormat.FIELD_WIDTH)
+		var k := Vector2(r.size.x / total, r.size.y / field_size().x)
 		return Rect2(r.position + Vector2(at, x) * k, Vector2(length, across) * k)
-	var k := Vector2(r.size.x / ArcadeFormat.FIELD_WIDTH, r.size.y / total)
+	var k := Vector2(r.size.x / field_size().x, r.size.y / total)
 	return Rect2(Vector2(r.position.x + x * k.x, r.end.y - (at + length) * k.y), Vector2(across, length) * k)
 
 
@@ -479,7 +502,7 @@ func _jump_minimap(p: Vector2) -> void:
 
 func _draw_minimap() -> void:
 	var r := _minimap_rect()
-	if not Rect2(Vector2.ZERO, size).encloses(r):
+	if still() or not Rect2(Vector2.ZERO, size).encloses(r):
 		return
 	draw_rect(r, Color("0b0d1f"))
 	for b in definition["blocks"]:
@@ -488,7 +511,7 @@ func _draw_minimap() -> void:
 			draw_rect(Rect2(part.position, part.size.max(Vector2.ONE)), Color(art.block_color(b["type"]), 0.8))
 	for e in definition["enemies"]:
 		draw_rect(Rect2(_minimap_part(e["x"], e["at"], 0, 0).position - Vector2(1, 1), Vector2(3, 3)), art.enemy_color(e["type"]))
-	var win := _minimap_part(0, view_bottom, ArcadeFormat.FIELD_WIDTH, visible_length())
+	var win := _minimap_part(0, view_bottom, field_size().x, visible_length())
 	draw_rect(win.intersection(r), Color(1, 1, 1, 0.12))
 	draw_rect(win.intersection(r), Color(1, 1, 1, 0.6), false, 1.0)
 	draw_rect(r, Color(1, 1, 1, 0.25), false, 1.0)
@@ -531,7 +554,7 @@ func _draw_wait_line(wave: Dictionary, c: Color) -> void:
 	if wait_until <= 0:
 		return
 	var from := level_to_screen(0, wait_until)
-	draw_dashed_line(from, level_to_screen(ArcadeFormat.FIELD_WIDTH, wait_until), Color(c, 0.9), 2.0, 8.0)
+	draw_dashed_line(from, level_to_screen(field_size().x, wait_until), Color(c, 0.9), 2.0, 8.0)
 	draw_string(_font, from + (Vector2(4, 26) if sideways() else Vector2(4, -4)), "%s: waits until the ship is here" % wave["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, c)
 
 
@@ -573,10 +596,13 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("15172b"))
 	if definition.is_empty():
 		return
+	if still():
+		_draw_arena()
+		return
 	var s := pixel_scale()
 	var canvas := Rect2(Vector2.ZERO, size)
-	var width := ArcadeFormat.FIELD_WIDTH
-	var start := ArcadeFormat.FIELD_HEIGHT
+	var width := field_size().x
+	var start := field_size().y
 	draw_rect(level_rect(0, view_bottom, width, minf(visible_length(), level_length() - view_bottom)), Color("0b0d1f"))
 	# Grid every 80 level pixels, labelled with distance.
 	var line := floorf(view_bottom / 80.0) * 80.0
@@ -617,12 +643,33 @@ func _draw() -> void:
 			draw_rect(Rect2(p - Vector2(half, half) * s, Vector2(half, half) * 2 * s), Color.WHITE, false, 1.0)
 			if _half_size(e) > 0.0:  # an own type: show its hit size
 				draw_arc(p, float(art.enemy_types[e["type"]]["radius"]) * s, 0, TAU, 32, Color("ffd166"), 1.0)
-	if _drag == Drag.BOX:
-		var box := Rect2(_box_from, Vector2.ZERO).expand(_box_to)
-		draw_rect(box, Color(1, 1, 1, 0.08))
-		draw_rect(box, Color(1, 1, 1, 0.7), false, 1.0)
+	_draw_selection_box()
 	_draw_minimap()
 	# Player start.
 	var pp := level_to_screen(definition["player"]["x"], _player_at())
 	art.draw_player(self, pp, s)
 	draw_string(_font, pp + Vector2(-20, 12 * s), "PLAYER", HORIZONTAL_ALIGNMENT_CENTER, 40, 10, Color(0.37, 0.83, 0.95, 0.9))
+
+
+func _draw_selection_box() -> void:
+	if _drag == Drag.BOX:
+		var box := Rect2(_box_from, Vector2.ZERO).expand(_box_to)
+		draw_rect(box, Color(1, 1, 1, 0.08))
+		draw_rect(box, Color(1, 1, 1, 0.7), false, 1.0)
+
+
+## The square map of a Wave Survival game.
+func _draw_arena() -> void:
+	var s := pixel_scale()
+	var field := field_size()
+	var map := level_rect(0, 0, field.x, field.y)
+	draw_rect(map, Color("0b0d1f"))
+	for i in range(1, field.x / 32):
+		draw_line(level_to_screen(i * 32, 0), level_to_screen(i * 32, field.y), Color(1, 1, 1, 0.07))
+		draw_line(level_to_screen(0, i * 32), level_to_screen(field.x, i * 32), Color(1, 1, 1, 0.07))
+	draw_rect(map, Color(0.37, 0.83, 0.95, 0.5), false, 1.0)
+	_draw_blocks()
+	_draw_selection_box()
+	var ship := level_to_screen(definition["player"]["x"], _player_at())
+	art.draw_player(self, ship, s)
+	draw_string(_font, ship + Vector2(-20, 12 * s), "PLAYER", HORIZONTAL_ALIGNMENT_CENTER, 40, 10, Color(0.37, 0.83, 0.95, 0.9))

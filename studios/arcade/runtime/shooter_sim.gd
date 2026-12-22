@@ -51,6 +51,8 @@ var player_pos := Vector2.ZERO
 var player_speed := 100.0
 ## True while the player steers the ship.
 var player_moving := false
+## Where the ship points and shoots. Always ahead in a scrolling game.
+var aim := Vector2.UP
 var player_lives := 3
 var player_invulnerable := 0
 var fire_cooldown := 8
@@ -223,9 +225,13 @@ func _move_player(controls: Dictionary) -> void:
 		player_pos = target
 	else:
 		_move_player_past_blocks(target - player_pos)
+	_shoot(controls.get("fire", false))
+
+
+func _shoot(wanted: bool) -> void:
 	if _fire_timer > 0:
 		_fire_timer -= 1
-	if controls.get("fire", false) and _fire_timer == 0 and player_bullets.size() < MAX_BULLETS:
+	if wanted and _fire_timer == 0 and player_bullets.size() < MAX_BULLETS:
 		_fire_player_weapon()
 		_fire_timer = maxi(2, fire_cooldown / 2) if weapon == "rapid" else fire_cooldown
 		_event(&"player_fired", {"pos": player_pos, "weapon": weapon})
@@ -271,12 +277,13 @@ func _restart_spot() -> Vector2:
 
 
 func _fire_player_weapon() -> void:
-	var muzzle := player_pos + Vector2(0, -6)
-	var up := Vector2(0, -PLAYER_BULLET_SPEED)
+	var muzzle := player_pos + aim * 6.0
+	var up := aim * PLAYER_BULLET_SPEED
+	var side := aim.orthogonal() * 3.0
 	match weapon:
 		"double":
-			player_bullets.append({"pos": muzzle + Vector2(-3, 0), "vel": up})
-			player_bullets.append({"pos": muzzle + Vector2(3, 0), "vel": up})
+			player_bullets.append({"pos": muzzle + side, "vel": up})
+			player_bullets.append({"pos": muzzle - side, "vel": up})
 		"spread":
 			for angle in [-0.22, 0.0, 0.22]:
 				player_bullets.append({"pos": muzzle, "vel": up.rotated(angle)})
@@ -426,15 +433,8 @@ func _move_enemies() -> void:
 			if e["boss"]:
 				_dispatch(ShooterBlocks.EVENT_BOSS_ARRIVES, {"wave": e["wave"], "pos": e["pos"], "enemy_id": e["id"]})
 		var free: bool = e["path"] in FREE_PATHS
-		if not e["waiting"] and e["fire"] != "none" and e["pos"].y > 0:
-			e["fire_timer"] -= 1
-			if e["fire_timer"] <= 0:
-				e["fire_timer"] = e["fire_every"]
-				if e["fire"] == "spiral":
-					e["spin"] += 0.45
-					_fire_pattern("spiral", e["pos"], e["shot_speed"], e["spin"])
-				else:
-					_fire_pattern(e["fire"], e["pos"], e["shot_speed"])
+		if not e["waiting"] and e["pos"].y > 0:
+			_enemy_shoots(e)
 		var edge: float = e["margin"] + 4.0
 		var out: bool = e["pos"].y > field.y + edge or (free and (e["pos"].x < -edge or e["pos"].x > field.x + edge \
 			or (e["arrived"] and e["pos"].y < -edge - 12.0)))
@@ -443,6 +443,21 @@ func _move_enemies() -> void:
 			_dispatch(ShooterBlocks.EVENT_ENEMY_ESCAPED, {"enemy_type": e["type"], "wave": e["wave"]})
 			_resolve_wave(e, true)
 		i -= 1
+
+
+## Counts down to an enemy's next shot and fires it.
+func _enemy_shoots(e: Dictionary) -> void:
+	if e["fire"] == "none":
+		return
+	e["fire_timer"] -= 1
+	if e["fire_timer"] > 0:
+		return
+	e["fire_timer"] = e["fire_every"]
+	if e["fire"] == "spiral":
+		e["spin"] += 0.45
+		_fire_pattern("spiral", e["pos"], e["shot_speed"], e["spin"])
+	else:
+		_fire_pattern(e["fire"], e["pos"], e["shot_speed"])
 
 
 ## Moves one enemy for one tick. Blocks stop it unless its wave flies through
@@ -652,6 +667,11 @@ func _move_pickups() -> void:
 			_dispatch(ShooterBlocks.EVENT_POWERUP_COLLECTED, {"powerup": pk["kind"], "pos": pk["pos"]})
 		elif pk["pos"].y > field.y + 8:
 			pickups.remove_at(i)
+
+
+## Where things happen that a rule starts under an event without a place.
+func _default_spot() -> Vector2:
+	return Vector2(field.x / 2, 16)
 
 
 func _drop_powerup(kind: String, pos: Vector2) -> void:
@@ -874,11 +894,11 @@ func _actions() -> Dictionary:
 			_event(&"message", {"text": "x%s" % str(multiplier)}),
 		"spawn_enemy": func(p, _ctx): _spawn(String(p["type"]), float(p["x"]), -_margin(p["type"])),
 		"add_hitpoints": func(p, ctx): _heal(String(p["to"]), int(p["amount"]), ctx),
-		"drop_powerup": func(p, ctx): _drop_powerup(String(p["kind"]), ctx.get("pos", Vector2(field.x / 2, 16))),
+		"drop_powerup": func(p, ctx): _drop_powerup(String(p["kind"]), ctx["pos"] if ctx.has("pos") else _default_spot()),
 		"give_powerup": func(p, _ctx): _apply_powerup(String(p["kind"])),
 		"set_weapon": func(p, _ctx): weapon = String(p["weapon"]),
 		"fire_bullets": func(p, ctx):
-			_fire_pattern(String(p["pattern"]), ctx.get("pos", Vector2(field.x / 2, 16)), float(p["speed"])),
+			_fire_pattern(String(p["pattern"]), ctx["pos"] if ctx.has("pos") else _default_spot(), float(p["speed"])),
 		"boss_fires": func(p, _ctx):
 			for b in _bosses():
 				_fire_pattern(String(p["pattern"]), b["pos"], float(p["speed"])),

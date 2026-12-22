@@ -52,12 +52,17 @@ func _ready() -> void:
 
 
 ## Gives a new design the "Neon Run" soundtrack, with a boss switch after the
-## first wave and a victory jingle at the end.
+## first wave (in Wave Survival, when the last wave begins) and a victory
+## jingle at the end.
 static func apply_default(doc: Dictionary) -> void:
 	_set_song(doc, BuiltinSongs.neon_run())
 	doc["definition"]["music"]["start_section"] = "intro"
-	doc["definition"]["rules"].append({"event": ShooterBlocks.EVENT_WAVE_DESTROYED,
-		"actions": [{"block": "play_music_section", "params": {"section": "boss", "switch": "bar"}}]})
+	var to_boss := {"event": ShooterBlocks.EVENT_WAVE_DESTROYED,
+		"actions": [{"block": "play_music_section", "params": {"section": "boss", "switch": "bar"}}]}
+	if ArcadeFormat.is_arena(doc["definition"]):
+		to_boss["event"] = ShooterBlocks.EVENT_WAVE_STARTED
+		to_boss["condition"] = {"block": "wave_is", "params": {"wave": doc["definition"]["waves"].back()["id"]}}
+	doc["definition"]["rules"].append(to_boss)
 	doc["definition"]["rules"].append({"event": ShooterBlocks.EVENT_LEVEL_COMPLETE,
 		"actions": [{"block": "play_music_section", "params": {"section": "victory", "switch": "beat"}}]})
 

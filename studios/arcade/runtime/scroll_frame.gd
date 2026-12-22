@@ -8,20 +8,36 @@ extends RefCounted
 ## field up is screen right and field right is screen down. Only what the
 ## player sees and steers goes through here; the simulation and the rules never
 ## need to know.
+##
+## A Wave Survival game ("none") has a square field that never scrolls. Its
+## screen has a strip above the field for score, wave and lives, because ship
+## and enemies use the whole map.
 
 const UP := "up"
 const RIGHT := "right"
-const SCROLLS := [UP, RIGHT]
+const NONE := "none"
+const SCROLLS := [UP, RIGHT, NONE]
 
-## The field as the simulation knows it.
+## The field of a scrolling game as the simulation knows it.
 const FIELD := Vector2(ArcadeFormat.FIELD_WIDTH, ArcadeFormat.FIELD_HEIGHT)
 
 ## True for a side-scroller.
 var sideways := false
+## True for Wave Survival.
+var still := false
+
+## Height of the strip above a Wave Survival field.
+const STRIP := 16
+const ARENA := Vector2(ArcadeFormat.ARENA_SIZE, ArcadeFormat.ARENA_SIZE)
 
 
 func _init(definition: Dictionary = {}) -> void:
 	sideways = is_sideways(definition)
+	still = is_still(definition)
+
+
+static func is_still(definition: Dictionary) -> bool:
+	return definition.get("field", {}).get("scroll", UP) == NONE
 
 
 static func is_sideways(definition: Dictionary) -> bool:
@@ -30,17 +46,30 @@ static func is_sideways(definition: Dictionary) -> bool:
 
 ## Size of the game's screen in pixels.
 func screen_size() -> Vector2:
+	if still:
+		return ARENA + Vector2(0, STRIP)
 	return Vector2(FIELD.y, FIELD.x) if sideways else FIELD
 
 
 ## Where a point of the field is on the screen.
 func to_screen(pos: Vector2) -> Vector2:
+	if still:
+		return pos + Vector2(0, STRIP)
 	return Vector2(FIELD.y - pos.y, pos.x) if sideways else pos
 
 
 ## Where a rectangle of the field is on the screen.
 func rect_to_screen(r: Rect2) -> Rect2:
+	if still:
+		return Rect2(to_screen(r.position), r.size)
 	return Rect2(FIELD.y - r.end.y, r.position.x, r.size.y, r.size.x) if sideways else r
+
+
+## Which point of the field is at a point of the screen.
+func to_field(pos: Vector2) -> Vector2:
+	if still:
+		return pos - Vector2(0, STRIP)
+	return Vector2(pos.y, FIELD.y - pos.x) if sideways else pos
 
 
 ## Turns the player's controls (screen directions) into field directions.

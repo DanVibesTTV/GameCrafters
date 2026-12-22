@@ -20,6 +20,14 @@ const PAD_BUTTONS := {
 	"arcade_fire": JOY_BUTTON_A,
 	"arcade_pause": JOY_BUTTON_START,
 }
+## The left stick moves like the direction buttons: action -> [axis, direction].
+const PAD_STICK := {
+	"arcade_left": [JOY_AXIS_LEFT_X, -1.0],
+	"arcade_right": [JOY_AXIS_LEFT_X, 1.0],
+	"arcade_up": [JOY_AXIS_LEFT_Y, -1.0],
+	"arcade_down": [JOY_AXIS_LEFT_Y, 1.0],
+}
+const STICK_DEADZONE := 0.35
 
 
 static func register_actions() -> void:
@@ -34,12 +42,36 @@ static func register_actions() -> void:
 		var pad := InputEventJoypadButton.new()
 		pad.button_index = PAD_BUTTONS[action]
 		InputMap.action_add_event(action, pad)
+		if PAD_STICK.has(action):
+			var stick := InputEventJoypadMotion.new()
+			stick.axis = PAD_STICK[action][0]
+			stick.axis_value = PAD_STICK[action][1]
+			InputMap.action_add_event(action, stick)
 
 
-## Snapshot of the controls for one simulation tick.
+## Snapshot of the controls for one simulation tick. "aim_x" and "aim_y" are the
+## right stick, for games that aim apart from moving.
 static func read_controls() -> Dictionary:
+	var aim := Vector2(Input.get_joy_axis(0, JOY_AXIS_RIGHT_X), Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y))
+	if aim.length() < STICK_DEADZONE:
+		aim = Vector2.ZERO
 	return {
 		"x": Input.get_axis("arcade_left", "arcade_right"),
 		"y": Input.get_axis("arcade_up", "arcade_down"),
 		"fire": Input.is_action_pressed("arcade_fire"),
+		"aim_x": aim.x,
+		"aim_y": aim.y,
 	}
+
+
+## Where the mouse is on a game screen that [param shown] shows centred and with
+## its proportions kept, for GameRuntime hosts: {"pos", "fire"}, or {} off it.
+static func pointer_on(shown: TextureRect) -> Dictionary:
+	if shown.texture == null or shown.size.x < 1.0 or shown.size.y < 1.0:
+		return {}
+	var screen := shown.texture.get_size()
+	var scale := minf(shown.size.x / screen.x, shown.size.y / screen.y)
+	var mouse := shown.get_local_mouse_position()
+	var on_it := Rect2(Vector2.ZERO, shown.size).has_point(mouse)
+	return {"pos": (mouse - (shown.size - screen * scale) / 2.0) / scale,
+		"fire": on_it and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)}

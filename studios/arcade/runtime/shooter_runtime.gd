@@ -13,6 +13,13 @@ signal rule_error(message: String)
 
 ## Controls source. Defaults to the shared input service; tests and replays swap it.
 var controls_provider: Callable = ArcadeControls.read_controls
+## Where the mouse is on the game's screen, for games aimed with it. The host
+## sets this, because only it knows where it shows the screen: a Callable that
+## returns {"pos": Vector2 (screen pixels), "fire": bool}, or {}.
+var pointer_provider := Callable()
+var _pointer_was := Vector2.INF
+## The right stick was used last, so the mouse does not aim until it moves.
+var _stick_aims := false
 var sim: ShooterSim
 var program: Dictionary = {}
 var viewport: SubViewport
@@ -26,7 +33,7 @@ var sounds: ShooterSounds
 
 
 func get_genre() -> String:
-	return ArcadeFormat.GENRE
+	return ArcadeFormat.GENRE_SURVIVAL if frame.still else ArcadeFormat.GENRE
 
 
 func get_screen_texture() -> ViewportTexture:
@@ -37,7 +44,7 @@ func _on_load(game_definition: Dictionary) -> PackedStringArray:
 	var errors := ArcadeFormat.validate_definition(game_definition)
 	if not errors.is_empty():
 		return errors
-	var compiled := BlockCompiler.new(ShooterBlocks.library()).compile(game_definition["rules"])
+	var compiled := BlockCompiler.new(ShooterBlocks.library_for(game_definition)).compile(game_definition["rules"])
 	if not compiled.ok():
 		return compiled.errors
 	program = compiled.program
@@ -99,7 +106,7 @@ func _on_initialize() -> PackedStringArray:
 		music.start_section = String(definition.get("music", {}).get("start_section", music.start_section))
 	if sounds:
 		sounds.reset()
-	sim = ShooterSim.new()
+	sim = ArenaSim.new() if frame.still else ShooterSim.new()
 	sim.setup(definition, program)
 	sim.interpreter.rule_fired.connect(func(e, i): rule_fired.emit(e, i))
 	sim.interpreter.runtime_error.connect(func(m): rule_error.emit(m))
@@ -140,7 +147,30 @@ func _on_unload() -> void:
 func _physics_process(_delta: float) -> void:
 	if not lifecycle.is_in(GameLifecycle.State.RUNNING):
 		return
-	step_once(controls_provider.call())
+	var controls: Dictionary = controls_provider.call()
+	if frame.still and definition["player"]["aim"] == "free":
+		_aim_with_pointer(controls)
+	step_once(controls)
+
+
+## Adds the mouse to the controls: the ship aims at it, and its button fires.
+func _aim_with_pointer(controls: Dictionary) -> void:
+	if Vector2(controls.get("aim_x", 0.0), controls.get("aim_y", 0.0)) != Vector2.ZERO:
+		_stick_aims = true
+		controls["fire"] = true  # as twin-stick shooters do
+		return
+	var pointer: Dictionary = pointer_provider.call() if pointer_provider.is_valid() else {}
+	if pointer.is_empty():
+		return
+	if not pointer["pos"].is_equal_approx(_pointer_was):
+		_pointer_was = pointer["pos"]
+		_stick_aims = false
+	if _stick_aims:
+		return
+	var aim := frame.to_field(pointer["pos"]) - sim.player_pos
+	controls["aim_x"] = aim.x
+	controls["aim_y"] = aim.y
+	controls["fire"] = controls.get("fire", false) or pointer["fire"]
 
 
 func _unhandled_input(event: InputEvent) -> void:
