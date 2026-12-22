@@ -88,6 +88,8 @@ func refresh() -> void:
 		_info.text = "No saved sprites yet. Draw one in PixelStudio (tab at the top) and press Save there."
 	else:
 		_info.text = "Blocks are 16 x 16 pixels; other sizes are scaled. The ship keeps its small hit area."
+		if ScrollFrame.is_sideways(document["definition"]):
+			_info.text += " Sprites show as drawn: in a side-scroller, draw the ship facing right and enemies facing left."
 	_rebuild_rows()
 
 
@@ -192,7 +194,7 @@ func clear_tool() -> void:
 ## Hit size and height of an enemy, taken from what is drawn.
 static func _body(sprite: Dictionary) -> Dictionary:
 	var art := SpriteFormat.art_rect(SpriteFormat.images(sprite)).size
-	return {"radius": clampi(roundi((art.x + art.y) / 4.0), 3, ArcadeFormat.MAX_HIT_RADIUS), "height": art.y}
+	return {"radius": clampi(roundi((art.x + art.y) / 4.0), 3, ArcadeFormat.MAX_HIT_RADIUS), "width": art.x, "height": art.y}
 
 
 func _store(sprite: Dictionary) -> void:

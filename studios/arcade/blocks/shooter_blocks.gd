@@ -57,6 +57,9 @@ const VALUE_LABELS := {
 	"now": "Right away", "beat": "At the next beat", "bar": "At the next bar", "pattern": "At the pattern's end",
 }
 
+## Labels that read differently in a side-scroller, where the field is turned.
+const SIDEWAYS_LABELS := {"swoop_left": "Swoop up", "swoop_right": "Swoop down", "down": "Straight ahead"}
+
 ## Moments of the game that can have a sound effect ("sounds.moments", format
 ## 11): id -> label. [ShooterSounds] maps the simulation's events to these.
 const SOUND_MOMENTS := {
@@ -97,8 +100,10 @@ static func enemy_type_ids() -> Array:
 	return ENEMY_TYPES.keys()
 
 
-static func value_label(value) -> String:
+static func value_label(value, sideways := false) -> String:
 	var v := String(value)
+	if sideways and SIDEWAYS_LABELS.has(v):
+		return SIDEWAYS_LABELS[v]
 	if ENEMY_TYPES.has(v):
 		return ENEMY_TYPES[v]["label"]
 	return VALUE_LABELS.get(v, v.capitalize())
@@ -107,10 +112,14 @@ static func value_label(value) -> String:
 ## The enemy types a game can use: the built-in ones, and its own
 ## ("enemy_types", format 9). An own type behaves like its "base" type, with its
 ## own name, sprite and hit size. "enemy_hp" (format 10) sets the hitpoints of
-## any type. "height" is the height of its art, so the
-## simulation can bring big enemies in from fully off screen.
+## any type. "height" and "width" are the size of its art. "length" is its size
+## along the flight path (its width in a side-scroller), so the simulation can
+## bring big enemies in from fully off screen.
 static func enemy_catalog(definition: Dictionary) -> Dictionary:
 	var out := _catalog(ENEMY_TYPES, definition.get("enemy_types", []), ["sprite", "radius", "height"])
+	for t in definition.get("enemy_types", []):
+		out[t["id"]]["width"] = t.get("width", t["height"])
+		out[t["id"]]["length"] = out[t["id"]]["width" if ScrollFrame.is_sideways(definition) else "height"]
 	var hitpoints: Dictionary = definition.get("enemy_hp", {})
 	for type in hitpoints:
 		var spec: Dictionary = out[type].duplicate()

@@ -8,6 +8,9 @@ extends RefCounted
 var enemy_types: Dictionary
 var block_types: Dictionary
 var sprites: SpriteSet
+## Built-in ships face right (and enemies left) in a side-scroller. The game's
+## own sprites are always shown as they were drawn.
+var sideways := false
 
 var _player_sprite: String
 var _tiles := {}
@@ -17,6 +20,7 @@ func _init(definition: Dictionary = {}, assets: Dictionary = {}) -> void:
 	enemy_types = ShooterBlocks.enemy_catalog(definition)
 	block_types = ShooterBlocks.block_catalog(definition)
 	sprites = SpriteSet.new(assets)
+	sideways = ScrollFrame.is_sideways(definition)
 	_player_sprite = String(definition.get("player", {}).get("sprite", ""))
 
 
@@ -25,20 +29,20 @@ func draw_enemy(canvas: CanvasItem, type: String, center: Vector2, scale: float 
 	if sprite != "":
 		sprites.draw(canvas, sprite, center, scale, tint, tick)
 	else:
-		PixelSprites.draw(canvas, _base(enemy_types, type), center, scale, tint)
+		PixelSprites.draw(canvas, _base(enemy_types, type), center, scale, tint, sideways)
 
 
 func draw_player(canvas: CanvasItem, center: Vector2, scale: float = 1.0, tick: int = 0) -> void:
 	if sprites.has(_player_sprite):
 		sprites.draw(canvas, _player_sprite, center, scale, Color.WHITE, tick)
 	else:
-		PixelSprites.draw(canvas, "player", center, scale)
+		PixelSprites.draw(canvas, "player", center, scale, Color.WHITE, sideways)
 
 
 ## The small ship that counts lives. A sprite is shrunk to fit.
 func draw_life(canvas: CanvasItem, center: Vector2) -> void:
 	if not sprites.has(_player_sprite):
-		PixelSprites.draw(canvas, "player", center, 1.0, Color(1, 1, 1, 0.9))
+		PixelSprites.draw(canvas, "player", center, 1.0, Color(1, 1, 1, 0.9), sideways)
 		return
 	var size := sprites.image(_player_sprite).get_size()
 	sprites.draw(canvas, _player_sprite, center, minf(1.0, 9.0 / maxi(size.x, size.y)), Color(1, 1, 1, 0.9))

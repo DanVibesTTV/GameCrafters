@@ -25,6 +25,8 @@ var music_sections: Array = []
 var sounds: Array = []
 ## The game's enemy types (ShooterBlocks.enemy_catalog). Set before setup().
 var enemy_types: Dictionary = ShooterBlocks.ENEMY_TYPES
+## True in a side-scroller, where directions have other names. Set before setup().
+var sideways := false
 
 var _body: VBoxContainer
 var _content: VBoxContainer
@@ -343,13 +345,14 @@ func _build_params(container: Control, spec: Dictionary, block: Dictionary) -> v
 		var p: Dictionary = params[name]
 		if params.size() > 1:
 			var l := Label.new()
-			l.text = String(name).capitalize()
+			# "x" runs across the flight path, which is down the screen in a side-scroller.
+			l.text = "Y" if name == "x" and sideways else String(name).capitalize()
 			container.add_child(l)
 		match p.get("type"):
 			"enum":
 				var pick := OptionButton.new()
 				for v in p["values"]:
-					pick.add_item(ShooterBlocks.value_label(v))
+					pick.add_item(ShooterBlocks.value_label(v, sideways))
 				pick.select(maxi(0, p["values"].find(values.get(name))))
 				pick.item_selected.connect(func(i): values[name] = p["values"][i]; changed.emit())
 				container.add_child(pick)

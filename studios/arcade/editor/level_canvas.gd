@@ -1,7 +1,7 @@
 class_name LevelCanvas
 extends Control
 ## The level map in the arcade editor. Shows the whole scrolling level as a
-## vertical strip (start at the bottom), and lets the player place, move and
+## strip (start at the bottom, or at the left in a side-scroller), and lets the player place, move and
 ## erase the player ship and enemies, and paint terrain blocks on a grid.
 ##
 ## Level coordinates: x in field pixels, "at" = distance from the level start.
@@ -25,7 +25,8 @@ var tool := "select"
 var definition: Dictionary
 ## What the ship, enemies and blocks look like, and which types the game has.
 var art := GameArt.new()
-## Level distance shown at the bottom edge of the canvas.
+## Level distance shown at the bottom edge of the canvas (the left edge in a
+## side-scroller).
 var view_bottom := 0.0
 ## Selected enemy indices.
 var selected: Array[int] = []
@@ -44,6 +45,11 @@ var _box_to := Vector2.ZERO
 var _box_additive := false
 var _paint_from := Vector2.ZERO          # level coords of the last painted point
 var _font: Font
+
+## Room for distance labels above, and the minimap below, a side-scroller's map.
+const LABEL_ROOM := 18
+const MINIMAP_ROOM := 46
+const MINIMAP_SIZE := 28
 
 
 func _ready() -> void:
@@ -64,16 +70,27 @@ func set_definition(def: Dictionary, assets: Dictionary = {}) -> void:
 	queue_redraw()
 
 
+func sideways() -> bool:
+	return ScrollFrame.is_sideways(definition)
+
+
 func pixel_scale() -> int:
+	if sideways():
+		return maxi(1, int(minf((size.y - LABEL_ROOM - MINIMAP_ROOM) / ArcadeFormat.FIELD_WIDTH, size.x / 240.0)))
 	return maxi(1, int(minf(size.x / ArcadeFormat.FIELD_WIDTH, size.y / 240.0)))
 
 
-func field_origin_x() -> float:
-	return floorf((size.x - ArcadeFormat.FIELD_WIDTH * pixel_scale()) / 2.0)
+## Where the field begins on the canvas, across the flight path: its left
+## edge, or its upper edge in a side-scroller.
+func field_origin() -> float:
+	var across := ArcadeFormat.FIELD_WIDTH * pixel_scale()
+	if sideways():
+		return LABEL_ROOM + maxf(0.0, floorf((size.y - LABEL_ROOM - MINIMAP_ROOM - across) / 2.0))
+	return floorf((size.x - across) / 2.0)
 
 
 func visible_length() -> float:
-	return size.y / pixel_scale()
+	return (size.x if sideways() else size.y) / pixel_scale()
 
 
 func level_length() -> float:
@@ -135,12 +152,21 @@ static func _remove_all(items: Array, indices: Array) -> void:
 
 func level_to_screen(x: float, at: float) -> Vector2:
 	var s := pixel_scale()
-	return Vector2(field_origin_x() + x * s, size.y - (at - view_bottom) * s)
+	if sideways():
+		return Vector2((at - view_bottom) * s, field_origin() + x * s)
+	return Vector2(field_origin() + x * s, size.y - (at - view_bottom) * s)
+
+
+## Canvas rectangle of a part of the level.
+func level_rect(x: float, at: float, across: float, length: float) -> Rect2:
+	return Rect2(level_to_screen(x, at), Vector2.ZERO).expand(level_to_screen(x + across, at + length))
 
 
 func screen_to_level(p: Vector2) -> Vector2:
 	var s := pixel_scale()
-	return Vector2((p.x - field_origin_x()) / s, view_bottom + (size.y - p.y) / s)
+	if sideways():
+		return Vector2((p.y - field_origin()) / s, view_bottom + p.x / s)
+	return Vector2((p.x - field_origin()) / s, view_bottom + (size.y - p.y) / s)
 
 
 func _player_at() -> float:
@@ -154,10 +180,10 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.pressed:
 		match event.button_index:
-			MOUSE_BUTTON_WHEEL_UP:
-				scroll_by(24)
-			MOUSE_BUTTON_WHEEL_DOWN:
-				scroll_by(-24)
+			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT:
+				scroll_by(-24 if sideways() else 24)
+			MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_RIGHT:
+				scroll_by(24 if sideways() else -24)
 			MOUSE_BUTTON_LEFT:
 				if _minimap_rect().has_point(event.position):
 					_jump_minimap(event.position)
@@ -381,7 +407,7 @@ func _pick(p: Vector2) -> int:
 	var enemies: Array = definition["enemies"]
 	for i in enemies.size():
 		var d := p.distance_to(Vector2(enemies[i]["x"], enemies[i]["at"]))
-		if d < best_d and d < maxf(PICK_RADIUS, _half_height(enemies[i])):
+		if d < best_d and d < maxf(PICK_RADIUS, _half_size(enemies[i])):
 			best_d = d
 			best = i
 	if p.distance_to(Vector2(definition["player"]["x"], _player_at())) < minf(best_d, PICK_RADIUS):
@@ -389,9 +415,10 @@ func _pick(p: Vector2) -> int:
 	return best
 
 
-## Half the height of an enemy's art. Only the game's own types say how tall they are.
-func _half_height(e: Dictionary) -> float:
-	return float(art.enemy_types.get(e["type"], {}).get("height", 0)) / 2.0
+## Half the size of an enemy's art along the flight path. Only the game's own
+## types say how big they are.
+func _half_size(e: Dictionary) -> float:
+	return float(art.enemy_types.get(e["type"], {}).get("length", 0)) / 2.0
 
 
 ## Index of the block at [param p], or -1.
@@ -427,13 +454,24 @@ func _set_selection(indices: Array, block_indices: Array = []) -> void:
 # --- Minimap: the whole level at a glance; click to jump --------------------------
 
 func _minimap_rect() -> Rect2:
-	var x := field_origin_x() + ArcadeFormat.FIELD_WIDTH * pixel_scale() + 14
-	return Rect2(x, 4, 28, size.y - 8)
+	var after := field_origin() + ArcadeFormat.FIELD_WIDTH * pixel_scale() + 14
+	return Rect2(4, after, size.x - 8, MINIMAP_SIZE) if sideways() else Rect2(after, 4, MINIMAP_SIZE, size.y - 8)
+
+
+## Minimap rectangle of a part of the level.
+func _minimap_part(x: float, at: float, across: float, length: float) -> Rect2:
+	var r := _minimap_rect()
+	var total := maxf(level_length(), 1.0)
+	if sideways():
+		var k := Vector2(r.size.x / total, r.size.y / ArcadeFormat.FIELD_WIDTH)
+		return Rect2(r.position + Vector2(at, x) * k, Vector2(length, across) * k)
+	var k := Vector2(r.size.x / ArcadeFormat.FIELD_WIDTH, r.size.y / total)
+	return Rect2(Vector2(r.position.x + x * k.x, r.end.y - (at + length) * k.y), Vector2(across, length) * k)
 
 
 func _jump_minimap(p: Vector2) -> void:
 	var r := _minimap_rect()
-	var at := (r.end.y - p.y) / r.size.y * level_length()
+	var at := ((p.x - r.position.x) / r.size.x if sideways() else (r.end.y - p.y) / r.size.y) * level_length()
 	view_bottom = clampf(at - visible_length() / 2.0, 0.0, max_view_bottom())
 	queue_redraw()
 	changed_view.emit()
@@ -441,19 +479,16 @@ func _jump_minimap(p: Vector2) -> void:
 
 func _draw_minimap() -> void:
 	var r := _minimap_rect()
-	if r.end.x > size.x:
+	if not Rect2(Vector2.ZERO, size).encloses(r):
 		return
 	draw_rect(r, Color("0b0d1f"))
-	var k := r.size.y / maxf(level_length(), 1.0)
-	var block := Vector2(r.size.x / ArcadeFormat.FIELD_WIDTH, k) * ShooterBlocks.BLOCK_SIZE
 	for b in definition["blocks"]:
-		var corner := Vector2(r.position.x + float(b["x"]) / ArcadeFormat.FIELD_WIDTH * r.size.x, r.end.y - float(b["at"]) * k - block.y)
-		if corner.y >= r.position.y - block.y:
-			draw_rect(Rect2(corner, block.max(Vector2.ONE)), Color(art.block_color(b["type"]), 0.8))
+		if float(b["at"]) <= level_length():
+			var part := _minimap_part(b["x"], b["at"], ShooterBlocks.BLOCK_SIZE, ShooterBlocks.BLOCK_SIZE)
+			draw_rect(Rect2(part.position, part.size.max(Vector2.ONE)), Color(art.block_color(b["type"]), 0.8))
 	for e in definition["enemies"]:
-		var p := Vector2(r.position.x + float(e["x"]) / ArcadeFormat.FIELD_WIDTH * r.size.x, r.end.y - float(e["at"]) * k)
-		draw_rect(Rect2(p - Vector2(1, 1), Vector2(3, 3)), art.enemy_color(e["type"]))
-	var win := Rect2(r.position.x, r.end.y - (view_bottom + visible_length()) * k, r.size.x, visible_length() * k)
+		draw_rect(Rect2(_minimap_part(e["x"], e["at"], 0, 0).position - Vector2(1, 1), Vector2(3, 3)), art.enemy_color(e["type"]))
+	var win := _minimap_part(0, view_bottom, ArcadeFormat.FIELD_WIDTH, visible_length())
 	draw_rect(win.intersection(r), Color(1, 1, 1, 0.12))
 	draw_rect(win.intersection(r), Color(1, 1, 1, 0.6), false, 1.0)
 	draw_rect(r, Color(1, 1, 1, 0.25), false, 1.0)
@@ -471,11 +506,11 @@ func _draw_waves() -> void:
 			if e.get("wave", "") != id:
 				continue
 			var p := level_to_screen(e["x"], e["at"])
-			var half := maxf(8.0, _half_height(e))
+			var half := maxf(8.0, _half_size(e))
 			var r := Rect2(p - Vector2(half, half) * s, Vector2(half, half) * 2 * s)
 			box = r if first else box.merge(r)
 			first = false
-		if first or box.end.y < 0 or box.position.y > size.y:
+		if first or not box.intersects(Rect2(Vector2.ZERO, size), true):
 			continue
 		var c: Color = WAVE_COLORS[w % WAVE_COLORS.size()]
 		_draw_wait_line(waves[w], c)
@@ -486,7 +521,7 @@ func _draw_waves() -> void:
 		if waves[w].get("on_cue", false):
 			label += "  (on cue)"
 		elif waves[w].get("path", "default") != "default":
-			label += "  · " + ShooterBlocks.value_label(waves[w]["path"])
+			label += "  · " + ShooterBlocks.value_label(waves[w]["path"], sideways())
 		draw_string(_font, box.position + Vector2(2, -4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, c)
 
 
@@ -496,8 +531,8 @@ func _draw_wait_line(wave: Dictionary, c: Color) -> void:
 	if wait_until <= 0:
 		return
 	var from := level_to_screen(0, wait_until)
-	draw_dashed_line(from, from + Vector2(ArcadeFormat.FIELD_WIDTH * pixel_scale(), 0), Color(c, 0.9), 2.0, 8.0)
-	draw_string(_font, from + Vector2(4, -4), "%s: waits until the ship is here" % wave["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, c)
+	draw_dashed_line(from, level_to_screen(ArcadeFormat.FIELD_WIDTH, wait_until), Color(c, 0.9), 2.0, 8.0)
+	draw_string(_font, from + (Vector2(4, 26) if sideways() else Vector2(4, -4)), "%s: waits until the ship is here" % wave["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, c)
 
 
 static func section_color(i: int) -> Color:
@@ -505,19 +540,19 @@ static func section_color(i: int) -> Color:
 
 
 func _draw_blocks() -> void:
-	var tile := Vector2.ONE * ShooterBlocks.BLOCK_SIZE * pixel_scale()
+	var tile := ShooterBlocks.BLOCK_SIZE
 	var boxes := {}  # section id -> outline around its blocks
 	for b in definition["blocks"]:
 		if float(b["at"]) >= level_length():
 			continue
-		var r := Rect2(level_to_screen(b["x"], b["at"]) - Vector2(0, tile.y), tile)
+		var r := level_rect(b["x"], b["at"], tile, tile)
 		if b.has("section"):
 			boxes[b["section"]] = boxes[b["section"]].merge(r) if boxes.has(b["section"]) else r
-		if r.end.y > 0 and r.position.y < size.y:
+		if r.intersects(Rect2(Vector2.ZERO, size)):
 			draw_texture_rect(art.block_texture(b["type"]), r, false)
 	for i in selected_blocks:
 		var b: Dictionary = definition["blocks"][i]
-		var r := Rect2(level_to_screen(b["x"], b["at"]) - Vector2(0, tile.y), tile)
+		var r := level_rect(b["x"], b["at"], tile, tile)
 		draw_rect(r, Color(1, 1, 1, 0.25))
 		draw_rect(r.grow(-1), Color.WHITE, false, 2.0)
 	var sections: Array = definition["sections"]
@@ -527,7 +562,9 @@ func _draw_blocks() -> void:
 		var box: Rect2 = boxes[sections[i]["id"]].grow(3)
 		var c := section_color(i)
 		draw_rect(box, c, false, 2.0)
-		draw_string(_font, Vector2(box.position.x + 2, box.end.y + 12), "Section: %s" % sections[i]["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, c)
+		# Below its blocks, or next to them where the minimap is close below.
+		var label_at := Vector2(box.end.x + 4, box.position.y + 14) if sideways() else Vector2(box.position.x + 2, box.end.y + 12)
+		draw_string(_font, label_at, "Section: %s" % sections[i]["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, c)
 
 
 # --- Drawing --------------------------------------------------------------------
@@ -537,27 +574,34 @@ func _draw() -> void:
 	if definition.is_empty():
 		return
 	var s := pixel_scale()
-	var ox := field_origin_x()
-	var fw := ArcadeFormat.FIELD_WIDTH * s
-	var top_at := view_bottom + visible_length()
-	var end_y := level_to_screen(0, level_length()).y
-	draw_rect(Rect2(ox, maxf(end_y, 0), fw, size.y - maxf(end_y, 0)), Color("0b0d1f"))
+	var canvas := Rect2(Vector2.ZERO, size)
+	var width := ArcadeFormat.FIELD_WIDTH
+	var start := ArcadeFormat.FIELD_HEIGHT
+	draw_rect(level_rect(0, view_bottom, width, minf(visible_length(), level_length() - view_bottom)), Color("0b0d1f"))
 	# Grid every 80 level pixels, labelled with distance.
 	var line := floorf(view_bottom / 80.0) * 80.0
-	while line <= top_at:
-		var y := level_to_screen(0, line).y
-		draw_line(Vector2(ox, y), Vector2(ox + fw, y), Color(1, 1, 1, 0.07))
-		draw_string(_font, Vector2(ox - 44, y + 4), str(int(line)), HORIZONTAL_ALIGNMENT_RIGHT, 40, 11, Color(1, 1, 1, 0.35))
+	while line <= view_bottom + visible_length():
+		var p := level_to_screen(0, line)
+		draw_line(p, level_to_screen(width, line), Color(1, 1, 1, 0.07))
+		if sideways():
+			draw_string(_font, p + Vector2(-20, -5), str(int(line)), HORIZONTAL_ALIGNMENT_CENTER, 40, 11, Color(1, 1, 1, 0.35))
+		else:
+			draw_string(_font, p + Vector2(-44, 4), str(int(line)), HORIZONTAL_ALIGNMENT_RIGHT, 40, 11, Color(1, 1, 1, 0.35))
 		line += 80.0
 	# Start area and level end.
-	var start_y := level_to_screen(0, ArcadeFormat.FIELD_HEIGHT).y
-	draw_rect(Rect2(ox, start_y, fw, size.y - start_y), Color(0.37, 0.83, 0.95, 0.06))
-	draw_line(Vector2(ox, start_y), Vector2(ox + fw, start_y), Color(0.37, 0.83, 0.95, 0.5), 1.0)
-	draw_string(_font, Vector2(ox + 4, start_y + 14), "START SCREEN (player area)", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.37, 0.83, 0.95, 0.8))
-	if end_y >= 0:
-		draw_line(Vector2(ox, end_y), Vector2(ox + fw, end_y), Color("ffd166"), 2.0)
-		draw_string(_font, Vector2(ox + 4, end_y + 14), "LEVEL END", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("ffd166"))
-	draw_rect(Rect2(ox, 0, fw, size.y), Color(1, 1, 1, 0.25), false, 1.0)
+	var start_area := level_rect(0, 0, width, start)
+	if start_area.intersects(canvas):
+		draw_rect(start_area, Color(0.37, 0.83, 0.95, 0.06))
+		draw_line(level_to_screen(0, start), level_to_screen(width, start), Color(0.37, 0.83, 0.95, 0.5), 1.0)
+		draw_string(_font, start_area.position + Vector2(4, 14), "START SCREEN (player area)", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.37, 0.83, 0.95, 0.8))
+	var end := level_to_screen(0, level_length())
+	if canvas.grow(1).has_point(end):
+		draw_line(end, level_to_screen(width, level_length()), Color("ffd166"), 2.0)
+		if sideways():
+			draw_string(_font, end + Vector2(-104, 14), "LEVEL END", HORIZONTAL_ALIGNMENT_RIGHT, 100, 11, Color("ffd166"))
+		else:
+			draw_string(_font, end + Vector2(4, 14), "LEVEL END", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("ffd166"))
+	draw_rect(level_rect(0, view_bottom, width, visible_length()), Color(1, 1, 1, 0.25), false, 1.0)
 	_draw_blocks()
 	_draw_waves()
 	# Enemies.
@@ -565,13 +609,13 @@ func _draw() -> void:
 	for i in enemies.size():
 		var e: Dictionary = enemies[i]
 		var p := level_to_screen(e["x"], e["at"])
-		if p.y < -20 or p.y > size.y + 20:
+		if not Rect2(Vector2.ZERO, size).grow(20).has_point(p):
 			continue
 		art.draw_enemy(self, e["type"], p, s)
 		if i in selected:
-			var half := maxf(8.0, _half_height(e))
+			var half := maxf(8.0, _half_size(e))
 			draw_rect(Rect2(p - Vector2(half, half) * s, Vector2(half, half) * 2 * s), Color.WHITE, false, 1.0)
-			if _half_height(e) > 0.0:  # an own type: show its hit size
+			if _half_size(e) > 0.0:  # an own type: show its hit size
 				draw_arc(p, float(art.enemy_types[e["type"]]["radius"]) * s, 0, TAU, 32, Color("ffd166"), 1.0)
 	if _drag == Drag.BOX:
 		var box := Rect2(_box_from, Vector2.ZERO).expand(_box_to)

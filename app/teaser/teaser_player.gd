@@ -65,6 +65,7 @@ func _load() -> void:
 	runtime.finished.connect(_on_finished)
 	runtime.lifecycle_changed.connect(_on_lifecycle)
 	_view.texture = runtime.get_screen_texture()
+	_layout()
 	best = _load_best()
 	_show_title()
 
@@ -227,7 +228,7 @@ func _label(font_size: int, color: Color) -> Label:
 
 ## Biggest whole-number scale that fits, centred. A side panel shows in wide windows.
 func _layout() -> void:
-	var field := Vector2(ArcadeFormat.FIELD_WIDTH, ArcadeFormat.FIELD_HEIGHT)
+	var field := runtime.frame.screen_size() if runtime else ScrollFrame.FIELD
 	var scale := maxf(1.0, floorf(minf(size.x / field.x, size.y / field.y)))
 	if size.x < field.x or size.y < field.y:
 		scale = minf(size.x / field.x, size.y / field.y)
