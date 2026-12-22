@@ -45,6 +45,7 @@ var _undo: Array = []
 var _redo: Array = []
 var _js_import_callback  # JavaScriptObject, kept alive while the browser file picker is open
 var _js_midi_callback  # the same, for the MIDI file picker
+var _help: SongHelp
 var _midi_dialog: ConfirmationDialog
 var _midi_file: MidiFile
 var _midi_name := ""
@@ -829,7 +830,18 @@ func _build_top_bar() -> Control:
 	row.add_child(_button("Export file", _export, "Download this song as a .gwsong file to share"))
 	row.add_child(_button("Import file", _import, "Open a .gwsong file someone shared"))
 	row.add_child(_button("Import MIDI…", _import_midi, "Put one track of a .mid file into a channel of this song"))
+	row.add_child(VSeparator.new())
+	row.add_child(_button("Help", _show_help, "What the effects do, how to read their numbers, and all keys"))
 	return bar
+
+
+## Opens the help. With the cursor on an effect, it explains that one.
+func _show_help() -> void:
+	var cell: Array = _grid.cells()[_grid.cursor_row][_grid.cursor_ch]
+	if _grid.cursor_field == 2 and cell[2] != "":
+		_help.open_effect(cell[2], cell[3])
+	else:
+		_help.open()
 
 
 func _build_transport_bar() -> Control:
@@ -964,7 +976,7 @@ func _build_right_panel() -> Control:
 	_problems.custom_minimum_size.y = 40
 	panel.add_child(_problems)
 	var keys := Label.new()
-	keys.text = "Z–M, Q–P: notes · 1: note off\n0–F: instrument / effect digits\nEffects: 0xy arp · 1xx/2xx slide\n4xy vibrato · Cxx volume (40 = full)\nDel: clear · Ctrl+Up/Down: octave\nSpace: play / stop · click header: mute"
+	keys.text = "Z–M, Q–P: notes · 1: note off\n0–F: instrument / effect digits\nEffects: 0xy arp · 1xx/2xx slide\n4xy vibrato · Cxx volume (40 = full)\nDel: clear · Ctrl+Up/Down: octave\nSpace: play / stop · click header: mute\nMore under Help at the top"
 	keys.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
 	keys.add_theme_font_size_override("font_size", 12)
 	panel.add_child(keys)
@@ -995,6 +1007,9 @@ func _build_dialogs() -> void:
 	_midi_dialog.ok_button_text = "Import"
 	_midi_dialog.confirmed.connect(_apply_midi)
 	add_child(_midi_dialog)
+	_help = SongHelp.new(func(): return song)
+	_help.about_to_play.connect(_stop)
+	add_child(_help)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:

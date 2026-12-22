@@ -26,6 +26,7 @@ var _play_button: Button
 var _list: Tree
 var _sliders := {}
 var _values := {}
+var _help: SoundHelp
 var _confirm: ConfirmationDialog
 var _file_dialog: FileDialog
 var _undo: Array = []
@@ -339,6 +340,8 @@ func _build_ui() -> void:
 	_status = Label.new()
 	status_bar.add_child(_margin(_status, 4))
 	root.add_child(status_bar)
+	_help = SoundHelp.new()
+	add_child(_help)
 	_confirm = ConfirmationDialog.new()
 	_confirm.title = "Unsaved changes"
 	_confirm.dialog_text = "This sound has unsaved changes. Discard them?"
@@ -365,6 +368,8 @@ func _build_top_bar() -> Control:
 	row.add_child(_button("Export file", _export, "Download this sound as a .gwsound file to share"))
 	row.add_child(_button("Export WAV", _export_wav, "Download it as an ordinary audio file"))
 	row.add_child(_button("Import file", _import, "Open a .gwsound file someone shared"))
+	row.add_child(VSeparator.new())
+	row.add_child(_button("Help", func(): _help.open(), "What every slider does, and how to make common sounds"))
 	return bar
 
 
