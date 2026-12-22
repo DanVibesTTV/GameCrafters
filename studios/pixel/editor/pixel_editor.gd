@@ -119,6 +119,10 @@ func _refresh_title() -> void:
 	_title_label.text = "%s  ·  %s%s" % [STUDIO_NAME, sprite["title"], "  *" if dirty else ""]
 
 
+func has_unsaved() -> bool:
+	return dirty
+
+
 func _set_status(text: String) -> void:
 	_status.text = text
 

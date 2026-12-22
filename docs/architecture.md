@@ -13,13 +13,15 @@ framework/            shared by every studio, no genre code
   audio/              SongFormat, TrackerSynth, LiveTrackerPlayer (editor), SongRenderer +
                       MusicPlayer (games), BuiltinSongs, SongLibrary; SoundFormat, SoundRenderer,
                       SoundPlayer (games), SoundPreview (editors), BuiltinSounds, SoundLibrary
+  storage/            WebStorage (what the browser build has to know about saving)
   sprites/            SpriteFormat, SpriteLibrary, SpritePalettes, SpriteSet (draws a game's sprites)
 studios/arcade/       the arcade studio (space shooter for now)
   arcade_format.gd    definition schema, validation, migrations
   blocks/             shooter block set (events, conditions, actions, enemy catalog)
   runtime/            ShooterSim (logic), ShooterView (presentation), GameArt (built-in art
                       or the game's sprites), ShooterSounds, ShooterRuntime
-  editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SoundPanel, SpritePanel
+  editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SoundPanel, SpritePanel,
+                      WelcomeDialog, GuidedStart
 studios/tracker/      TrackerStudio
   editor/             TrackerStudio (Songs and Sounds pages), TrackerEditor, PatternGrid,
                       SoundEditor, SoundView

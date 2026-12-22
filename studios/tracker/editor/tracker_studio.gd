@@ -41,6 +41,10 @@ func show_page(index: int) -> void:
 		_tabs.current_tab = index
 
 
+func has_unsaved() -> bool:
+	return songs.dirty or sounds.dirty
+
+
 ## The host calls this when another studio is shown.
 func stop_audio() -> void:
 	songs.stop_audio()

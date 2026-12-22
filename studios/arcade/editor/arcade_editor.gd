@@ -7,6 +7,10 @@ extends Control
 ## same [ShooterRuntime] a standalone export or a café cabinet uses.
 
 const DESIGNS_DIR := "user://designs"
+## Unsaved changes, written a moment after each edit, so a closed or reloaded
+## page loses nothing. Empty once the design is saved or discarded.
+const DRAFT_FILE := "user://drafts/arcade.gwgame"
+const DRAFT_DELAY_MS := 1500
 const TOOLS := ["select", "player", "grunt", "zigzag", "diver", "tank", "boss", "steel", "brick", "spikes", "erase"]
 const TOOL_TIPS := {
 	"steel": "Stops the ship and shots. The ship is crushed if a block pins it to the edge of the screen behind it. Drag to paint.",
@@ -16,7 +20,7 @@ const TOOL_TIPS := {
 const TOOL_LABELS := {"select": "Select / move", "player": "Player ship", "erase": "Erase"}
 
 var document: Dictionary
-var dirty := false
+var dirty := false: set = _set_dirty
 
 var _title_label: Label
 var _status: Label
@@ -35,6 +39,7 @@ var _playtest_screen: TextureRect
 var _playtest_info: Label
 var _playtest_log: ItemList
 var _playtest_button: Button
+var _save_button: Button
 var _rules_box: VBoxContainer
 var _problems: Label
 var _settings := {}
@@ -62,13 +67,31 @@ var _sound_panel: SoundPanel
 var _sprite_panel: SpritePanel
 var _select_button: Button
 var _hitpoints_grid: GridContainer
+var _guide: GuidedStart
+var _welcome: WelcomeDialog
+var _starting := false  # the starter level must not clear the last draft
+var _draft_due := 0  # when to write the draft, in ticks; 0 = nothing to write
 var _js_import_callback  # JavaScriptObject, kept alive while the browser file picker is open
 
 
 func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(DESIGNS_DIR)
 	_build_ui()
+	_starting = true
 	_new_document()
+	_starting = false
+
+
+## The app calls this once at the start: back to unsaved changes or the last
+## saved design, or the welcome dialog for a new player.
+func start_session() -> void:
+	if _restore_draft():
+		return
+	var latest := _latest_design()
+	if latest != "":
+		_open_path(latest)
+	else:
+		_welcome.popup_centered()
 
 
 # --- Document -------------------------------------------------------------------
@@ -123,6 +146,7 @@ func _new_document(scroll: String = ScrollFrame.UP) -> void:
 
 
 func _load_into_ui(status: String) -> void:
+	_guide.stop()
 	_stop_playtest()
 	_apply_scroll_direction()
 	_canvas.set_definition(document["definition"], document.get("assets", {}))
@@ -219,6 +243,7 @@ func _design_path(game_id: String) -> String:
 
 
 func _save() -> void:
+	WebStorage.storing()
 	var path := _design_path(document["manifest"]["game_id"])
 	var err := GamePackage.write_file(path, document)
 	if err != OK:
@@ -226,7 +251,63 @@ func _save() -> void:
 		return
 	dirty = false
 	_refresh_title()
-	_set_status("Saved \"%s\" in your browser/user storage." % document["manifest"]["title"])
+	var problem := WebStorage.problem()
+	_set_status("Saved \"%s\"%s." % [document["manifest"]["title"], " in this browser" if OS.has_feature("web") else ""] if problem == "" else problem)
+
+
+# --- Drafts of unsaved changes ------------------------------------------------------
+
+func _set_dirty(value: bool) -> void:
+	dirty = value
+	if value:
+		_draft_due = Time.get_ticks_msec() + DRAFT_DELAY_MS
+		return
+	_draft_due = 0
+	if not _starting and has_draft():
+		# Emptied, not removed: a browser stores the folder in the background and
+		# fails when a file vanishes meanwhile.
+		FileAccess.open(DRAFT_FILE, FileAccess.WRITE)
+
+
+static func has_draft() -> bool:
+	return FileAccess.file_exists(DRAFT_FILE) and FileAccess.get_size(DRAFT_FILE) > 0
+
+
+func _write_draft() -> void:
+	_draft_due = 0
+	WebStorage.storing()
+	DirAccess.make_dir_recursive_absolute(DRAFT_FILE.get_base_dir())
+	if GamePackage.write_file(DRAFT_FILE, document) != OK:
+		_set_status("Could not keep a draft of your changes. Use Save or Export file.")
+
+
+func _restore_draft() -> bool:
+	if not has_draft():
+		return false
+	var errors := PackedStringArray()
+	var doc := GamePackage.read_file(DRAFT_FILE, errors)
+	if not _open_document(doc, errors, "your unsaved changes"):
+		return false
+	dirty = true
+	_write_draft()
+	_refresh_title()
+	_set_status("Brought back your unsaved changes to \"%s\"." % document["manifest"]["title"])
+	return true
+
+
+## True while closing the page would lose changes.
+func has_unsaved() -> bool:
+	return dirty and (_draft_due > 0 or WebStorage.problem() != "")
+
+
+## The design saved last, or "".
+func _latest_design() -> String:
+	var latest := ""
+	for f in DirAccess.get_files_at(DESIGNS_DIR):
+		var path := DESIGNS_DIR.path_join(f)
+		if f.get_extension() == GamePackage.EXTENSION and (latest == "" or FileAccess.get_modified_time(path) > FileAccess.get_modified_time(latest)):
+			latest = path
+	return latest
 
 
 func _show_open_dialog() -> void:
@@ -245,6 +326,9 @@ func _show_open_dialog() -> void:
 	if _open_list.item_count == 0:
 		_open_list.add_item("No saved designs yet.")
 		_open_list.set_item_disabled(0, true)
+	for example: Dictionary in WelcomeDialog.EXAMPLES:
+		_open_list.add_item("%s   (example, opens a copy)" % example["title"])
+		_open_list.set_item_metadata(_open_list.item_count - 1, example)
 	_open_dialog.popup_centered(Vector2i(520, 360))
 
 
@@ -253,7 +337,11 @@ func _open_selected() -> void:
 	if sel.is_empty() or _open_list.get_item_metadata(sel[0]) == null:
 		return
 	_open_dialog.hide()
-	_ask_discard(func(): _open_path(_open_list.get_item_metadata(sel[0])))
+	var picked = _open_list.get_item_metadata(sel[0])
+	if typeof(picked) == TYPE_DICTIONARY:
+		_ask_discard(_open_example.bind(picked))
+	else:
+		_ask_discard(_open_path.bind(picked))
 
 
 func _open_path(path: String) -> void:
@@ -264,20 +352,44 @@ func _open_path(path: String) -> void:
 
 func _open_bytes(bytes: PackedByteArray, name: String) -> void:
 	var errors := PackedStringArray()
-	var doc := GamePackage.from_bytes(bytes, errors)
-	_open_document(doc, errors, name)
+	_open_imported(GamePackage.from_bytes(bytes, errors), errors, name)
 
 
-func _open_document(doc: Dictionary, errors: PackedStringArray, name: String = "") -> void:
+## Opens a file from outside. If this design is saved here already, the file
+## opens as a copy, so saving it never replaces the player's own version.
+func _open_imported(doc: Dictionary, errors: PackedStringArray, name: String) -> void:
+	if not _open_document(doc, errors, name):
+		return
+	var manifest: Dictionary = document["manifest"]
+	if FileAccess.file_exists(_design_path(manifest["game_id"])):
+		document = GamePackage.make_copy(document, String(manifest["title"]).left(29) + " (imported)")
+		_load_into_ui("You already have this design, so the file opened as a copy: \"%s\"." % document["manifest"]["title"])
+	# Nothing of an imported file is stored here yet.
+	dirty = true
+	_refresh_title()
+
+
+## Example games open as the player's own copy.
+func _open_example(example: Dictionary) -> void:
+	var errors := PackedStringArray()
+	var doc := GamePackage.read_file(example["path"], errors)
+	if errors.is_empty():
+		doc = GamePackage.make_copy(doc, "My " + example["title"])
+	if _open_document(doc, errors, example["title"]):
+		_set_status("This is your own copy of %s. Press Playtest to play it, then change anything you like." % example["title"])
+
+
+## Returns true if the design is open now.
+func _open_document(doc: Dictionary, errors: PackedStringArray, name: String = "") -> bool:
 	if not errors.is_empty():
 		_set_status("Could not open %s: %s" % [name, " ".join(errors)])
-		return
+		return false
 	var result := ArcadeFormat.prepare(doc)
 	# A design that upgraded fine but has rule problems still opens, so the
 	# player can fix it; the problems panel lists them. Anything else is refused.
 	if not result.ok() and not _is_editable(result.document):
 		_set_status("Could not open: %s" % " ".join(result.errors))
-		return
+		return false
 	document = result.document
 	var status := "Opened \"%s\"." % document["manifest"]["title"]
 	if result.was_migrated():
@@ -285,6 +397,7 @@ func _open_document(doc: Dictionary, errors: PackedStringArray, name: String = "
 	_load_into_ui(status)
 	dirty = result.was_migrated()
 	_refresh_title()
+	return true
 
 
 static func _is_editable(doc: Dictionary) -> bool:
@@ -344,7 +457,9 @@ func _on_file_dialog_file(path: String) -> void:
 		f.close()
 		_set_status("Exported to %s." % path)
 	else:
-		_ask_discard(func(): _open_path(path))
+		_ask_discard(func():
+			var errors := PackedStringArray()
+			_open_imported(GamePackage.read_file(path, errors), errors, path.get_file()))
 
 
 ## Browser file picker: itch.io cannot host player files, so designs travel as
@@ -458,6 +573,8 @@ func _stop_playtest() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _draft_due > 0 and Time.get_ticks_msec() >= _draft_due:
+		_write_draft()
 	if _runtime and _runtime.sim:
 		var sim := _runtime.sim
 		_playtest_info.text = "State: %s\nScore: %d\nLives: %d\nMultiplier: x%s\nLevel: %d / %d\nEnemies on screen: %d\nTime: %ds" % [
@@ -855,8 +972,15 @@ func _build_ui() -> void:
 	left_scroll.add_child(_margin(_build_left_panel(), 8))
 	body.add_child(left_scroll)
 	_center = MarginContainer.new()
-	_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.add_child(_center)
+	_center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var middle := VBoxContainer.new()
+	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	middle.add_theme_constant_override("separation", 0)
+	body.add_child(middle)
+	_guide = GuidedStart.new()
+	_guide.finished.connect(func(): _set_status("That's all you need to build games. Open Comet Crown or Static Hive (Open…) to see how a bigger one is made."))
+	middle.add_child(_guide)
+	middle.add_child(_center)
 	_editor_area = BoxContainer.new()
 	_center.add_child(_editor_area)
 	_canvas = LevelCanvas.new()
@@ -887,6 +1011,7 @@ func _build_ui() -> void:
 	_status.text = ""
 	status_bar.add_child(_margin(_status, 4))
 	root.add_child(status_bar)
+	add_child(_guide.marker)
 	_build_dialogs()
 
 
@@ -900,7 +1025,8 @@ func _build_top_bar() -> Control:
 	row.add_child(_title_label)
 	row.add_child(_button("New", func(): _ask_discard(_show_new_dialog), "Start a new design, scrolling up or sideways"))
 	row.add_child(_button("Open…", _show_open_dialog, "Open a saved design"))
-	row.add_child(_button("Save", _save, "Save this design (Ctrl+S)"))
+	_save_button = _button("Save", _save, "Save this design (Ctrl+S)")
+	row.add_child(_save_button)
 	row.add_child(VSeparator.new())
 	row.add_child(_button("Export file", _export, "Download this design as a .gwgame file to share"))
 	row.add_child(_button("Import file", _import, "Open a .gwgame file someone shared"))
@@ -908,6 +1034,8 @@ func _build_top_bar() -> Control:
 	_playtest_button = _button("Playtest (F5)", _toggle_playtest, "Play the game right here (F5)")
 	_playtest_button.custom_minimum_size.x = 140
 	row.add_child(_playtest_button)
+	row.add_child(VSeparator.new())
+	row.add_child(_button("Help", func(): _welcome.popup_centered(), "Guided start and example games"))
 	return bar
 
 
@@ -1140,8 +1268,62 @@ static func _direction_picture(sideways: bool) -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
+## The guided start works on the starter level: play it, add an enemy, change a
+## rule, play again, save.
+func start_guide() -> void:
+	_new_document()
+	var def: Dictionary = document["definition"]
+	var before := {}
+	_guide.start([
+		{"text": "This is a small finished level. Press \"Playtest\" to play it.",
+			"target": func(): return _playtest_button,
+			"done": func(): return _runtime != null},
+		{"text": "Fly with the arrow keys or WASD and hold Space to fire. Seen enough? Press \"Stop playtest\".",
+			"target": func(): return _playtest_button,
+			"done": func(): return _runtime == null},
+		{"text": "Now make it yours. Pick an enemy on the left, for example the Diver.",
+			"target": func(): return _tool_buttons["diver"],
+			"done": func(): return _canvas.art.enemy_types.has(_canvas.tool)},
+		{"text": "Click on the map, above the blue line, to place it. Enemies higher up arrive later. Place a few!",
+			"enter": func():
+				before["enemies"] = def["enemies"].size()
+				_canvas.view_bottom = minf(160.0, _canvas.max_view_bottom())
+				_canvas.queue_redraw()
+				_sync_scroll(),
+			"target": func(): return _canvas,
+			"done": func(): return def["enemies"].size() >= before["enemies"] + 3},
+		{"text": "Rules make your game work. Rule 1 gives points for a Grunt. Change how many!",
+			"enter": func():
+				_use_select_tool()
+				before["rule"] = JSON.stringify(def["rules"].slice(0, 1)),
+			"target": func(): return _first_rule_row(),
+			"done": func(): return JSON.stringify(def["rules"].slice(0, 1)) != before["rule"]},
+		{"text": "Playtest again to meet your enemies and see the new score. Press \"Stop playtest\" when you're done.",
+			"enter": func(): before["played"] = false,
+			"target": func(): return _playtest_button,
+			"done": func():
+				before["played"] = before["played"] or _runtime != null
+				return before["played"] and _runtime == null},
+		{"text": "Name your game under \"Game\" on the left if you like, then press \"Save\" to keep it.",
+			"target": func(): return _save_button,
+			"done": func(): return not dirty},
+	])
+
+
+func _first_rule_row() -> Control:
+	for row in _rules_box.get_children():
+		if not row.is_queued_for_deletion():
+			return row
+	return null
+
+
 func _build_dialogs() -> void:
 	_build_new_dialog()
+	_welcome = WelcomeDialog.new()
+	_welcome.guide_picked.connect(func(): _ask_discard(start_guide))
+	_welcome.example_picked.connect(func(example): _ask_discard(_open_example.bind(example)))
+	_welcome.new_picked.connect(func(): _ask_discard(_show_new_dialog))
+	add_child(_welcome)
 	_open_dialog = AcceptDialog.new()
 	_open_dialog.title = "Open design"
 	_open_dialog.ok_button_text = "Open"
@@ -1178,6 +1360,8 @@ func studio_hidden() -> void:
 	_stop_playtest()
 	_music_panel.stop_preview()
 	_sound_panel.stop_preview()
+	if _draft_due > 0:  # a hidden studio does not process
+		_write_draft()
 
 
 func _unhandled_key_input(event: InputEvent) -> void:

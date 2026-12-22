@@ -61,11 +61,19 @@ static func validate_manifest(manifest: Dictionary) -> PackedStringArray:
 	return errors
 
 
+## The same game as a design of its own: saving it never touches the original.
+static func make_copy(document: Dictionary, title: String) -> Dictionary:
+	var copy := document.duplicate(true)
+	copy["manifest"]["game_id"] = _new_game_id()
+	copy["manifest"]["title"] = title
+	return copy
+
+
 ## Serializes a document to package bytes (a zip archive).
 static func to_bytes(document: Dictionary) -> PackedByteArray:
 	var manifest: Dictionary = document.get("manifest", {}).duplicate()
 	manifest["format_version"] = document.get("format_version", 0)
-	var path := "user://.package_tmp.%s" % EXTENSION
+	var path := _temp_path("package_tmp")
 	var zip := ZIPPacker.new()
 	if zip.open(path) != OK:
 		push_error("GamePackage: cannot write temporary package.")
@@ -85,7 +93,7 @@ static func to_bytes(document: Dictionary) -> PackedByteArray:
 
 ## Parses package bytes into an (unmigrated) document. Errors go to [param errors].
 static func from_bytes(bytes: PackedByteArray, errors: PackedStringArray) -> Dictionary:
-	var path := "user://.package_tmp_read.%s" % EXTENSION
+	var path := _temp_path("package_tmp_read")
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		errors.append("Cannot read the package.")
@@ -95,6 +103,12 @@ static func from_bytes(bytes: PackedByteArray, errors: PackedStringArray) -> Dic
 	var doc := read_file(path, errors)
 	DirAccess.remove_absolute(path)
 	return doc
+
+
+## Zip archives need a file to work on. It stays out of user://: a browser stores
+## that folder in the background, and fails when a file vanishes meanwhile.
+static func _temp_path(name: String) -> String:
+	return OS.get_temp_dir().path_join("gamecrafters_%d_%s.%s" % [OS.get_process_id(), name, EXTENSION])
 
 
 static func write_file(path: String, document: Dictionary) -> Error:

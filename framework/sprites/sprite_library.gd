@@ -35,6 +35,7 @@ static func saved_path(sprite_id: String) -> String:
 
 
 static func save(sprite: Dictionary) -> Error:
+	WebStorage.storing()
 	DirAccess.make_dir_recursive_absolute(SPRITES_DIR)
 	return write_file(saved_path(sprite["sprite_id"]), sprite)
 
