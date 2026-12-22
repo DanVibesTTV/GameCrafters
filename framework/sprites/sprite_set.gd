@@ -4,8 +4,11 @@ extends RefCounted
 ## ("assets": {"sprites": {id: sprite}}); broken sprites are left out, and the
 ## caller falls back to its built-in art.
 
-## sprite id -> {images, textures, fps, art: Rect2 around everything drawn, color}
+## sprite id -> {images, fps, art: Rect2 around everything drawn when idle, color,
+## states: {state: {textures, art}}}
 var _sprites := {}
+## Turned pictures made so far: [id, state, frame, eighth] -> texture.
+var _turned := {}
 
 
 func _init(assets: Dictionary = {}) -> void:
@@ -21,11 +24,17 @@ func _init(assets: Dictionary = {}) -> void:
 		var images := SpriteFormat.images(result.document)
 		_sprites[id] = {
 			"images": images,
-			"textures": images.map(func(img): return ImageTexture.create_from_image(img)),
 			"fps": int(result.document["fps"]),
 			"art": Rect2(SpriteFormat.art_rect(images)),
 			"color": _main_color(images[0]),
+			"states": {SpriteFormat.IDLE: _look(images)},
 		}
+		for state in result.document["states"]:
+			_sprites[id]["states"][state] = _look(SpriteFormat.images(result.document, state))
+
+
+static func _look(images: Array[Image]) -> Dictionary:
+	return {"images": images, "textures": images.map(func(img): return ImageTexture.create_from_image(img)), "art": Rect2(SpriteFormat.art_rect(images))}
 
 
 func has(id: String) -> bool:
@@ -36,10 +45,15 @@ func frame_count(id: String) -> int:
 	return _sprites[id]["images"].size()
 
 
+## The optional states this sprite has.
+func states(id: String) -> Array:
+	return _sprites[id]["states"].keys().slice(1)
+
+
 ## Which frame shows at [param tick] (60 per second).
-func frame_at(id: String, tick: int) -> int:
+func frame_at(id: String, tick: int, state: String = SpriteFormat.IDLE) -> int:
 	var s: Dictionary = _sprites[id]
-	return tick * int(s["fps"]) / 60 % s["images"].size()
+	return tick * int(s["fps"]) / 60 % s["states"][state]["images"].size()
 
 
 func image(id: String, frame: int = 0) -> Image:
@@ -52,12 +66,47 @@ func color(id: String) -> Color:
 
 
 ## Draws the sprite with the middle of its art on [param center], so where it
-## sits on its canvas does not matter.
-func draw(canvas: CanvasItem, id: String, center: Vector2, scale: float = 1.0, tint: Color = Color.WHITE, tick: int = 0) -> void:
+## sits on its canvas does not matter. Other states keep their place on the canvas
+## next to the idle art, so a sprite does not jump when its state changes.
+## [param eighth]: turned clockwise by this many eighths of a full turn.
+func draw(canvas: CanvasItem, id: String, center: Vector2, scale: float = 1.0, tint: Color = Color.WHITE, tick: int = 0, state: String = SpriteFormat.IDLE, eighth: int = 0) -> void:
 	var s: Dictionary = _sprites[id]
-	var art: Rect2 = s["art"]
-	var at := (center - art.size * scale / 2.0).floor()
-	canvas.draw_texture_rect_region(s["textures"][frame_at(id, tick)], Rect2(at, art.size * scale), art, tint)
+	if not s["states"].has(state):
+		state = SpriteFormat.IDLE
+	var frame := frame_at(id, tick, state)
+	if eighth != 0:
+		var turned := _turned_texture(id, state, frame, eighth)
+		var size := turned.get_size() * scale
+		canvas.draw_texture_rect(turned, Rect2((center - size / 2.0).floor(), size), false, tint)
+		return
+	var idle: Rect2 = s["art"]
+	var art: Rect2 = s["states"][state]["art"]
+	var at := (center - idle.size * scale / 2.0).floor() + (art.position - idle.position) * scale
+	canvas.draw_texture_rect_region(s["states"][state]["textures"][frame], Rect2(at, art.size * scale), art, tint)
+
+
+## The frame turned around the middle of the idle art, on a canvas that fits it
+## in every direction. Pixels stay whole pixels.
+func _turned_texture(id: String, state: String, frame: int, eighth: int) -> Texture2D:
+	var key := [id, state, frame, eighth]
+	if not _turned.has(key):
+		var middle: Vector2 = _sprites[id]["art"].get_center()
+		var look: Dictionary = _sprites[id]["states"][state]
+		var from: Image = look["images"][frame]
+		var reach := 0.0
+		for corner in [Vector2.ZERO, Vector2(1, 0), Vector2(0, 1), Vector2.ONE]:
+			reach = maxf(reach, middle.distance_to(look["art"].position + look["art"].size * corner))
+		var side := ceili(reach) * 2
+		var out := SpriteFormat.new_image(side, side)
+		var turn := Transform2D(-eighth * TAU / 8.0, Vector2.ZERO)
+		for y in side:
+			for x in side:
+				# The tiny shift settles which pixel is meant on the line between two.
+				var at := Vector2i((middle + turn * Vector2(x + 0.5 - side / 2.0, y + 0.5 - side / 2.0) + Vector2(0.01, 0.01)).floor())
+				if at.x >= 0 and at.y >= 0 and at.x < from.get_width() and at.y < from.get_height():
+					out.set_pixel(x, y, from.get_pixelv(at))
+		_turned[key] = ImageTexture.create_from_image(out)
+	return _turned[key]
 
 
 ## A square picture of the sprite for buttons and lists.

@@ -92,7 +92,7 @@ func refresh() -> void:
 		if ScrollFrame.is_sideways(document["definition"]):
 			_info.text += " Sprites show as drawn: in a side-scroller, draw the ship facing right and enemies facing left."
 		elif ScrollFrame.is_still(document["definition"]):
-			_info.text += " Sprites show as drawn and do not turn. A dot shows where the ship aims."
+			_info.text += " Sprites show as drawn. With \"Turns\" they face where they aim or go: draw those facing up."
 	_rebuild_rows()
 
 
@@ -255,6 +255,8 @@ func _rebuild_rows() -> void:
 	var ship: String = def["player"].get("sprite", "")
 	if ship != "":
 		_rows.add_child(_single_row("Player ship", ship, art, clear_player, "Use the built-in ship again"))
+		if ScrollFrame.is_still(def):
+			_rows.add_child(_turns_check(def["player"], "Turns to where it aims"))
 	var tile: String = GameBackground.settings_of(def)["sprite"]
 	if tile != "":
 		_rows.add_child(_single_row("Background", tile, art, clear_background, "Use the built-in background again"))
@@ -271,6 +273,18 @@ func _rebuild_rows() -> void:
 	for kind in ["enemy_types", "block_types"]:
 		for t in def[kind]:
 			_rows.add_child(_type_row(kind, t, art))
+
+
+func _turns_check(settings: Dictionary, text: String) -> CheckBox:
+	var c := CheckBox.new()
+	c.text = text
+	c.tooltip_text = "The sprite turns in eight directions. Draw it facing up."
+	c.focus_mode = Control.FOCUS_NONE
+	c.button_pressed = settings.get("turns", false)
+	c.toggled.connect(func(on):
+		settings["turns"] = on
+		changed.emit())
+	return c
 
 
 ## A role that only one sprite can have.
@@ -331,6 +345,8 @@ func _type_row(kind: String, type: Dictionary, art: GameArt) -> Control:
 			type["radius"] = int(v)
 			changed.emit())
 		settings.add_child(spin)
+		if ScrollFrame.is_still(document["definition"]):
+			box.add_child(_turns_check(type, "Turns to where it goes"))
 	return box
 
 

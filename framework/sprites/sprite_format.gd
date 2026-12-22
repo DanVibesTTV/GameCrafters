@@ -12,15 +12,21 @@ extends RefCounted
 ##
 ## Version history:
 ##   1  First version: up to 4 frames of up to 64 x 64 pixels.
+##   2  "states": optional extra frames for moving and turning (STATES).
+##      Older sprites have none and look as before.
 ##
 ## Document:
-##   { "format": "gamecrafters.sprite", "format_version": 1, "type": "sprite",
+##   { "format": "gamecrafters.sprite", "format_version": 2, "type": "sprite",
 ##     "sprite_id", "title", "author", "tags": [text], "source": "pixelstudio",
 ##     "version": 1,                 # goes up with every save
 ##     "width": 16, "height": 16,
 ##     "fps": 6,                     # animation speed, when there are several frames
 ##     "palette": "",                # SpritePalettes id the artist draws with, "" = any color
-##     "frames": [ base64 text ] }   # raw RGBA8 pixels, top row first
+##     "frames": [ base64 text ],    # raw RGBA8 pixels, top row first
+##     "states": { "left": [ base64 text ] } }   # the same for other states
+##
+## "frames" is the idle state, which every sprite has. A state that a sprite does
+## not have shows the idle frames.
 ##
 ## Frames are raw pixels instead of PNG, so a shared file never reaches an
 ## image decoder and its exact size is checked before it is used.
@@ -28,7 +34,10 @@ extends RefCounted
 ## "title" and "tags" are plain text, where an upload check can read them.
 
 const FORMAT_ID := "gamecrafters.sprite"
-const CURRENT_VERSION := 1
+const CURRENT_VERSION := 2
+const IDLE := "idle"
+## The optional states, as seen from the picture's front.
+const STATES := {"forward": "Forward", "back": "Back", "left": "Left", "right": "Right", "turn": "Turning"}
 const EXTENSION := "gwsprite"
 
 const MAX_SIZE := 64
@@ -42,7 +51,12 @@ const MAX_ID := 64
 
 
 static func migrations() -> Dictionary:
-	return {}
+	return {1: _migrate_v1_to_v2}
+
+
+static func _migrate_v1_to_v2(doc: Dictionary) -> Dictionary:
+	doc["states"] = {}
+	return doc
 
 
 static func new_sprite(title: String = "Untitled sprite", width: int = 16, height: int = 16) -> Dictionary:
@@ -61,6 +75,7 @@ static func new_sprite(title: String = "Untitled sprite", width: int = 16, heigh
 		"fps": 6,
 		"palette": "",
 		"frames": [],
+		"states": {},
 	}
 	set_images(sprite, [new_image(width, height)])
 	return sprite
@@ -76,10 +91,11 @@ static func new_image(width: int, height: int) -> Image:
 	return Image.create(width, height, false, Image.FORMAT_RGBA8)
 
 
-## The sprite's frames as images. Expects a valid sprite.
-static func images(sprite: Dictionary) -> Array[Image]:
+## The frames of one of the sprite's states as images. Expects a valid sprite
+## that has this state.
+static func images(sprite: Dictionary, state: String = IDLE) -> Array[Image]:
 	var out: Array[Image] = []
-	for f in sprite["frames"]:
+	for f in sprite["frames"] if state == IDLE else sprite["states"][state]:
 		out.append(Image.create_from_data(int(sprite["width"]), int(sprite["height"]), false, Image.FORMAT_RGBA8, Marshalls.base64_to_raw(f)))
 	return out
 
@@ -88,7 +104,16 @@ static func images(sprite: Dictionary) -> Array[Image]:
 static func set_images(sprite: Dictionary, frames: Array) -> void:
 	sprite["width"] = frames[0].get_width()
 	sprite["height"] = frames[0].get_height()
-	sprite["frames"] = frames.map(func(img): return Marshalls.raw_to_base64(img.get_data()))
+	sprite["frames"] = _to_text(frames)
+
+
+## Stores the frames of an optional state. They have the size of the idle ones.
+static func set_state_images(sprite: Dictionary, state: String, frames: Array) -> void:
+	sprite.get_or_add("states", {})[state] = _to_text(frames)
+
+
+static func _to_text(frames: Array) -> Array:
+	return frames.map(func(img): return Marshalls.raw_to_base64(img.get_data()))
 
 
 ## The smallest box around everything drawn, over all frames.
@@ -139,11 +164,25 @@ static func validate(sprite: Dictionary) -> PackedStringArray:
 	var byte_count := int(sprite["width"]) * int(sprite["height"]) * 4
 	var text_length := ceili(byte_count / 3.0) * 4
 	for i in frames.size():
-		if typeof(frames[i]) != TYPE_STRING or frames[i].length() != text_length or Marshalls.base64_to_raw(frames[i]).size() != byte_count:
+		if not _is_frame(frames[i], text_length, byte_count):
 			errors.append("Frame %d is broken." % (i + 1))
+	var states = sprite.get("states")
+	if typeof(states) != TYPE_DICTIONARY or not states.keys().all(func(s): return STATES.has(s)):
+		errors.append("The sprite's states are broken.")
+		return errors
+	for s in states:
+		if typeof(states[s]) != TYPE_ARRAY or states[s].is_empty() or states[s].size() > MAX_FRAMES \
+				or not states[s].all(func(f): return _is_frame(f, text_length, byte_count)):
+			errors.append("The frames of \"%s\" are broken." % STATES[s])
+		elif errors.is_empty() and not art_rect(images(sprite, s)).has_area():
+			errors.append("Nothing is drawn for \"%s\" yet. Draw it, or remove this state." % STATES[s])
 	if errors.is_empty() and not art_rect(images(sprite)).has_area():
 		errors.append("Nothing is drawn yet.")
 	return errors
+
+
+static func _is_frame(text, text_length: int, byte_count: int) -> bool:
+	return typeof(text) == TYPE_STRING and text.length() == text_length and Marshalls.base64_to_raw(text).size() == byte_count
 
 
 ## Ids become file names, so only letters, digits, "-" and "_" are allowed.

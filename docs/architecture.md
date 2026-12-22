@@ -19,7 +19,7 @@ studios/arcade/       the arcade studio (scrolling shooters and Wave Survival)
   arcade_format.gd    definition schema, validation, migrations
   blocks/             shooter block set (events, conditions, actions, enemy catalog)
   runtime/            ShooterSim (logic), ArenaSim (its Wave Survival version), ShooterView (presentation), GameArt (built-in art
-                      or the game's sprites), GameBackground, ShooterSounds, ShooterRuntime
+                      or the game's sprites), GameBackground, SpriteMotion, ShooterSounds, ShooterRuntime
   editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SoundPanel, SpritePanel,
                       ArenaWavesPanel and StarterArena (Wave Survival),
                       WelcomeDialog, GuidedStart
@@ -166,6 +166,8 @@ A sprite (`SpriteFormat`) is only a picture. Its role is set in the game that us
 `ShooterBlocks.enemy_catalog(definition)` and `block_catalog(definition)` merge these with the built-in types. The sim, the validation, the level map and the rule editor all read the catalogs, so an own type works wherever a built-in one does, including "Enemy is" and "Spawn enemy". The sim never reads the pictures, so it stays pure logic.
 
 `GameArt` decides what everything looks like, for both the level map and `ShooterView`. If a sprite is missing or broken it falls back to the built-in art of `base`; `ArcadeFormat.prepare` reports the problem.
+
+`SpriteFormat` 2 adds optional states (`SpriteFormat.STATES`): `states.left` holds frames like `frames`, which is the idle state. `SpriteMotion` picks the state in `ShooterView` from how a ship or enemy moved since the last tick, so the sim knows nothing about it. "Forward" is where the picture faces: up for the ship (right in a side-scroller), towards the ship for enemies of a scrolling game, and up for enemies on a Wave Survival map. With `player.turns` or an enemy type's `turns` (Wave Survival only), `SpriteSet` turns the picture to the nearest of eight directions, and the states follow that direction.
 
 Frames are stored as raw RGBA pixels in base64 rather than PNG. A shared file therefore never reaches an image decoder, and its exact size is checked before use. Sprite ids are limited to letters, digits, "-" and "_", because they become file names.
 

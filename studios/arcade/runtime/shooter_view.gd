@@ -13,6 +13,7 @@ var sim: ShooterSim
 var art := GameArt.new()
 var frame := ScrollFrame.new()
 var _stars: Array[Vector3] = []
+var _motion := SpriteMotion.new()
 ## {pos, vel, life, color}
 var _particles: Array[Dictionary] = []
 ## {pos, text, life}
@@ -78,7 +79,30 @@ func on_event(event: GameEvent) -> void:
 			_message_life = 1 << 30
 
 
+## Finds out which state each own sprite shows now.
+func _watch_motion() -> void:
+	if sim == null:
+		return
+	# In the field's own directions, so it is the same for every scroll direction.
+	var states := art.player_states()
+	if not states.is_empty():
+		var front := sim.aim if art.player_turns() else Vector2.UP
+		_motion.watch("player", sim.player_pos, front, front.rotated(PI / 2), sim.aim.angle(), states)
+	for e in sim.enemies:
+		states = art.enemy_states(e["type"])
+		if states.is_empty():
+			continue
+		if art.enemy_turns(e["type"]):
+			var front := Vector2.from_angle(e["heading"])
+			_motion.watch(e["id"], e["pos"], front, front.rotated(PI / 2), e["heading"], states)
+		else:
+			# Enemies of a scrolling game face the ship.
+			_motion.watch(e["id"], e["pos"], Vector2.UP if frame.still else Vector2.DOWN, Vector2.RIGHT, e["heading"], states)
+	_motion.next_tick()
+
+
 func advance_effects() -> void:
+	_watch_motion()
 	for i in range(_particles.size() - 1, -1, -1):
 		var p := _particles[i]
 		p["pos"] += p["vel"] / 60.0
@@ -160,13 +184,13 @@ func _draw() -> void:
 		draw_string(_font, r.position + Vector2(2, 8), PICKUP_LETTERS.get(pk["kind"], "?"), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, c)
 	for e in sim.enemies:
 		var tint := Color(3, 3, 3) if e.get("hit", 0) > 0 and (e.get("hit", 0) % 2 == 1) else Color.WHITE
-		art.draw_enemy(self, e["type"], frame.to_screen(e["pos"]), 1.0, tint, sim.tick)
+		art.draw_enemy(self, e["type"], frame.to_screen(e["pos"]), 1.0, tint, sim.tick, _motion.state_of(e["id"]), e["heading"])
 		_draw_health(e)
 	for b in sim.enemy_bullets:
 		draw_rect(Rect2(frame.to_screen(b["pos"]) - Vector2(1, 1), Vector2(2, 2)), Color("ff8fab"))
 	if sim.player_lives > 0 and (sim.player_invulnerable == 0 or (sim.tick / 4) % 2 == 0):
 		var ship := frame.to_screen(sim.player_pos)
-		art.draw_player(self, ship, 1.0, sim.tick, sim.aim.angle())
+		art.draw_player(self, ship, 1.0, sim.tick, sim.aim.angle(), _motion.state_of("player"))
 		if frame.still:  # a dot shows exactly where the ship aims
 			draw_rect(Rect2((ship + sim.aim * 11.0 - Vector2(0.5, 0.5)).floor(), Vector2(2, 2)), Color("5fd3f3", 0.8))
 		if sim.shield:

@@ -355,3 +355,127 @@ func test_broken_own_types_do_not_open() -> void:
 	check.call(arcade._status.text.begins_with("Opened") and arcade._problems.text.contains("missing"), "one with missing sprites opens and says so")
 	arcade.queue_free()
 	await root.get_tree().process_frame
+
+
+# --- States (sprite format 2) -----------------------------------------------------------
+
+## Fills the canvas of a state with one color per frame.
+func _add_state(sprite: Dictionary, state: String, color: Color) -> void:
+	var img := SpriteFormat.new_image(int(sprite["width"]), int(sprite["height"]))
+	img.fill_rect(Rect2i(0, 4, 16, 8), color)
+	SpriteFormat.set_state_images(sprite, state, [img])
+
+
+func test_states_format() -> void:
+	var old := _sprite("Old")
+	old["format_version"] = 1
+	old.erase("states")
+	var r := SpriteFormat.prepare(old)
+	check.call(r.ok() and r.document["states"] == {} and r.document["frames"] == old["frames"], "a format 1 sprite opens without states")
+	var s := _sprite("Walker")
+	_add_state(s, "left", Color.GREEN)
+	var errors := PackedStringArray()
+	var back := SpriteLibrary.from_text(SpriteLibrary.to_text(s), errors)
+	check.call(errors.is_empty() and SpriteFormat.images(back, "left")[0].get_pixel(0, 5).is_equal_approx(Color.GREEN), "states survive saving")
+	for wrong in [[], {"fly": s["frames"]}, {"left": []}, {"left": ["x"]}, {"left": 3}, {"left": [Marshalls.raw_to_base64(SpriteFormat.new_image(16, 16).get_data())]}]:
+		s["states"] = wrong
+		check.call(not SpriteFormat.prepare(s).ok(), "refused: %s" % str(wrong).left(40))
+
+
+func test_state_from_movement() -> void:
+	var all := SpriteFormat.STATES.keys()
+	var up := Vector2.UP
+	var right := Vector2.RIGHT
+	for c in [[Vector2(0, -1), "forward"], [Vector2(0, 1), "back"], [Vector2(-1, 0), "left"], [Vector2(1, 0), "right"], [Vector2(1, -1), "right"], [Vector2.ZERO, "idle"], [Vector2(0.05, 0), "idle"]]:
+		check.call(SpriteMotion.pick(c[0], up, right, false, all) == c[1], "moving %s shows %s" % c)
+	check.call(SpriteMotion.pick(Vector2.ZERO, up, right, true, all) == "turn" and SpriteMotion.pick(Vector2(1, 0), up, right, true, all) == "right", "turning shows when it stands still")
+	check.call(SpriteMotion.pick(Vector2(1, -1), up, right, false, ["forward"]) == "forward" and SpriteMotion.pick(Vector2(1, 0), up, right, false, ["forward"]) == "idle", "missing states fall back")
+
+
+func test_states_in_games() -> void:
+	for scroll in ["up", "right", "none"]:
+		var doc := ArcadeFormat.new_document("States", scroll)
+		var ship := _sprite("Ship", 16, 8)
+		var bug := _sprite("Bug", 16, 8)
+		for state in SpriteFormat.STATES:
+			_add_state(ship, state, Color.GREEN)
+			_add_state(bug, state, Color.GREEN)
+		doc["assets"] = {"sprites": {ship["sprite_id"]: ship, bug["sprite_id"]: bug}}
+		var def: Dictionary = doc["definition"]
+		def["player"]["sprite"] = ship["sprite_id"]
+		def["enemy_types"] = [{"id": "my-enemy-1", "name": "Bug", "sprite": bug["sprite_id"], "base": "grunt", "radius": 4, "height": 8, "turns": true}]
+		if scroll == "none":
+			def["waves"][0].merge({"delay": 0, "groups": [{"type": "my-enemy-1", "count": 1}]}, true)
+		else:
+			def["enemies"] = [{"type": "my-enemy-1", "x": 60, "at": 330}]
+		var r := ArcadeFormat.prepare(doc)
+		check.call(r.ok(), "%s: the game is valid: %s" % [scroll, ", ".join(r.errors)])
+		var runtime := ShooterRuntime.new()
+		root.add_child(runtime)
+		runtime.assets = r.document["assets"]
+		runtime.load_game(r.document["definition"], GameSession.new("test", true))
+		runtime.start()
+		runtime.set_physics_process(false)
+		var shows := func(controls: Dictionary) -> String:
+			for i in 12:
+				runtime.step_once(controls)
+			return runtime.view._motion.state_of("player")
+		check.call(shows.call({}) == "idle", "%s: the ship is idle" % scroll)
+		var ahead := {"x": 1.0} if scroll == "right" else {"y": -1.0}
+		var side := {"y": 1.0} if scroll == "right" else {"x": 1.0}
+		check.call(shows.call(ahead) == "forward" and shows.call(side) == "right", "%s: it shows where it flies" % scroll)
+		for i in 60:
+			runtime.step_once({})
+		var enemies: Array = runtime.sim.enemies
+		check.call(enemies.size() == 1 and runtime.view._motion.state_of(enemies[0]["id"]) == "forward", "%s: an enemy that comes closer moves forward" % scroll)
+		await root.get_tree().process_frame
+		runtime.unload()
+		runtime.free()
+
+
+func test_turned_sprites() -> void:
+	var s := _sprite("Arrow", 16, 0)
+	var img := SpriteFormat.new_image(16, 16)
+	img.fill_rect(Rect2i(6, 2, 4, 12), Color.RED)
+	img.fill_rect(Rect2i(6, 2, 4, 2), Color.BLUE)  # its front, facing up
+	SpriteFormat.set_images(s, [img])
+	var sprites := SpriteSet.new({"sprites": {s["sprite_id"]: s}})
+	for c in [[2, Vector2(1, 0)], [4, Vector2(0, 1)], [6, Vector2(-1, 0)], [1, Vector2(1, -1).normalized()], [5, Vector2(-1, 1).normalized()]]:
+		var turned: Image = sprites._turned_texture(s["sprite_id"], "idle", 0, c[0]).get_image()
+		var middle := Vector2(turned.get_size()) / 2.0
+		check.call(turned.get_pixelv(Vector2i((middle + c[1] * 5.0).floor())) == Color.BLUE and turned.get_pixelv(Vector2i((middle - c[1] * 5.0).floor())) == Color.RED, "turned by %d eighths, its front points there" % c[0])
+	var count := 0
+	var quarter: Image = sprites._turned_texture(s["sprite_id"], "idle", 0, 2).get_image()
+	for y in quarter.get_height():
+		for x in quarter.get_width():
+			count += int(quarter.get_pixel(x, y).a > 0)
+	check.call(count == 48, "a quarter turn keeps every pixel: %d" % count)
+
+
+func test_draw_states() -> void:
+	var e := await _pixel_editor()
+	e._new_sprite()
+	_stroke(e._canvas, Vector2i(4, 4), Vector2i(11, 4))
+	check.call(e._states_box.get_child_count() == 6 and e._remove_state_button.disabled, "idle and five optional states")
+	e._show_state("left")
+	check.call(e.state == "left" and e.frames[0].get_pixel(5, 4).a == 1.0, "a new state starts as a copy")
+	_stroke(e._canvas, Vector2i(0, 9), Vector2i(0, 9))
+	check.call(e.states["idle"][0].get_pixel(0, 9).a == 0.0 and e.frames[0].get_pixel(0, 9).a == 1.0, "and is drawn on its own")
+	e._add_frame()
+	e._show_state("right")
+	e._flip_frames()
+	check.call(e.frames.size() == 2 and e.frames[0].get_pixel(15, 9).a == 1.0 and e.states["left"][0].get_pixel(15, 9).a == 0.0, "right can be a flipped left")
+	e.resize_canvas(24, 24)
+	check.call(e._validate().is_empty() and e.states["left"][1].get_size() == Vector2i(24, 24), "all states get the new size: %s" % ", ".join(e._validate()))
+	var doc := e.to_document()
+	check.call(doc["states"].keys() == ["left", "right"] and doc["states"]["left"].size() == 2, "states are saved")
+	e._remove_state()
+	check.call(e.state == "idle" and not e.states.has("right"), "a state can be removed")
+	e._undo_step(e._undo, e._redo, "undo")
+	check.call(e.state == "right" and e.states.has("right"), "undo brings it back")
+	for i in 20:
+		e._undo_step(e._undo, e._redo, "undo")
+	check.call(e.states.keys() == ["idle"] and not SpriteFormat.art_rect(e.frames).has_area(), "and goes back to the start")
+	e._open_sprite(doc, "")
+	check.call(e.state == "idle" and e.states.size() == 3 and not e.dirty, "a sprite with states opens")
+	e.free()
