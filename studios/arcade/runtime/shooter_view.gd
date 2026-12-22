@@ -129,13 +129,14 @@ func _draw_health(e: Dictionary) -> void:
 
 func _draw() -> void:
 	var screen := frame.screen_size()
-	draw_rect(Rect2(Vector2.ZERO, screen), Color("0b0d1f"))
+	draw_rect(Rect2(Vector2.ZERO, screen), GameBackground.BASE)
 	if sim == null:
 		return
+	_draw_background(screen)
 	if frame.still:
 		_draw_floor()
 	for s in _stars:
-		if frame.still:
+		if frame.still or not art.background.is_standard():
 			break
 		var y := fposmod(s.y + sim.distance * s.z * 1.5, 320.0)
 		draw_rect(frame.rect_to_screen(Rect2(floorf(s.x), floorf(y), 1, 1)), Color(1, 1, 1, s.z * 0.8))
@@ -181,10 +182,20 @@ func _draw() -> void:
 		draw_string(_font, Vector2(0, screen.y / 2), _message, HORIZONTAL_ALIGNMENT_CENTER, screen.x, 16, Color.WHITE)
 
 
+func _draw_background(screen: Vector2) -> void:
+	if art.background.is_standard():
+		return
+	if frame.still:
+		art.background.draw(self, frame.rect_to_screen(Rect2(Vector2.ZERO, sim.field)), Vector2.ZERO, sim.player_pos - sim.field / 2.0, 1.0, sim.tick)
+	else:
+		var travel := Vector2(-sim.distance, 0) if frame.sideways else Vector2(0, sim.distance + sim.field.y)
+		art.background.draw(self, Rect2(Vector2.ZERO, screen), travel, Vector2.ZERO, 1.0, sim.tick)
+
+
 ## The Wave Survival map: a faint grid with a border, so movement is easy to see.
 func _draw_floor() -> void:
 	var map := frame.rect_to_screen(Rect2(Vector2.ZERO, sim.field))
-	for i in range(1, int(sim.field.x) / 32):
+	for i in range(1, int(sim.field.x) / 32 if art.background.is_standard() else 0):
 		var at := i * 32.0
 		draw_rect(Rect2(map.position + Vector2(at, 0), Vector2(1, map.size.y)), Color(1, 1, 1, 0.045))
 		draw_rect(Rect2(map.position + Vector2(0, at), Vector2(map.size.x, 1)), Color(1, 1, 1, 0.045))

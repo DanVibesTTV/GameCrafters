@@ -42,7 +42,9 @@ extends RefCounted
 ##      "none": one square map that never scrolls. Its waves have "groups" of
 ##      enemies that come in around the ship instead of enemies placed on a map,
 ##      "arena" holds its own settings and "player.aim" how the ship aims.
-##      Scrolling shooters are unchanged.
+##      Scrolling shooters are unchanged. Two optional settings for every game:
+##      "player.inertia" (the ship drifts on, "none" if missing) and
+##      "background" (see [GameBackground], the standard one if missing).
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
@@ -111,7 +113,8 @@ static func _shooter_definition(scroll: String) -> Dictionary:
 	return {
 		"seed": 1,
 		"field": {"width": FIELD_WIDTH, "height": FIELD_HEIGHT, "level_length": 1600, "scroll_speed": 30, "scroll": scroll},
-		"player": {"x": 120, "y": 290, "lives": 3, "speed": 100, "fire_cooldown": 8, "weapon": "single", "sprite": ""},
+		"player": {"x": 120, "y": 290, "lives": 3, "speed": 100, "fire_cooldown": 8, "weapon": "single", "sprite": "", "inertia": "none"},
+		"background": GameBackground.default_settings(),
 		"enemy_types": [],
 		"block_types": [],
 		"enemy_hp": {},
@@ -223,6 +226,8 @@ static func sprite_uses(definition: Dictionary) -> Array:
 	var uses := []
 	if definition["player"].get("sprite", "") != "":
 		uses.append({"name": "The player ship", "sprite": definition["player"]["sprite"]})
+	if GameBackground.settings_of(definition)["sprite"] != "":
+		uses.append({"name": "The background", "sprite": definition["background"]["sprite"]})
 	for t in definition["enemy_types"] + definition["block_types"]:
 		uses.append({"name": "\"%s\"" % t["name"], "sprite": t["sprite"]})
 	return uses
@@ -360,6 +365,7 @@ static func validate_definition(definition) -> PackedStringArray:
 		errors.append("The game's scroll direction is unknown.")
 		return errors
 	errors.append_array(check_own_types(definition))
+	errors.append_array(GameBackground.check(definition))
 	if not errors.is_empty():
 		return errors
 	var enemy_types := ShooterBlocks.enemy_catalog(definition)
@@ -375,6 +381,8 @@ static func validate_definition(definition) -> PackedStringArray:
 		errors.append("The player needs at least one life.")
 	if not player.get("weapon", "single") in ShooterBlocks.WEAPONS:
 		errors.append("The ship's starting weapon is unknown.")
+	if not ShooterBlocks.INERTIA.has(player.get("inertia", "none")):
+		errors.append("The ship's inertia setting is unknown.")
 	var arena := is_arena(definition)
 	if arena:
 		errors.append_array(_check_arena(definition))

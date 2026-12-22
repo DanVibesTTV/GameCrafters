@@ -49,6 +49,10 @@ var field := Vector2(240, 320)
 
 var player_pos := Vector2.ZERO
 var player_speed := 100.0
+## Seconds the ship needs to drift to a stop from full speed. 0: it stops at once.
+var player_drift := 0.0
+## Speed and direction of a ship that drifts.
+var player_velocity := Vector2.ZERO
 ## True while the player steers the ship.
 var player_moving := false
 ## Where the ship points and shoots. Always ahead in a scrolling game.
@@ -131,6 +135,7 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 	var p: Dictionary = definition["player"]
 	player_pos = Vector2(p.get("x", field.x / 2), p.get("y", field.y - 30))
 	player_speed = float(p.get("speed", 100))
+	player_drift = ShooterBlocks.INERTIA[p.get("inertia", "none")]
 	player_lives = int(p.get("lives", 3))
 	fire_cooldown = maxi(2, int(p.get("fire_cooldown", 8)))
 	start_weapon = String(p.get("weapon", "single"))
@@ -214,7 +219,9 @@ func _move_player(controls: Dictionary) -> void:
 	if dir.length() > 1.0:
 		dir = dir.normalized()
 	player_moving = dir != Vector2.ZERO
-	var target := player_pos + dir * player_speed * DT
+	var from := player_pos
+	var wanted := _player_motion(dir)
+	var target := player_pos + wanted
 	target.x = clampf(target.x, 6, field.x - 6)
 	target.y = clampf(target.y, 20, field.y - 6)
 	if player_invulnerable > 0:
@@ -225,7 +232,25 @@ func _move_player(controls: Dictionary) -> void:
 		player_pos = target
 	else:
 		_move_player_past_blocks(target - player_pos)
+	_stop_drift(wanted, player_pos - from)
 	_shoot(controls.get("fire", false))
+
+
+## How far the ship wants to move in this tick. With inertia it picks up speed
+## quickly and keeps drifting for a while when the player lets go.
+func _player_motion(dir: Vector2) -> Vector2:
+	if player_drift <= 0.0:
+		return dir * player_speed * DT
+	var change := player_speed * DT / player_drift
+	player_velocity = player_velocity.move_toward(dir * player_speed, change if dir == Vector2.ZERO else change * 2.0)
+	return player_velocity * DT
+
+
+## A drifting ship loses its speed against walls and the edge of the screen.
+func _stop_drift(wanted: Vector2, moved: Vector2) -> void:
+	for axis in 2:
+		if absf(wanted[axis] - moved[axis]) > 0.001:
+			player_velocity[axis] = 0.0
 
 
 func _shoot(wanted: bool) -> void:

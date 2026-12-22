@@ -8,6 +8,7 @@ extends RefCounted
 var enemy_types: Dictionary
 var block_types: Dictionary
 var sprites: SpriteSet
+var background: GameBackground
 ## Built-in ships face right (and enemies left) in a side-scroller. The game's
 ## own sprites are always shown as they were drawn.
 var sideways := false
@@ -22,6 +23,7 @@ func _init(definition: Dictionary = {}, assets: Dictionary = {}) -> void:
 	enemy_types = ShooterBlocks.enemy_catalog(definition)
 	block_types = ShooterBlocks.block_catalog(definition)
 	sprites = SpriteSet.new(assets)
+	background = GameBackground.new(definition, sprites)
 	sideways = ScrollFrame.is_sideways(definition)
 	turns = ScrollFrame.is_still(definition)
 	_player_sprite = String(definition.get("player", {}).get("sprite", ""))

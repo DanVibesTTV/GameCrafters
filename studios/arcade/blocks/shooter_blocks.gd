@@ -44,6 +44,10 @@ const SPAWN_PLACES := ["around", "edges", "top", "bottom", "left", "right"]
 ## How the Wave Survival ship aims: with the mouse or the right stick, where it
 ## flies, or by itself at the nearest enemy (it fires by itself too).
 const AIM_MODES := ["free", "move", "auto"]
+## How long the ship drifts on when the player lets go: seconds from full speed
+## to a stop. "none" stops at once.
+const INERTIA := {"none": 0.0, "light": 0.3, "medium": 0.7, "strong": 1.5}
+const INERTIA_LABELS := {"none": "Off", "light": "A little", "medium": "Medium", "strong": "A lot"}
 ## Patterns the "Fire bullets" action can use.
 const SHOT_PATTERNS := ["aimed", "down", "spread3", "spread5", "ring8", "ring16"]
 ## Player weapons. A power-up of the same name switches to it.

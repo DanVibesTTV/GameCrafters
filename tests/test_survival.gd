@@ -483,3 +483,97 @@ func test_own_enemies_in_waves() -> void:
 	editor._sprite_panel.remove_type("enemy_types", id)
 	check.call(def["waves"][0]["groups"][0]["type"] == "zigzag" and editor._validate().is_empty(), "taking it out leaves the built-in type")
 	editor.queue_free()
+
+
+# --- Inertia and backgrounds (settings of every arcade game) -------------------------
+
+func test_inertia() -> void:
+	for scroll in ["up", "none"]:
+		var def := ArcadeFormat.default_definition(scroll)
+		def["enemies"] = []
+		if scroll == "none":
+			def["waves"][0]["delay"] = 60
+		var after := {}
+		for level in ShooterBlocks.INERTIA:
+			def["player"]["inertia"] = level
+			var errors := ArcadeFormat.validate_definition(def)
+			check.call(errors.is_empty(), "inertia %s is valid: %s" % [level, ", ".join(errors)])
+			var sim := ArenaSim.new() if scroll == "none" else ShooterSim.new()
+			sim.setup(def, BlockCompiler.new(ShooterBlocks.library_for(def)).compile(def["rules"]).program)
+			for i in 40:
+				sim.step({"x": 1.0})
+			var let_go := sim.player_pos.x
+			for i in 120:
+				sim.step({})
+			after[level] = sim.player_pos.x - let_go
+			var stopped := sim.player_pos
+			sim.step({})
+			check.call(sim.player_pos == stopped, "%s: the ship comes to rest (%s)" % [level, scroll])
+			for i in 200:
+				sim.step({"x": 1.0})
+			var at_edge := sim.player_pos.x
+			check.call(at_edge == sim.field.x - 6 and sim.player_velocity.x == 0.0, "%s: the edge stops it (%s)" % [level, scroll])
+			if level != "none":
+				sim.step({"x": -1.0})
+				check.call(sim.player_pos.x < at_edge, "%s: it leaves the edge at once" % level)
+		check.call(after["none"] == 0.0 and after["light"] > 5.0 and after["medium"] > after["light"] and after["strong"] > after["medium"], "more inertia drifts further: %s" % after)
+	var broken := ArcadeFormat.default_definition()
+	broken["player"]["inertia"] = "endless"
+	check.call(not ArcadeFormat.validate_definition(broken).is_empty(), "unknown inertia is refused")
+
+
+func test_inertia_stops_at_blocks() -> void:
+	var def := _definition([[["grunt", 1]]], {"delay": 60})
+	def["player"]["inertia"] = "strong"
+	def["blocks"] = [{"type": "steel", "x": 176, "at": 144}, {"type": "steel", "x": 176, "at": 128}]
+	var sim := _sim(def)
+	for i in 120:
+		sim.step({"x": 1.0})
+	check.call(sim.player_pos.x < 176.0 and sim.player_velocity.x == 0.0, "a drifting ship stops at a block")
+
+
+func test_backgrounds() -> void:
+	var def := ArcadeFormat.default_definition()
+	def.erase("background")
+	def["player"].erase("inertia")
+	check.call(ArcadeFormat.validate_definition(def).is_empty() and GameBackground.new(def).is_standard(), "a game without the settings is valid and looks standard")
+	for style in GameBackground.STYLES:
+		def["background"] = {"style": style}
+		check.call(ArcadeFormat.validate_definition(def).is_empty(), "%s is valid" % style)
+		for layer in GameBackground.new(def)._layers(0) if style != "standard" else []:
+			check.call(layer[0].get_image().get_used_rect().has_area(), "%s has a picture" % style)
+	for wrong in ["grass", {"style": "lava"}, {"brightness": 0}, {"depth": 3}, {"sprite": 1}]:
+		def["background"] = wrong
+		check.call(not ArcadeFormat.validate_definition(def).is_empty(), "%s is refused" % str(wrong))
+	def["background"] = {"sprite": "gone"}
+	check.call(not ArcadeFormat._check_sprites({"definition": def}).is_empty(), "a missing background sprite is reported")
+
+
+func test_background_in_editor() -> void:
+	var editor: Control = load("res://studios/arcade/editor/arcade_editor.gd").new()
+	root.add_child(editor)
+	await root.get_tree().process_frame
+	var sprite := SpriteFormat.new_sprite("Road")
+	var picture := SpriteFormat.new_image(16, 8)
+	picture.fill(Color.DIM_GRAY)
+	SpriteFormat.set_images(sprite, [picture])
+	for scroll in ["up", "right", "none"]:
+		editor._new_document(scroll)
+		var def: Dictionary = editor.document["definition"]
+		editor._inertia_pick.item_selected.emit(2)
+		check.call(def["player"]["inertia"] == "medium", "inertia is set (%s)" % scroll)
+		editor._background_pick.item_selected.emit(1)
+		check.call(def["background"]["style"] == "grass" and not editor._canvas.art.background.is_standard(), "grass is set (%s)" % scroll)
+		editor._sprite_panel.add_role(sprite, "background", "")
+		check.call(def["background"]["sprite"] == sprite["sprite_id"] and editor._background_pick.text == "My sprite" and editor._validate().is_empty(), "an own tile is used: %s" % ", ".join(editor._validate()))
+		editor._start_playtest()
+		check.call(editor._runtime != null, "it plays (%s)" % scroll)
+		await root.get_tree().process_frame
+		editor._stop_playtest()
+		var doc: Dictionary = GamePackage.from_bytes(GamePackage.to_bytes(editor.document), PackedStringArray())
+		check.call(editor._open_document(doc, PackedStringArray()) and editor._background_pick.text == "My sprite" and editor._inertia_pick.selected == 2, "both are saved (%s)" % scroll)
+		editor._background_pick.item_selected.emit(6)
+		def = editor.document["definition"]
+		check.call(def["background"]["sprite"] == "" and def["background"]["style"] == "space" and editor.document["assets"]["sprites"].is_empty() \
+				and editor._background_pick.item_count == GameBackground.STYLES.size(), "a built-in one replaces the own tile (%s)" % scroll)
+	editor.queue_free()

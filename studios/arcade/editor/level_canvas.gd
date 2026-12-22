@@ -603,7 +603,9 @@ func _draw() -> void:
 	var canvas := Rect2(Vector2.ZERO, size)
 	var width := field_size().x
 	var start := field_size().y
-	draw_rect(level_rect(0, view_bottom, width, minf(visible_length(), level_length() - view_bottom)), Color("0b0d1f"))
+	var shown := level_rect(0, view_bottom, width, minf(visible_length(), level_length() - view_bottom)).intersection(canvas)
+	# Start of the level: the lower left corner, or the upper left one in a side-scroller.
+	art.background.draw(self, shown, level_to_screen(0, 0) - shown.position, Vector2.ZERO, s)
 	# Grid every 80 level pixels, labelled with distance.
 	var line := floorf(view_bottom / 80.0) * 80.0
 	while line <= view_bottom + visible_length():
@@ -663,7 +665,7 @@ func _draw_arena() -> void:
 	var s := pixel_scale()
 	var field := field_size()
 	var map := level_rect(0, 0, field.x, field.y)
-	draw_rect(map, Color("0b0d1f"))
+	art.background.draw(self, map, Vector2.ZERO, Vector2.ZERO, s)
 	for i in range(1, field.x / 32):
 		draw_line(level_to_screen(i * 32, 0), level_to_screen(i * 32, field.y), Color(1, 1, 1, 0.07))
 		draw_line(level_to_screen(0, i * 32), level_to_screen(field.x, i * 32), Color(1, 1, 1, 0.07))

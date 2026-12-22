@@ -19,7 +19,7 @@ studios/arcade/       the arcade studio (scrolling shooters and Wave Survival)
   arcade_format.gd    definition schema, validation, migrations
   blocks/             shooter block set (events, conditions, actions, enemy catalog)
   runtime/            ShooterSim (logic), ArenaSim (its Wave Survival version), ShooterView (presentation), GameArt (built-in art
-                      or the game's sprites), ShooterSounds, ShooterRuntime
+                      or the game's sprites), GameBackground, ShooterSounds, ShooterRuntime
   editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SoundPanel, SpritePanel,
                       ArenaWavesPanel and StarterArena (Wave Survival),
                       WelcomeDialog, GuidedStart
@@ -147,6 +147,13 @@ What a definition has instead of placed enemies, sections and a level length:
 - **Screen:** `ScrollFrame` adds a 16-pixel strip above the map for score, wave and lives. The screen is 288 × 304.
 
 The migration to v14 changes nothing in older designs.
+
+## Inertia and backgrounds (format 14)
+
+Both are optional settings of every arcade game. A definition without them plays and looks as before, so they needed no migration.
+
+- `definition.player.inertia` is a key of `ShooterBlocks.INERTIA`. With "none", `ShooterSim._player_motion` moves the ship exactly as it always did. Otherwise the ship has a `player_velocity` that follows the controls.
+- `definition.background` is described in `GameBackground`. It draws the built-in tiles, the parallax layers or the game's own sprite for both `ShooterView` and the level map. The simulation never reads it.
 
 ## Sprites (format 9)
 

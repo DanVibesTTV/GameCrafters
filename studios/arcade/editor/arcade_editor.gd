@@ -66,6 +66,8 @@ var _block_selection: Array = []
 ## Waves whose settings are unfolded in the waves panel (id -> true).
 var _open_waves := {}
 var _weapon_pick: OptionButton
+var _inertia_pick: OptionButton
+var _background_pick: OptionButton
 var _open_dialog: AcceptDialog
 var _open_list: ItemList
 var _confirm: ConfirmationDialog
@@ -180,6 +182,9 @@ func _load_into_ui(status: String) -> void:
 		_settings["level_length"].set_value_no_signal(def["field"]["level_length"])
 		_settings["scroll_speed"].set_value_no_signal(def["field"]["scroll_speed"])
 	_weapon_pick.select(maxi(0, ShooterBlocks.WEAPONS.find(def["player"].get("weapon", "single"))))
+	_inertia_pick.select(ShooterBlocks.INERTIA.keys().find(def["player"].get("inertia", "none")))
+	_settings["brightness"].set_value_no_signal(GameBackground.settings_of(def)["brightness"])
+	_show_background()
 	_music_panel.set_document(document)
 	_sprite_panel.set_document(document)
 	_sound_panel.enemy_types = _canvas.art.enemy_types
@@ -189,6 +194,28 @@ func _load_into_ui(status: String) -> void:
 	_on_selection([], [])
 	_on_changed(false)
 	_set_status(status)
+
+
+## Shows the game's background in its picker. "My sprite" is only there while
+## the game has a background tile of its own.
+func _show_background() -> void:
+	var background := GameBackground.settings_of(document["definition"])
+	var styles := GameBackground.STYLES.keys()
+	if _background_pick.item_count > styles.size():
+		_background_pick.remove_item(styles.size())
+	if background["sprite"] != "":
+		_background_pick.add_item("My sprite")
+		_background_pick.select(styles.size())
+	else:
+		_background_pick.select(styles.find(background["style"]))
+
+
+func _pick_background(i: int) -> void:
+	if i >= GameBackground.STYLES.size():
+		return
+	document["definition"].get_or_add("background", GameBackground.default_settings())["style"] = GameBackground.STYLES.keys()[i]
+	_sprite_panel.clear_background()
+	_on_types_changed()
 
 
 func _sideways() -> bool:
@@ -942,6 +969,7 @@ func _add_rule() -> void:
 ## The game's own types or a sprite changed: the map, rules and problems follow.
 func _on_types_changed() -> void:
 	_canvas.art = GameArt.new(document["definition"], document.get("assets", {}))
+	_show_background()
 	_sound_panel.enemy_types = _canvas.art.enemy_types
 	_sound_panel.refresh()
 	_rebuild_hitpoints()
@@ -1209,6 +1237,15 @@ func _build_left_panel() -> Control:
 		_on_changed())
 	weapon_row.add_child(_weapon_pick)
 	panel.add_child(weapon_row)
+	_inertia_pick = _pick_setting(panel, "Inertia", ShooterBlocks.INERTIA_LABELS.values(),
+		"How long the ship keeps drifting when the player lets go. Off: it stops at once.", func(i):
+			document["definition"]["player"]["inertia"] = ShooterBlocks.INERTIA.keys()[i]
+			_on_changed())
+	_background_pick = _pick_setting(panel, "Background", GameBackground.STYLES.values(),
+		"Only a picture: it does not change how the game plays.\nParallax: layers move at different speeds.\nFor a tile of your own, use a sprite as \"Background tile\" under My sprites.", _pick_background)
+	_settings["brightness"] = _spin_setting(panel, "Brightness (%)", GameBackground.MIN_BRIGHTNESS, GameBackground.MAX_BRIGHTNESS, 5, func(v):
+		document["definition"].get_or_add("background", GameBackground.default_settings())["brightness"] = int(v)
+		_canvas.art = GameArt.new(document["definition"], document.get("assets", {})))
 	panel.add_child(HSeparator.new())
 	_music_panel = MusicPanel.new()
 	_music_panel.changed.connect(func():
@@ -1225,6 +1262,22 @@ func _build_left_panel() -> Control:
 	hint.add_theme_font_size_override("font_size", 12)
 	panel.add_child(hint)
 	return panel
+
+
+func _pick_setting(panel: Control, text: String, choices: Array, tip: String, apply: Callable) -> OptionButton:
+	var row := HBoxContainer.new()
+	var label := Label.new()
+	label.text = text
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	var pick := OptionButton.new()
+	pick.tooltip_text = tip
+	for c in choices:
+		pick.add_item(c)
+	pick.item_selected.connect(apply)
+	row.add_child(pick)
+	panel.add_child(row)
+	return pick
 
 
 ## How the ship aims, and whether the waves repeat.

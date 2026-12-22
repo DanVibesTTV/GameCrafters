@@ -386,7 +386,9 @@ func _move_player(controls: Dictionary) -> void:
 	if player_invulnerable > 0:
 		player_invulnerable -= 1
 	var edge := Vector2(6, 6)
-	var motion := (player_pos + dir * player_speed * DT).clamp(edge, field - edge) - player_pos
+	var from := player_pos
+	var wanted := _player_motion(dir)
+	var motion := (player_pos + wanted).clamp(edge, field - edge) - player_pos
 	if blocks.is_empty():
 		player_pos += motion
 	else:
@@ -394,6 +396,7 @@ func _move_player(controls: Dictionary) -> void:
 		player_pos = move["pos"]
 		if move["hurts"] and player_invulnerable == 0:
 			_hit_player()
+	_stop_drift(wanted, player_pos - from)
 	var fire: bool = controls.get("fire", false)
 	var wish := dir
 	if _aim_mode == "free":
