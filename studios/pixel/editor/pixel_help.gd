@@ -1,0 +1,51 @@
+class_name PixelHelp
+extends HelpWindow
+## Help for PixelStudio: mostly which way a sprite has to face in each kind of
+## game, because the drawing itself does not tell.
+
+
+func _init() -> void:
+	super("PixelStudio help")
+	add_topic("Which way to draw", [
+		"Games show your sprite the way you drew it. So draw it facing the way it should fly:",
+		FacingGuide.new(),
+		"In Wave Survival, \"Turns\" is a checkbox under My sprites in the Arcade editor. With it on, the game turns the sprite in eight directions for you, and it has to face up. With it off, the sprite always looks as you drew it, so a round enemy can face any way.",
+		"Blocks and background tiles are never turned.",
+	])
+	add_topic("States", [
+		"States are optional pictures for moving. Games show them by themselves, and use Idle for every state you leave out. A new state starts as a copy of what you see, so you only draw what changes.",
+		table([
+			["Idle", "standing still, and whenever a state is missing"],
+			["Forward, Back", "moving the way it faces, or away from it"],
+			["Left, Right", "moving sideways, for example a ship that leans over"],
+			["Turning", "turning on the spot, in Wave Survival"],
+		]),
+		"[b]Where that is on the screen[/b]",
+		table([
+			["Ship, scrolling up", "Forward is up, Left is left, Right is right"],
+			["Enemy, scrolling up", "Forward is down, Left is left, Right is right"],
+			["Ship, side-scroller", "Forward is right, Left is up, Right is down"],
+			["Enemy, side-scroller", "Forward is left, Left is up, Right is down"],
+			["Wave Survival", "With \"Turns\": seen from where it faces, and all states are drawn facing up.\nWithout: Forward is up, Left is left, Right is right"],
+		]),
+		"Keep the sprite at the same place on the canvas in every state, so it does not jump. \"Flip\" mirrors a state, for example to make Right from a copy of Left.",
+	])
+	add_topic("Sizes", [
+		table([
+			["Ships, enemies", "16 to 32 pixels look good. They show at the size you draw them. Empty space around the drawing does not count."],
+			["Bosses", "48 to 64 pixels"],
+			["Blocks", "16 x 16. Other sizes are squeezed or stretched to fit."],
+			["Background tiles", "Any size. The tile repeats in all directions, so its left edge should match its right edge, and its top its bottom."],
+		]),
+		"An enemy's hit size comes from its drawing, and you can change it in the Arcade editor. Your ship always keeps its small hit area, however big you draw it.",
+	])
+	add_topic("Frames and keys", [
+		"Up to %d frames make a small animation, and every state has its own. \"Frames per second\" sets how fast all of them play. \"Show previous frame\" shows the frame before faintly, which helps to keep movements small." % SpriteFormat.MAX_FRAMES,
+		table([
+			["Left click", "use the tool"],
+			["Right click", "erase"],
+			["B, E, G, I", "pencil, eraser, fill, color picker"],
+			["Ctrl+Z, Ctrl+Y, Ctrl+S", "undo, redo, save"],
+		]),
+		"After you save a sprite again, games you have open in the Arcade editor pick up the new version.",
+	])

@@ -70,6 +70,7 @@ var _preview_time := 0.0
 var _problems: Label
 var _open_dialog: AcceptDialog
 var _open_list: ItemList
+var _help: PixelHelp
 var _confirm: ConfirmationDialog
 var _file_dialog: FileDialog
 var _undo: Array = []
@@ -676,6 +677,7 @@ func _build_top_bar() -> Control:
 	row.add_child(VSeparator.new())
 	row.add_child(_button("Export file", _export, "Download this sprite as a .gwsprite file to share"))
 	row.add_child(_button("Import file", _import, "Open a .gwsprite file someone shared"))
+	row.add_child(_button(" ? ", func(): _help.open(), "Help: which way to draw, sizes, states and keys"))
 	return bar
 
 
@@ -858,6 +860,8 @@ func _build_dialogs() -> void:
 	_open_dialog.add_child(_open_list)
 	_open_dialog.confirmed.connect(_open_selected)
 	add_child(_open_dialog)
+	_help = PixelHelp.new()
+	add_child(_help)
 	_confirm = ConfirmationDialog.new()
 	_confirm.title = "Unsaved changes"
 	_confirm.dialog_text = "This sprite has unsaved changes. Discard them?"

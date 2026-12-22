@@ -13,6 +13,7 @@ framework/            shared by every studio, no genre code
   audio/              SongFormat, TrackerSynth, LiveTrackerPlayer (editor), SongRenderer +
                       MusicPlayer (games), BuiltinSongs, SongLibrary; SoundFormat, SoundRenderer,
                       SoundPlayer (games), SoundPreview (editors), BuiltinSounds, SoundLibrary
+  ui/                 HelpWindow (topics on the left, text and things to try on the right)
   storage/            WebStorage (what the browser build has to know about saving)
   sprites/            SpriteFormat, SpriteLibrary, SpritePalettes, SpriteSet (draws a game's sprites)
 studios/arcade/       the arcade studio (scrolling shooters and Wave Survival)
@@ -25,9 +26,9 @@ studios/arcade/       the arcade studio (scrolling shooters and Wave Survival)
                       WelcomeDialog, GuidedStart
 studios/tracker/      TrackerStudio
   editor/             TrackerStudio (Songs and Sounds pages), TrackerEditor, PatternGrid,
-                      SoundEditor, SoundView
+                      SoundEditor, SoundView, SongHelp, SoundHelp, EffectDemo, EffectCurve
 studios/pixel/        PixelStudio
-  editor/             PixelEditor, PixelCanvas
+  editor/             PixelEditor, PixelCanvas, PixelHelp, FacingGuide
 app/main.tscn         browser app entry point (StudioHost: one tab per studio)
 tests/                headless test runner and fixtures
 ```

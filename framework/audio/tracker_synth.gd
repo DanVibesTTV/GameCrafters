@@ -133,6 +133,22 @@ func current_section_name() -> String:
 	return String(song["sections"][section]["name"])
 
 
+## The pitch a channel has right now as a MIDI note, with its effects. For tones
+## only: noise runs faster than its note.
+func channel_pitch(c: int) -> float:
+	return 69.0 + 12.0 * log(_inc[c] * sample_hz / 440.0) / log(2.0)
+
+
+## How loud a channel is right now, as a part of its instrument's volume.
+func channel_level(c: int) -> float:
+	return _target[c] / _inst_vol[c] if _inst_vol[c] > 0.0 else 0.0
+
+
+## Moves on by one tick without making sound, to look at what effects do.
+func skip_tick() -> void:
+	_advance_tick()
+
+
 func _start(p_pattern: int, from_row: int = 0) -> void:
 	finished = false
 	playing = true
