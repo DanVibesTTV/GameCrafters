@@ -32,13 +32,15 @@ extends RefCounted
 ##      explosions) a sound, and optional loops for the background, the moving
 ##      ship and enemy types. Rules get "Play sound", "Set background sound"
 ##      and "Stop the background sound". Sounds are in the package's assets.
+##  12  Music that keeps the beat: "Play music section" has a "switch" setting
+##      (right away, or at the next beat, bar or end of the pattern).
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
 ## old migration once it has shipped.
 
 const GENRE := "arcade.shooter"
-const CURRENT_VERSION := 11
+const CURRENT_VERSION := 12
 const MAX_WAVES := 64
 const MAX_BLOCKS := 4000
 const MAX_SECTIONS := 64
@@ -49,7 +51,7 @@ const FIELD_HEIGHT := 320
 
 
 static func migrations() -> Dictionary:
-	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10, 10: _migrate_v10_to_v11}
+	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10, 10: _migrate_v10_to_v11, 11: _migrate_v11_to_v12}
 
 
 static func new_document(title: String = "Untitled shooter") -> Dictionary:
@@ -556,6 +558,28 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 
 
 # --- Migrations ---------------------------------------------------------------
+
+## v12 adds "switch" to "Play music section". Older games change their music at
+## the next bar now. Sections that play once (win and lose tunes) still cut in.
+static func _migrate_v11_to_v12(doc: Dictionary) -> Dictionary:
+	var def: Dictionary = doc.get("definition", {})
+	var once := {}
+	var songs = doc.get("assets", {}).get("songs", {})
+	var song = songs.get(def.get("music", {}).get("song", "")) if typeof(songs) == TYPE_DICTIONARY else null
+	if typeof(song) == TYPE_DICTIONARY:
+		for s in song.get("sections", []):
+			if typeof(s) == TYPE_DICTIONARY and s.get("next", "") == "":
+				once[s.get("name", "")] = true
+	for r in def.get("rules", []):
+		if typeof(r) != TYPE_DICTIONARY:
+			continue
+		for a in r.get("actions", []):
+			if typeof(a) == TYPE_DICTIONARY and a.get("block", "") == "play_music_section":
+				var params: Dictionary = a.get_or_add("params", {})
+				if not params.has("switch"):
+					params["switch"] = "now" if once.has(params.get("section", "")) else "bar"
+	return doc
+
 
 ## v11 adds sound effects. Older designs stay as they were, without any.
 static func _migrate_v10_to_v11(doc: Dictionary) -> Dictionary:

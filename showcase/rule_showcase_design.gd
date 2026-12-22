@@ -86,11 +86,11 @@ func _rules() -> void:
 	_rule(E.EVENT_SECTION_PASSED, HIVE._a("section_is", {"section": "gate"}),
 		[HIVE._a("set_multiplier", {"value": 2.0}), HIVE._a("show_message", {"text": "DOUBLE SCORE"})])
 	_rule(E.EVENT_BOSS_ARRIVES, null,
-		[HIVE._a("play_music_section", {"section": "warning"}), HIVE._a("show_message", {"text": "THE HIVE QUEEN"})])
+		[HIVE._a("play_music_section", {"section": "warning", "switch": "bar"}), HIVE._a("show_message", {"text": "THE HIVE QUEEN"})])
 	_rule(E.EVENT_BOSS_PHASE, HIVE._a("boss_phase_is", {"phase": 2}),
 		[HIVE._a("set_boss_attack", {"fire": "ring8"}), HIVE._a("set_boss_speed", {"percent": 170}), HIVE._a("show_message", {"text": "PHASE 2"})])
 	_rule(E.EVENT_ENEMY_DESTROYED, HIVE._a("enemy_type_is", {"type": "queen"}),
-		[HIVE._a("clear_bullets"), HIVE._a("play_music_section", {"section": "win"}), HIVE._a("add_score", {"amount": 25000}), HIVE._a("show_message", {"text": "HIVE SHUT DOWN"})])
+		[HIVE._a("clear_bullets"), HIVE._a("play_music_section", {"section": "win", "switch": "beat"}), HIVE._a("add_score", {"amount": 25000}), HIVE._a("show_message", {"text": "HIVE SHUT DOWN"})])
 	# Points for the bigger bugs. The showcase does not explain these. Mites give
 	# none, so no number covers the power-up that Wave #1 drops.
 	for type in ["beetle", "nurse"]:

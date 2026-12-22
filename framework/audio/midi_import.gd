@@ -87,29 +87,31 @@ static func track_to_rows(midi: MidiFile, track_index: int, song: Dictionary, op
 
 ## Writes [param rows] into channel [param channel], starting at row 0 of
 ## pattern [param start_pattern] and going on through the following patterns.
-## New empty patterns are added when the music runs past the last one.
+## New empty patterns, as long as the first one, are added when the music runs
+## past the last one.
 ## Cells in that channel are replaced, so the import can be undone by restoring
 ## the song. Returns {first, last, created, cut: rows that did not fit}.
 static func write(song: Dictionary, rows: Array, channel: int, start_pattern: int) -> Dictionary:
-	var per := int(song["rows"])
-	var needed := maxi(1, ceili(float(rows.size()) / per))
 	var created := 0
 	var last := start_pattern
 	var cut := 0
-	for k in needed:
-		var pi := start_pattern + k
+	var pi := start_pattern
+	var done := 0
+	while pi == start_pattern or done < rows.size():
 		if pi >= song["patterns"].size():
 			if song["patterns"].size() >= SongFormat.MAX_PATTERNS:
-				cut = rows.size() - k * per
+				cut = rows.size() - done
 				break
-			song["patterns"].append(SongFormat.new_pattern(song, "MIDI %d" % (pi + 1)))
+			song["patterns"].append(SongFormat.new_pattern(song, "MIDI %d" % (pi + 1), SongFormat.pattern_rows(song, start_pattern)))
 			created += 1
 		var cells: Array = song["patterns"][pi]["cells"]
-		for r in per:
-			var src := k * per + r
+		for r in cells.size():
+			var src := done + r
 			var cell = rows[src] if src < rows.size() else null
 			cells[r][channel] = cell.duplicate() if cell != null else SongFormat.empty_cell()
 		last = pi
+		done += cells.size()
+		pi += 1
 	return {"first": start_pattern, "last": last, "created": created, "cut": cut}
 
 

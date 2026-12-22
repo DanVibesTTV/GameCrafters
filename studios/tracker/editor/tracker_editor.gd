@@ -10,6 +10,8 @@ extends Control
 
 const STUDIO_NAME := "GameCrafters: TrackerStudio"
 const MAX_UNDO := 100
+## The lengths a pattern can be switched to, in rows: 2 bars and 4 bars.
+const PATTERN_LENGTHS := [2 * SongFormat.ROWS_PER_BAR, 4 * SongFormat.ROWS_PER_BAR]
 
 var song: Dictionary
 var dirty := false
@@ -21,6 +23,8 @@ var _status: Label
 var _title_edit: LineEdit
 var _pattern_list: ItemList
 var _pattern_name: LineEdit
+var _pattern_length: OptionButton
+var _repeat_button: Button
 var _inst_list: ItemList
 var _inst_name: LineEdit
 var _inst_wave: OptionButton
@@ -203,13 +207,55 @@ func _rebuild_patterns() -> void:
 	for i in song["patterns"].size():
 		_pattern_list.add_item("%s  %s" % [SongFormat.hex2(i), song["patterns"][i].get("name", "")])
 	_pattern_list.select(_grid.pattern_index)
-	_pattern_name.text = song["patterns"][_grid.pattern_index].get("name", "")
+	_show_pattern()
 
 
 func _select_pattern(i: int) -> void:
 	_grid.pattern_index = i
-	_grid.queue_redraw()
-	_pattern_name.text = song["patterns"][i].get("name", "")
+	_show_pattern()
+
+
+func _show_pattern() -> void:
+	_grid.set_song(song)  # keeps the cursor inside a shorter pattern
+	_pattern_name.text = song["patterns"][_grid.pattern_index].get("name", "")
+	var rows := _grid.rows()
+	# A length that is neither (from an imported song) shows as no choice.
+	_pattern_length.select(PATTERN_LENGTHS.find(rows))
+	_pattern_length.text = _length_label(rows)
+	_repeat_button.disabled = rows != PATTERN_LENGTHS[1]
+
+
+static func _length_label(rows: int) -> String:
+	return "%d bars" % (rows / SongFormat.ROWS_PER_BAR) if rows in PATTERN_LENGTHS else "%d rows" % rows
+
+
+func _set_pattern_length(rows: int) -> void:
+	if rows == _grid.rows():
+		return
+	_snapshot()
+	var result := SongFormat.set_pattern_rows(song, _grid.pattern_index, rows)
+	if result["error"] != "":
+		_undo.pop_back()
+		_show_pattern()
+		_set_status(result["error"])
+		return
+	song["rows"] = rows  # new patterns get the length used last
+	_changed(true)
+	var name := "Pattern %s has %s now." % [SongFormat.hex2(_grid.pattern_index), _length_label(rows)]
+	if result["split"] >= 0:
+		name += " Its second half moved to pattern %s, which plays right after it." % SongFormat.hex2(result["split"])
+	_set_status(name + " Undo with Ctrl+Z.")
+
+
+## Copies the first half of a 4-bar pattern over its second half.
+func _repeat_first_half() -> void:
+	_snapshot()
+	var cells := _grid.cells()
+	var half := cells.size() / 2
+	for r in half:
+		cells[half + r] = cells[r].duplicate(true)
+	_changed()
+	_set_status("Copied bars 1-2 to bars 3-4. Undo with Ctrl+Z.")
 
 
 func _add_pattern(copy: bool) -> void:
@@ -837,6 +883,21 @@ func _build_left_panel() -> Control:
 		_pattern_list.set_item_text(_grid.pattern_index, "%s  %s" % [SongFormat.hex2(_grid.pattern_index), t])
 		_changed())
 	panel.add_child(_pattern_name)
+	var lrow := HBoxContainer.new()
+	var ll := Label.new()
+	ll.text = "Length"
+	lrow.add_child(ll)
+	_pattern_length = OptionButton.new()
+	_pattern_length.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pattern_length.focus_mode = Control.FOCUS_NONE
+	_pattern_length.tooltip_text = "How long this pattern is. 2-bar and 4-bar patterns can be mixed in one song."
+	for rows in PATTERN_LENGTHS:
+		_pattern_length.add_item(_length_label(rows))
+	_pattern_length.item_selected.connect(func(i): _set_pattern_length(PATTERN_LENGTHS[i]))
+	lrow.add_child(_pattern_length)
+	_repeat_button = _button("1-2 to 3-4", _repeat_first_half, "Copy bars 1-2 over bars 3-4")
+	lrow.add_child(_repeat_button)
+	panel.add_child(lrow)
 	var prow := HBoxContainer.new()
 	prow.add_child(_button("+ New", func(): _add_pattern(false), "Add an empty pattern"))
 	prow.add_child(_button("Copy", func(): _add_pattern(true), "Duplicate this pattern"))

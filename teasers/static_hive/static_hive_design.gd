@@ -52,7 +52,7 @@ static func build() -> Dictionary:
 func _build() -> Dictionary:
 	var doc := ArcadeFormat.new_document(TITLE)
 	doc["manifest"]["game_id"] = GAME_ID
-	doc["manifest"]["game_version"] = "1.0.0"
+	doc["manifest"]["game_version"] = "1.1.0"
 	_def = doc["definition"]
 	_def["seed"] = 13
 	_def["field"]["scroll_speed"] = SCROLL
@@ -67,6 +67,12 @@ func _build() -> Dictionary:
 	var song := SONG.build()
 	_def["music"] = {"song": song["song_id"], "start_section": "intro"}
 	doc["assets"] = {"songs": {song["song_id"]: song}, "sprites": sprites}
+	SoundPanel.apply_default(doc)
+	# The song has its own lose tune.
+	_def["sounds"]["moments"].erase("lose")
+	# Wasps buzz as they dive, and the queen's hive rumbles.
+	_def["sounds"]["enemies"] = {"wasp": "builtin-bug-buzz", "queen": "builtin-deep-rumble"}
+	SoundPanel.sync_assets(doc)
 	return doc
 
 
@@ -236,7 +242,7 @@ func _rules() -> void:
 
 	# Each part of the cabinet pays out when the ship is through it.
 	_rule(E.EVENT_SECTION_PASSED, [_a("add_score", {"amount": 1000}), _a("show_message", {"text": "FRONT PANEL OPEN"})], _a("section_is", {"section": "panel"}))
-	_rule(E.EVENT_SECTION_PASSED, [_a("add_score", {"amount": 2000}), _a("show_message", {"text": "INTO THE NEST"}), _a("play_music_section", {"section": "bridge"})],
+	_rule(E.EVENT_SECTION_PASSED, [_a("add_score", {"amount": 2000}), _a("show_message", {"text": "INTO THE NEST"}), _a("play_music_section", {"section": "bridge", "switch": "pattern"})],
 		_a("section_is", {"section": "wiring"}))
 	_rule(E.EVENT_SECTION_PASSED, [_a("add_score", {"amount": 3000}), _a("show_message", {"text": "NEST CLEARED"})], _a("section_is", {"section": "nest"}))
 	_rule(E.EVENT_SECTION_PASSED, [_a("add_score", {"amount": 4000}), _a("show_message", {"text": "CORE REACHED"})], _a("section_is", {"section": "core"}))
@@ -245,7 +251,7 @@ func _rules() -> void:
 
 	# The queen.
 	for ev in [E.EVENT_WAVE_DESTROYED, E.EVENT_WAVE_ESCAPED]:
-		_rule(ev, [_a("show_message", {"text": "WARNING"}), _a("play_music_section", {"section": "warning"}), _a("send_wave", {"wave": "queen"})],
+		_rule(ev, [_a("show_message", {"text": "WARNING"}), _a("play_music_section", {"section": "warning", "switch": "bar"}), _a("send_wave", {"wave": "queen"})],
 			_a("wave_is", {"wave": "escort"}))
 	_rule(E.EVENT_BOSS_ARRIVES, [_a("show_message", {"text": "THE HIVE QUEEN"})])
 	_rule(E.EVENT_EVERY_SECOND, [_a("boss_fires", {"pattern": "ring16", "speed": 100})],
@@ -259,11 +265,11 @@ func _rules() -> void:
 		_a("spawn_enemy", {"type": "nurse", "x": 70}), _a("spawn_enemy", {"type": "nurse", "x": 170}), _a("drop_powerup", {"kind": "shield"}),
 	], _a("boss_phase_is", {"phase": 2}))
 	_rule(E.EVENT_BOSS_PHASE, [
-		_a("show_message", {"text": "THE HIVE RAGES"}), _a("play_music_section", {"section": "rage"}), _a("clear_bullets"),
+		_a("show_message", {"text": "THE HIVE RAGES"}), _a("play_music_section", {"section": "rage", "switch": "bar"}), _a("clear_bullets"),
 		_a("set_boss_attack", {"fire": "spiral"}), _a("set_boss_speed", {"percent": 180}), _a("drop_powerup", {"kind": "bomb"}),
 	], _a("boss_phase_is", {"phase": 3}))
 	_rule(E.EVENT_ENEMY_DESTROYED, [
-		_a("clear_bullets"), _a("play_music_section", {"section": "win"}), _a("show_message", {"text": "HIVE SHUT DOWN"}),
+		_a("clear_bullets"), _a("play_music_section", {"section": "win", "switch": "beat"}), _a("show_message", {"text": "HIVE SHUT DOWN"}),
 	], _a("enemy_type_is", {"type": "queen"}))
 	_rule(E.EVENT_LEVEL_COMPLETE, [_a("add_score", {"amount": 5000}), _a("win_game")])
-	_rule(E.EVENT_PLAYER_HIT, [_a("play_music_section", {"section": "lose"})], _a("lives_at_most", {"amount": 0}))
+	_rule(E.EVENT_PLAYER_HIT, [_a("play_music_section", {"section": "lose", "switch": "now"})], _a("lives_at_most", {"amount": 0}))

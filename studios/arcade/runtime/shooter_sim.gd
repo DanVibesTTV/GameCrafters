@@ -892,7 +892,7 @@ func _actions() -> Dictionary:
 		"win_game": func(_p, _ctx): _end("win"),
 		"lose_game": func(_p, _ctx): _end("lose"),
 		# Music blocks only send events; the runtime's MusicPlayer acts on them.
-		"play_music_section": func(p, _ctx): _event(&"music", {"op": "section", "section": String(p["section"])}),
+		"play_music_section": func(p, _ctx): _event(&"music", {"op": "section", "section": String(p["section"]), "switch": p["switch"]}),
 		"stop_music": func(_p, _ctx): _event(&"music", {"op": "stop"}),
 		"set_music_speed": func(p, _ctx): _event(&"music", {"op": "speed", "percent": int(p["percent"])}),
 		# Sound blocks too: ShooterSounds acts on them.
