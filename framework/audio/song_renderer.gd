@@ -21,15 +21,18 @@ static var _cache: Dictionary = {}
 static var _cache_order: Array = []
 
 
-## Renders every section of a prepared song. Returns { section name: AudioStreamWAV }.
-## Results are cached, so replaying the same song (a playtest restart) is instant.
-static func render_all(song: Dictionary, sample_hz: int = SAMPLE_HZ) -> Dictionary:
-	var key := "%d:%d" % [hash(JSON.stringify(song)), sample_hz]
+## Renders a prepared song's sections, or just the ones named in [param only].
+## Returns { section name: AudioStreamWAV }. Results are cached, so replaying the
+## same song (a playtest restart) is instant.
+static func render_all(song: Dictionary, sample_hz: int = SAMPLE_HZ, only: Array = []) -> Dictionary:
+	var key := "%d:%d:%s" % [hash(JSON.stringify(song)), sample_hz, only]
 	if _cache.has(key):
 		return _cache[key]
 	var out := {}
 	for i in song["sections"].size():
-		out[String(song["sections"][i]["name"])] = render_section(song, i, sample_hz)
+		var name := String(song["sections"][i]["name"])
+		if only.is_empty() or name in only:
+			out[name] = render_section(song, i, sample_hz)
 	_cache[key] = out
 	_cache_order.append(key)
 	while _cache_order.size() > CACHE_SIZE:

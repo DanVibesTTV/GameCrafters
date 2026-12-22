@@ -30,12 +30,15 @@ func _ready() -> void:
 
 
 ## Loads a song and renders its sections. Returns readable errors, or an empty list.
-func load_song(p_song: Dictionary, p_start_section: String = "") -> PackedStringArray:
+## [param used]: the sections the game can start, so the others need no
+## rendering of their own ([] = all). A section a used one leads on to plays as
+## part of it.
+func load_song(p_song: Dictionary, p_start_section: String = "", used: Array = []) -> PackedStringArray:
 	var result := SongFormat.prepare(p_song)
 	if not result.ok():
 		return result.errors
 	song = result.document
-	_streams = SongRenderer.render_all(song)
+	_streams = SongRenderer.render_all(song, SongRenderer.SAMPLE_HZ, used)
 	start_section = p_start_section if _streams.has(p_start_section) else String(song["sections"][0]["name"])
 	return PackedStringArray()
 

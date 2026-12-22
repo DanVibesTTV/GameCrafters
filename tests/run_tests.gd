@@ -50,6 +50,7 @@ func _initialize() -> void:
 	await load("res://tests/test_terrain.gd").new().run(check, root, func(n): _current = n)
 	await load("res://tests/test_sprites.gd").new().run(check, root, func(n): _current = n)
 	await load("res://tests/test_hitpoints.gd").new().run(check, root, func(n): _current = n)
+	await load("res://tests/test_static_hive.gd").new().run(check, root, func(n): _current = n)
 	print("\n%d checks, %d failures" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -62,7 +63,7 @@ func check(cond: bool, what: String) -> void:
 
 
 func test_all_scripts_compile() -> void:
-	for dir in ["res://framework", "res://studios", "res://app"]:
+	for dir in ["res://framework", "res://studios", "res://app", "res://showcase"]:
 		for path in _scripts_in(dir):
 			var script: GDScript = load(path)
 			check(script != null and script.can_instantiate(), "%s compiles" % path)

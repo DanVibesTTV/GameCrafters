@@ -80,6 +80,8 @@ static func _controls(sim: ShooterSim, look: int) -> Dictionary:
 	for pk in sim.pickups:
 		if pk["pos"].y > 120:
 			target_x = pk["pos"].x
+	var way := _way_through(sim, target_x)
+	target_x = way.x
 	for dir in DIRS:
 		var danger := 0.0
 		var p: Vector2 = sim.player_pos
@@ -96,8 +98,70 @@ static func _controls(sim: ShooterSim, look: int) -> Dictionary:
 				var dist2: float = e["pos"].distance_to(p) - e["radius"]
 				if dist2 < 14.0:
 					danger += (14.0 - dist2) * 2.0 * (look + 1 - t)
-		var score := -danger * 10.0 - absf(p.x - target_x) * 0.5 - absf(p.y - 285.0) * 0.3
+		var score := -danger * 10.0 - absf(p.x - target_x) * way.y - absf(p.y - 285.0) * 0.3
 		if score > best_score:
 			best_score = score
 			best = dir
 	return {"x": best.x, "y": best.y, "fire": true}
+
+
+## Steers around terrain blocks. Returns (x to head for, how much it matters):
+## [param wish_x] while there is room, else the nearest column that still leads
+## through the blocks on screen. Bricks count as slow ways, since shots open them.
+static func _way_through(sim: ShooterSim, wish_x: float) -> Vector2:
+	if sim.blocks.is_empty():
+		return Vector2(wish_x, 0.5)
+	const WALL := 1000.0
+	var size := ShooterBlocks.BLOCK_SIZE
+	var cols := int(sim.field.x) / size
+	var ship := sim._cell_at(sim.player_pos)
+	var top := floori((sim.distance + sim.field.y) / size)
+	# Cost of leading up and out of the screen from each column, row by row
+	# from the top down to the ship's row.
+	var above := PackedFloat32Array()
+	above.resize(cols)
+	var first_wall := -1
+	for row in range(top, ship.y - 1, -1):
+		var here := PackedFloat32Array()
+		here.resize(cols)
+		var solid := PackedByteArray()
+		solid.resize(cols)
+		for c in cols:
+			var b = sim.blocks.get(Vector2i(c, row))
+			var cost := 0.0
+			if b != null:
+				first_wall = row
+				cost = 6.0 if int(sim.block_types[b["type"]]["hp"]) > 0 else WALL
+				solid[c] = int(cost == WALL)
+			elif _hurts(sim, Vector2i(c - 1, row)) or _hurts(sim, Vector2i(c + 1, row)):
+				cost = 3.0
+			here[c] = minf(WALL, above[c] + cost)
+		if row > ship.y or first_wall != row:
+			for c in range(1, cols):
+				if not solid[c]:
+					here[c] = minf(here[c], here[c - 1] + 1.0)
+			for c in range(cols - 2, -1, -1):
+				if not solid[c]:
+					here[c] = minf(here[c], here[c + 1] + 1.0)
+		above = here
+	if first_wall < 0:
+		return Vector2(wish_x, 0.5)
+	var rows_left := maxi(0, first_wall - ship.y - 1)
+	var limit := 1.5 * rows_left
+	var least := WALL
+	for c in cols:
+		least = minf(least, above[c])
+	var best_x := sim.player_pos.x
+	var best_gap := INF
+	for c in cols:
+		var x := (c + 0.5) * size
+		if above[c] <= least + limit and absf(x - wish_x) < best_gap:
+			best_gap = absf(x - wish_x)
+			best_x = x
+	if best_gap <= size / 2.0:
+		best_x = wish_x if rows_left > 0 else best_x
+	return Vector2(best_x, 0.5 if rows_left > 6 else 3.0)
+
+
+static func _hurts(sim: ShooterSim, cell: Vector2i) -> bool:
+	return sim.blocks.has(cell) and sim.block_types[sim.blocks[cell]["type"]]["hurts"]

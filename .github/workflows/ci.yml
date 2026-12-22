@@ -65,3 +65,14 @@ jobs:
         with:
           name: comet-crown-itch-web
           path: build/comet_crown
+
+      - name: Export Static Hive teaser
+        run: |
+          mkdir -p build/static_hive
+          godot --headless --path . --export-release "Web (Static Hive teaser)" build/static_hive/index.html
+
+      - name: Upload Static Hive teaser
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-hive-itch-web
+          path: build/static_hive

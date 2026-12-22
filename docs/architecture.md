@@ -83,7 +83,7 @@ Shooter blocks added in format 4: event "Power-up collected"; conditions "Power-
 Songs are shared assets with their own format version (`SongFormat`). A song has instruments, patterns (rows × channels of `[note, instrument, effect, param]` cells) and named sections. Each section plays a list of patterns and then goes on to its `next` section.
 
 - **In TrackerStudio** the `LiveTrackerPlayer` feeds `TrackerSynth.render_stereo()` into an AudioStreamGenerator every frame, so edits are heard at the next row. Web builds need `playback_type = STREAM` and a short pre-roll.
-- **In games** nothing is synthesized while playing. When the runtime loads, `SongRenderer` renders each section, together with the sections after it, into one AudioStreamWAV. The loop point sits where the chain comes back to a section it already played. The renders are cached, so a playtest restart is instant.
+- **In games** nothing is synthesized while playing. When the runtime loads, `SongRenderer` renders each section, together with the sections after it, into one AudioStreamWAV. Only the sections the game can start (its start section and those named in rules) are rendered on their own. The loop point sits where the chain comes back to a section it already played. The renders are cached, so a playtest restart is instant.
 - **Rules** never touch audio. Music blocks make the sim emit a `music` event, and the runtime passes it to its `MusicPlayer`. The sim stays pure logic and deterministic.
 
 A game names its song in `definition.music` (`{"song": id, "start_section": name}`, arcade format 5) and carries the song in the package under `assets/songs/<id>.json`. `ArcadeFormat.prepare` checks that the song exists and is valid, that the start section exists, and that every music block names a section the song has. Hosts pass the package assets to the runtime with `runtime.assets` before `load_game`.
@@ -134,6 +134,8 @@ Events about a living enemy carry its `enemy_id`. "Add hitpoints" uses it for "T
 ## Teasers
 
 A teaser is a design file plus a scene that sets `app/teaser/teaser_player.gd`'s `design_path`. Each teaser has an export preset with its own feature tag (for Comet Crown, `teaser_comet_crown`), which picks the main scene (`run/main_scene.<tag>`), the page title (`config/name.<tag>`) and turns off canvas stretching so the player can scale by whole numbers. The preset's `include_filter` adds the `.gwgame` to the pack, because the exporter only packs Godot resources by default.
+
+The rule showcase (`showcase/`) hosts the same `ShooterRuntime`, but steps it itself, so it can hold the game still when a rule fires. It shows the rule with the editor's own `RuleRow`.
 
 ## Not built yet
 
