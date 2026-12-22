@@ -329,3 +329,21 @@ func test_arcade_editor_uses_saved_sounds() -> void:
 	row.free()
 	DirAccess.remove_absolute(SoundLibrary.saved_path(zap["sound_id"]))
 	editor.queue_free()
+
+
+## Both teasers have sounds for what happens in them. Their songs bring the win and lose tunes.
+func test_teasers_have_sounds() -> void:
+	for path in ["res://teasers/comet_crown/comet_crown.gwgame", "res://teasers/static_hive/static_hive.gwgame"]:
+		var errors := PackedStringArray()
+		var r := ArcadeFormat.prepare(GamePackage.read_file(path, errors))
+		check.call(r.ok(), "%s is valid" % path)
+		var def: Dictionary = r.document["definition"]
+		var moments: Dictionary = def["sounds"]["moments"]
+		for moment in ShooterBlocks.DEFAULT_SOUNDS:
+			check.call(moments.has(moment) == (moment != "lose"), "%s: %s" % [path.get_file(), moment])
+		var rt := ShooterRuntime.new()
+		root.add_child(rt)
+		rt.assets = r.document["assets"]
+		check.call(rt.load_game(def, GameSession.new("g", true)).is_empty() and rt.sounds != null and rt.music != null, "%s loads music and sounds" % path.get_file())
+		rt.unload()
+		rt.free()

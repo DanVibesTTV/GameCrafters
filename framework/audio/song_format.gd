@@ -9,12 +9,14 @@ extends RefCounted
 ##
 ## Version history:
 ##   1  First version: instruments, patterns of cells, named sections.
+##   2  Every pattern has its own length: the number of rows in its cells. The
+##      song's "rows" is only the length a new pattern gets.
 ##
 ## Document:
-##   { "format": "gamecrafters.song", "format_version": 1,
+##   { "format": "gamecrafters.song", "format_version": 2,
 ##     "song_id", "title", "author",
 ##     "bpm": 125, "speed": 6,           # tick = 2.5 / bpm seconds, speed = ticks per row
-##     "channels": 4, "rows": 32,        # every pattern has this many rows
+##     "channels": 4, "rows": 32,        # length of a new pattern (16 rows = 1 bar)
 ##     "instruments": [ {"name", "wave", "vol", "decay"} ],
 ##     "patterns": [ {"name", "cells": [ row: [ cell per channel ] ] } ],
 ##     "sections": [ {"name", "order": [pattern index, ...], "next": "section name" or ""} ] }
@@ -28,7 +30,7 @@ extends RefCounted
 ## whose "next" is itself loops; "" stops the music.
 
 const FORMAT_ID := "gamecrafters.song"
-const CURRENT_VERSION := 1
+const CURRENT_VERSION := 2
 const EXTENSION := "gwsong"
 
 const WAVES := ["square", "pulse25", "pulse12", "triangle", "saw", "sine", "noise", "kick", "snare", "hihat"]
@@ -48,6 +50,8 @@ const MIN_CHANNELS := 1
 const MAX_CHANNELS := 8
 const MIN_ROWS := 8
 const MAX_ROWS := 64
+const ROWS_PER_BEAT := 4
+const ROWS_PER_BAR := 16
 const MAX_PATTERNS := 64
 const MAX_INSTRUMENTS := 16
 const MAX_SECTIONS := 16
@@ -58,7 +62,12 @@ const NOTE_NAMES := ["C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-",
 
 
 static func migrations() -> Dictionary:
-	return {}
+	return {1: _migrate_v1_to_v2}
+
+
+## v2 lets patterns differ in length. Older songs already store every row.
+static func _migrate_v1_to_v2(song: Dictionary) -> Dictionary:
+	return song
 
 
 static func new_song(title: String = "Untitled song") -> Dictionary:
@@ -94,14 +103,56 @@ static func default_instruments() -> Array:
 	]
 
 
-static func new_pattern(song: Dictionary, name: String) -> Dictionary:
-	var cells := []
-	for r in int(song.get("rows", 32)):
+## [param rows]: the pattern's length (0 = the song's usual length).
+static func new_pattern(song: Dictionary, name: String, rows: int = 0) -> Dictionary:
+	return {"name": name, "cells": _empty_rows(song, rows if rows > 0 else int(song.get("rows", 32)))}
+
+
+static func _empty_rows(song: Dictionary, count: int) -> Array:
+	var out := []
+	for r in count:
 		var row := []
 		for c in int(song.get("channels", 4)):
 			row.append(empty_cell())
-		cells.append(row)
-	return {"name": name, "cells": cells}
+		out.append(row)
+	return out
+
+
+static func pattern_rows(song: Dictionary, index: int) -> int:
+	return song["patterns"][index]["cells"].size()
+
+
+## Gives one pattern a new length. A longer pattern gets empty rows at its end.
+## When a shorter one would lose notes, they move into a new pattern that plays
+## right after it in every section, so the song sounds the same.
+## Returns {"error": text or "", "split": the new pattern's index or -1}.
+static func set_pattern_rows(song: Dictionary, index: int, rows: int) -> Dictionary:
+	var pattern: Dictionary = song["patterns"][index]
+	var cells: Array = pattern["cells"]
+	if rows >= cells.size():
+		cells.append_array(_empty_rows(song, rows - cells.size()))
+		return {"error": "", "split": -1}
+	var rest := cells.slice(rows)
+	if not rest.any(func(row): return row.any(func(cell): return cell[0] != 0 or cell[2] != "")):
+		cells.resize(rows)
+		return {"error": "", "split": -1}
+	if song["patterns"].size() >= MAX_PATTERNS:
+		return {"error": "The second half has notes, and there is no room for another pattern (up to %d)." % MAX_PATTERNS, "split": -1}
+	var orders := []
+	for s in song["sections"]:
+		var order := []
+		for p in s["order"]:
+			order.append(p)
+			if p == index:
+				order.append(song["patterns"].size())
+		if order.size() > MAX_ORDER:
+			return {"error": "The second half has notes, and section \"%s\" has no room for another pattern (up to %d)." % [s["name"], MAX_ORDER], "split": -1}
+		orders.append(order)
+	cells.resize(rows)
+	for i in orders.size():
+		song["sections"][i]["order"] = orders[i]
+	song["patterns"].append({"name": "%s (2)" % String(pattern.get("name", "")).left(20), "cells": rest})
+	return {"error": "", "split": song["patterns"].size() - 1}
 
 
 static func empty_cell() -> Array:
@@ -120,10 +171,17 @@ static func find_section(song: Dictionary, name: String) -> int:
 	return section_names(song).find(name)
 
 
-## Frames one section takes to play once (no tempo changes inside songs in v1).
+## Frames one section takes to play once (songs keep one tempo).
 static func section_frames(song: Dictionary, section_index: int, sample_hz: float) -> int:
 	var section: Dictionary = song["sections"][section_index]
-	return section["order"].size() * int(song["rows"]) * int(song["speed"]) * samples_per_tick(float(song["bpm"]), sample_hz)
+	var rows := 0
+	for p in section["order"]:
+		rows += pattern_rows(song, p)
+	return rows * row_frames(song, sample_hz)
+
+
+static func row_frames(song: Dictionary, sample_hz: float) -> int:
+	return int(song["speed"]) * samples_per_tick(float(song["bpm"]), sample_hz)
 
 
 static func samples_per_tick(bpm: float, sample_hz: float) -> int:
@@ -214,7 +272,7 @@ static func validate(song) -> PackedStringArray:
 		errors.append("A song needs 1 to %d patterns." % MAX_PATTERNS)
 		return errors
 	for p in patterns.size():
-		errors.append_array(_validate_pattern(patterns[p], p, rows, channels, instruments.size()))
+		errors.append_array(_validate_pattern(patterns[p], p, channels, instruments.size()))
 		if errors.size() > 8:
 			return errors
 	var sections = song.get("sections")
@@ -244,17 +302,17 @@ static func validate(song) -> PackedStringArray:
 	return errors
 
 
-static func _validate_pattern(pattern, index: int, rows: int, channels: int, instrument_count: int) -> PackedStringArray:
+static func _validate_pattern(pattern, index: int, channels: int, instrument_count: int) -> PackedStringArray:
 	var errors := PackedStringArray()
 	var label := "Pattern %s" % hex2(index)
 	if typeof(pattern) != TYPE_DICTIONARY or typeof(pattern.get("cells")) != TYPE_ARRAY:
 		errors.append("%s is broken." % label)
 		return errors
 	var cells: Array = pattern["cells"]
-	if cells.size() != rows:
-		errors.append("%s has %d rows, the song uses %d." % [label, cells.size(), rows])
+	if cells.size() < MIN_ROWS or cells.size() > MAX_ROWS:
+		errors.append("%s has %d rows, it needs %d to %d." % [label, cells.size(), MIN_ROWS, MAX_ROWS])
 		return errors
-	for r in rows:
+	for r in cells.size():
 		var row = cells[r]
 		if typeof(row) != TYPE_ARRAY or row.size() != channels:
 			errors.append("%s, row %d does not have %d channels." % [label, r, channels])

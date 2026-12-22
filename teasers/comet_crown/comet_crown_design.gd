@@ -30,7 +30,7 @@ static func build() -> Dictionary:
 func _build() -> Dictionary:
 	var doc := ArcadeFormat.new_document(TITLE)
 	doc["manifest"]["game_id"] = GAME_ID
-	doc["manifest"]["game_version"] = "1.0.0"
+	doc["manifest"]["game_version"] = "1.1.0"
 	_def = doc["definition"]
 	_def["seed"] = 2027
 	_def["field"]["scroll_speed"] = SCROLL
@@ -43,6 +43,12 @@ func _build() -> Dictionary:
 	_rules()
 	_def["music"] = {"song": SONG_ID, "start_section": "intro"}
 	doc["assets"] = {"songs": {SONG_ID: song()}}
+	SoundPanel.apply_default(doc)
+	# The song has its own defeat tune.
+	_def["sounds"]["moments"].erase("lose")
+	# The Crown rumbles while it is on screen.
+	_def["sounds"]["enemies"] = {"boss": "builtin-deep-rumble"}
+	SoundPanel.sync_assets(doc)
 	return doc
 
 
@@ -166,7 +172,7 @@ func _rules() -> void:
 	# The boss. The escort leaving, either way, sends the Crown and switches
 	# the music to the warning, which runs into the boss loop.
 	for ev in [E.EVENT_WAVE_DESTROYED, E.EVENT_WAVE_ESCAPED]:
-		_rule(ev, [_a("show_message", {"text": "WARNING"}), _a("play_music_section", {"section": "warning"}), _a("send_wave", {"wave": "crown"})],
+		_rule(ev, [_a("show_message", {"text": "WARNING"}), _a("play_music_section", {"section": "warning", "switch": "bar"}), _a("send_wave", {"wave": "crown"})],
 			_a("wave_is", {"wave": "escort"}))
 	_rule(E.EVENT_BOSS_ARRIVES, [_a("show_message", {"text": "THE CROWN"}), _a("set_scroll_speed", {"speed": 70})])
 	# Phase 1: aimed spreads, plus a ring every few seconds.
@@ -187,12 +193,12 @@ func _rules() -> void:
 		_a("drop_powerup", {"kind": "bomb"}),
 	], _a("boss_phase_is", {"phase": 3}))
 	_rule(E.EVENT_ENEMY_DESTROYED, [
-		_a("clear_bullets"), _a("set_music_speed", {"percent": 100}), _a("play_music_section", {"section": "victory"}),
+		_a("clear_bullets"), _a("set_music_speed", {"percent": 100}), _a("play_music_section", {"section": "victory", "switch": "beat"}),
 		_a("show_message", {"text": "CROWN SHATTERED"}), _a("set_scroll_speed", {"speed": 30}),
 	], _a("enemy_type_is", {"type": "boss"}))
 	# Lives left at the end are worth points.
 	_rule(E.EVENT_LEVEL_COMPLETE, [_a("add_score", {"amount": 5000}), _a("win_game")])
-	_rule(E.EVENT_PLAYER_HIT, [_a("set_music_speed", {"percent": 100}), _a("play_music_section", {"section": "defeat"})],
+	_rule(E.EVENT_PLAYER_HIT, [_a("set_music_speed", {"percent": 100}), _a("play_music_section", {"section": "defeat", "switch": "now"})],
 		_a("lives_at_most", {"amount": 0}))
 
 

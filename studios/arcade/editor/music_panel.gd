@@ -57,9 +57,9 @@ static func apply_default(doc: Dictionary) -> void:
 	_set_song(doc, BuiltinSongs.neon_run())
 	doc["definition"]["music"]["start_section"] = "intro"
 	doc["definition"]["rules"].append({"event": ShooterBlocks.EVENT_WAVE_DESTROYED,
-		"actions": [{"block": "play_music_section", "params": {"section": "boss"}}]})
+		"actions": [{"block": "play_music_section", "params": {"section": "boss", "switch": "bar"}}]})
 	doc["definition"]["rules"].append({"event": ShooterBlocks.EVENT_LEVEL_COMPLETE,
-		"actions": [{"block": "play_music_section", "params": {"section": "victory"}}]})
+		"actions": [{"block": "play_music_section", "params": {"section": "victory", "switch": "beat"}}]})
 
 
 ## Section names of the design's song ([] without music).

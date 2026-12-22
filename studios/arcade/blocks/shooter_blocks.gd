@@ -54,6 +54,7 @@ const VALUE_LABELS := {
 	"blocked": "Stopped by blocks", "pass": "Fly through blocks",
 	"this": "This enemy", "near": "Others near it", "wave": "Its whole wave", "all": "All enemies", "bosses": "All bosses",
 	"shield": "Shield", "life": "Extra life", "bomb": "Bomb",
+	"now": "Right away", "beat": "At the next beat", "bar": "At the next bar", "pattern": "At the pattern's end",
 }
 
 ## Moments of the game that can have a sound effect ("sounds.moments", format
@@ -220,7 +221,10 @@ static func library() -> BlockLibrary:
 	lib.add_action("win_game", "Win the game")
 	lib.add_action("lose_game", "Lose the game")
 	# Music triggers. "section" params name a section of the game's song; ArcadeFormat checks it.
-	lib.add_action("play_music_section", "Play music section", {"section": {"type": "section", "default": "boss"}})
+	lib.add_action("play_music_section", "Play music section", {
+		"section": {"type": "section", "default": "boss"},
+		"switch": {"type": "enum", "values": MusicPlayer.SWITCH_TIMES, "default": "bar"},
+	})
 	lib.add_action("stop_music", "Stop the music")
 	lib.add_action("set_music_speed", "Set music speed (%)", {"percent": {"type": "int", "min": 50, "max": 200, "default": 125}})
 	# Sound effects. "sound" and "loop_sound" params name a sound in the game's

@@ -72,6 +72,8 @@ func _load_sounds() -> void:
 		return
 	sounds = ShooterSounds.new()
 	add_child(sounds)
+	if music:
+		music.volume_db = SoundPlayer.VOLUME_DB  # leaves room for explosions over the music
 	for error in sounds.setup(definition, assets.get("sounds", {})):
 		push_warning(error)
 

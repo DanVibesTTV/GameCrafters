@@ -13,7 +13,7 @@ const VOICES_PER_SOUND := 3
 ## A repeated sound waits at least this many game ticks (60 a second).
 const REPEAT_TICKS := 3
 ## As loud as [MusicPlayer], which leaves room for both at once without clipping.
-const VOLUME_DB := -4.0
+const VOLUME_DB := -5.5
 
 ## Sound id -> {stream, vary, attack, fade}
 var _sounds: Dictionary = {}

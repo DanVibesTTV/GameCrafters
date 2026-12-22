@@ -148,6 +148,19 @@ func test_write_fills_patterns_and_adds_new_ones() -> void:
 	check.call(SongFormat.validate(song).is_empty(), "song stays valid: %s" % ", ".join(SongFormat.validate(song)))
 
 
+func test_write_follows_each_patterns_length() -> void:
+	var song := SongFormat.new_song()
+	song["patterns"] = [SongFormat.new_pattern(song, "Long", 64), SongFormat.new_pattern(song, "Short", 32)]
+	var rows := []
+	rows.resize(97)
+	rows[64] = [60, 0, "", 0]
+	rows[96] = [62, 0, "", 0]
+	var res := MidiImport.write(song, rows, 0, 0)
+	check.call(res["last"] == 2 and res["created"] == 1, "one new pattern after 64 + 32 rows (%s)" % res)
+	check.call(song["patterns"][1]["cells"][0][0][0] == 60 and song["patterns"][2]["cells"][0][0][0] == 62, "notes follow the lengths")
+	check.call(SongFormat.pattern_rows(song, 2) == 64, "new patterns are as long as the first one")
+
+
 func test_editor_import_dialog() -> void:
 	var editor: Control = load("res://studios/tracker/editor/tracker_editor.gd").new()
 	root.add_child(editor)

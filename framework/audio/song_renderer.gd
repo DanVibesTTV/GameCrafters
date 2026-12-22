@@ -48,31 +48,57 @@ static func render_section(song: Dictionary, section_index: int, sample_hz: int 
 	stream.stereo = false
 	if not synth.play_section(section_index):
 		return stream
-	var sections: Array = song["sections"]
-	var max_frames := int(MAX_SECONDS * sample_hz)
-	var started_at := {}
-	var data := PackedByteArray()
-	var frames := 0
-	var current := section_index
-	while true:
-		started_at[current] = frames
-		var n := SongFormat.section_frames(song, current, sample_hz)
-		if frames + n > max_frames:
-			break
-		data.append_array(synth.render_pcm16(n))
-		frames += n
-		var next := SongFormat.find_section(song, String(sections[current].get("next", "")))
-		if next < 0:
-			data.append_array(synth.render_pcm16(int(TAIL_SECONDS * sample_hz)))
-			break
-		if started_at.has(next):
-			stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
-			stream.loop_begin = started_at[next]
-			stream.loop_end = frames
-			break
-		current = next
+	var chain := _chain(song, section_index, sample_hz)
+	var data := synth.render_pcm16(chain["frames"])
+	if chain["loop_begin"] >= 0:
+		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		stream.loop_begin = chain["loop_begin"]
+		stream.loop_end = chain["frames"]
+	elif chain["ends"]:
+		data.append_array(synth.render_pcm16(int(TAIL_SECONDS * sample_hz)))
 	stream.data = data
 	return stream
+
+
+## The sections a rendered stream plays, starting with [param section_index]:
+## {"sections": indices, "frames": length, "loop_begin": frame or -1,
+## "ends": true when the music stops by itself}.
+static func _chain(song: Dictionary, section_index: int, sample_hz: int) -> Dictionary:
+	var out := {"sections": [], "frames": 0, "loop_begin": -1, "ends": false}
+	var started_at := {}
+	var current := section_index
+	while true:
+		var n := SongFormat.section_frames(song, current, sample_hz)
+		if out["frames"] + n > int(MAX_SECONDS * sample_hz):
+			return out
+		started_at[current] = out["frames"]
+		out["sections"].append(current)
+		out["frames"] += n
+		current = SongFormat.find_section(song, String(song["sections"][current].get("next", "")))
+		if current < 0:
+			out["ends"] = true
+			return out
+		if started_at.has(current):
+			out["loop_begin"] = started_at[current]
+			return out
+	return out
+
+
+## The first frame after [param frame] where a new beat, bar or pattern starts
+## in the stream rendered for a section, or where the music ends. Returns -1
+## past the end.
+static func next_boundary(song: Dictionary, section_index: int, frame: int, unit: String, sample_hz: int = SAMPLE_HZ) -> int:
+	var row := SongFormat.row_frames(song, sample_hz)
+	var start := 0
+	for s in _chain(song, section_index, sample_hz)["sections"]:
+		for p in song["sections"][s]["order"]:
+			var length := SongFormat.pattern_rows(song, p) * row
+			if frame < start + length:
+				# Beats and bars count from the pattern's first row, as in the grid.
+				var step: int = {"beat": SongFormat.ROWS_PER_BEAT * row, "bar": SongFormat.ROWS_PER_BAR * row}.get(unit, length)
+				return start + mini(((frame - start) / step + 1) * step, length)
+			start += length
+	return -1
 
 
 static func clear_cache() -> void:

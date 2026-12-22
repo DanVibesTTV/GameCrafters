@@ -82,10 +82,11 @@ Shooter blocks added in format 4: event "Power-up collected"; conditions "Power-
 
 ## Music
 
-Songs are shared assets with their own format version (`SongFormat`). A song has instruments, patterns (rows × channels of `[note, instrument, effect, param]` cells) and named sections. Each section plays a list of patterns and then goes on to its `next` section.
+Songs are shared assets with their own format version (`SongFormat`). A song has instruments, patterns (rows × channels of `[note, instrument, effect, param]` cells) and named sections. Patterns can differ in length (song format 2): a pattern is as long as its list of rows, and 16 rows are one bar. Each section plays a list of patterns and then goes on to its `next` section.
 
 - **In TrackerStudio** the `LiveTrackerPlayer` feeds `TrackerSynth.render_stereo()` into an AudioStreamGenerator every frame, so edits are heard at the next row. Web builds need `playback_type = STREAM` and a short pre-roll.
 - **In games** nothing is synthesized while playing. When the runtime loads, `SongRenderer` renders each section, together with the sections after it, into one AudioStreamWAV. Only the sections the game can start (its start section and those named in rules) are rendered on their own. The loop point sits where the chain comes back to a section it already played. The renders are cached, so a playtest restart is instant.
+- **Switching on the beat (arcade format 12).** "Play music section" has a `switch`: `now`, `beat`, `bar` or `pattern`. `SongRenderer.next_boundary` finds the next such point in the song. `MusicPlayer` then joins what is left of the old section up to that point and the new section into one stream, and plays that from the current position. The new section therefore starts exactly on the beat, whatever the frame rate is. On the web the position comes from the clock, because browsers report it late.
 - **Rules** never touch audio. Music blocks make the sim emit a `music` event, and the runtime passes it to its `MusicPlayer`. The sim stays pure logic and deterministic.
 
 A game names its song in `definition.music` (`{"song": id, "start_section": name}`, arcade format 5) and carries the song in the package under `assets/songs/<id>.json`. `ArcadeFormat.prepare` checks that the song exists and is valid, that the start section exists, and that every music block names a section the song has. Hosts pass the package assets to the runtime with `runtime.assets` before `load_game`.

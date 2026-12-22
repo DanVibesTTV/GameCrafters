@@ -137,7 +137,7 @@ func _start(p_pattern: int, from_row: int = 0) -> void:
 	finished = false
 	playing = true
 	pattern_index = p_pattern
-	row = clampi(from_row, 0, int(song["rows"]) - 1)
+	row = clampi(from_row, 0, SongFormat.pattern_rows(song, pattern_index) - 1)
 	tick = 0
 	_countdown = _samples_per_tick()
 	_process_row()
@@ -291,7 +291,7 @@ func _advance_tick() -> void:
 
 func _next_row() -> void:
 	row += 1
-	if row >= int(song["rows"]):
+	if pattern_index >= song["patterns"].size() or row >= SongFormat.pattern_rows(song, pattern_index):
 		row = 0
 		if not _loop_pattern:
 			if not _next_order():

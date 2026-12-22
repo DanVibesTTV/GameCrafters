@@ -79,7 +79,7 @@ func set_song(p_song: Dictionary) -> void:
 
 
 func rows() -> int:
-	return int(song.get("rows", 32))
+	return cells().size()
 
 
 func channels() -> int:
