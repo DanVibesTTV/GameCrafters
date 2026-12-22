@@ -50,6 +50,7 @@ static func saved_path(song_id: String) -> String:
 
 
 static func save(song: Dictionary) -> Error:
+	WebStorage.storing()
 	DirAccess.make_dir_recursive_absolute(SONGS_DIR)
 	return write_file(saved_path(song["song_id"]), song)
 

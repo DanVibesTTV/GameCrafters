@@ -1,0 +1,70 @@
+class_name WelcomeDialog
+extends AcceptDialog
+## The first thing a new player sees, and later the "Help" button: a guided
+## start, the example games, or a new design.
+
+signal guide_picked
+signal example_picked(example: Dictionary)
+signal new_picked
+
+const EXAMPLES := [
+	{"title": "Comet Crown", "path": "res://teasers/comet_crown/comet_crown.gwgame", "icon": "res://teasers/comet_crown/icon.png",
+		"about": "26 waves, power-ups and a boss with three phases"},
+	{"title": "Static Hive", "path": "res://teasers/static_hive/static_hive.gwgame", "icon": "res://teasers/static_hive/icon.png",
+		"about": "Own sprites, walls, healing enemies and a queen"},
+]
+
+
+func _init() -> void:
+	title = "Welcome"
+	ok_button_text = "Close"
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	add_child(box)
+	box.add_child(_text("Build your own space shooter", 24, Color("ffd166")))
+	box.add_child(_text("Place enemies, set the rules with blocks and play your game right away. No coding needed.", 16, Color.WHITE))
+	var guide := _choice("Show me how", "Build your first changes in seven small steps", load("res://app/branding/icon.png"))
+	guide.pressed.connect(_pick.bind(guide_picked.emit))
+	box.add_child(guide)
+	box.add_child(_text("Or open a finished game, play it and change anything", 14, Color("5fd3f3")))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	box.add_child(row)
+	for example: Dictionary in EXAMPLES:
+		var b := _choice(example["title"], example["about"], load(example["icon"]))
+		b.pressed.connect(_pick.bind(example_picked.emit.bind(example)))
+		row.add_child(b)
+	var fresh := Button.new()
+	fresh.text = "Start a new game"
+	fresh.pressed.connect(_pick.bind(new_picked.emit))
+	box.add_child(fresh)
+	box.add_child(_text("\"Save\" keeps your designs in this browser. Use \"Export file\" for a backup or to share a game.\nVersion %s" % ProjectSettings.get_setting("application/config/version"), 12, Color(1, 1, 1, 0.6)))
+
+
+func _pick(then: Callable) -> void:
+	hide()
+	then.call()
+
+
+static func _choice(head: String, about: String, icon: Texture2D) -> Button:
+	var b := Button.new()
+	b.text = "%s\n%s" % [head, about]
+	b.icon = icon
+	b.expand_icon = true
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	b.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	b.add_theme_constant_override("icon_max_width", 64)
+	b.add_theme_constant_override("h_separation", 12)
+	b.custom_minimum_size = Vector2(320, 84)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return b
+
+
+static func _text(text: String, font_size: int, color: Color) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", color)
+	return l

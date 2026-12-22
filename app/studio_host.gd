@@ -41,6 +41,20 @@ func _ready() -> void:
 		_studios.append(studio)
 	_tabs.tab_changed.connect(show_studio)
 	show_studio(0)
+	_studios[0].start_session()
+	var problem := WebStorage.problem()
+	if problem != "":
+		var notice := AcceptDialog.new()
+		notice.title = "Your work can't be saved here"
+		notice.dialog_text = problem
+		notice.dialog_autowrap = true
+		add_child(notice)
+		# After the first frame, on top of the welcome dialog.
+		notice.popup_centered.call_deferred(Vector2i(460, 0))
+
+
+func _process(_delta: float) -> void:
+	WebStorage.set_unsaved(_studios.any(func(s): return s.has_unsaved()))
 
 
 func show_studio(index: int) -> void:

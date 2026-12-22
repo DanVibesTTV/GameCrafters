@@ -50,6 +50,7 @@ static func saved_path(sound_id: String) -> String:
 
 
 static func save(sound: Dictionary) -> Error:
+	WebStorage.storing()
 	DirAccess.make_dir_recursive_absolute(SOUNDS_DIR)
 	var f := FileAccess.open(saved_path(sound["sound_id"]), FileAccess.WRITE)
 	if f == null:

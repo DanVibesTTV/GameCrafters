@@ -47,7 +47,7 @@ func _initialize() -> void:
 	# The other tests live in their own files. They build editor UI, so they wait
 	# for the first frame, when the scene tree is live.
 	await process_frame
-	for file in ["test_tracker", "test_teaser", "test_rule_editor", "test_midi_import", "test_terrain", "test_sprites", "test_hitpoints", "test_sounds", "test_static_hive", "test_side_scroll"]:
+	for file in ["test_tracker", "test_teaser", "test_rule_editor", "test_midi_import", "test_terrain", "test_sprites", "test_hitpoints", "test_sounds", "test_static_hive", "test_side_scroll", "test_first_steps"]:
 		if only.is_empty() or file in only:
 			await load("res://tests/%s.gd" % file).new().run(check, root, func(n): _current = n)
 	print("\n%d checks, %d failures" % [_checks, _failures])
