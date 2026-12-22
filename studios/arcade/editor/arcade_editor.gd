@@ -1,5 +1,5 @@
 extends Control
-## GameCrafters: Arcade editor (space shooter).
+## GameCrafters: Arcade editor (space shooters: scrolling, or Wave Survival).
 ##
 ## Place the player ship and enemies on the level map, set up scoring and game
 ## rules from blocks, playtest without exporting, and save, open, export and
@@ -47,6 +47,15 @@ var _title_edit: LineEdit
 var _enemy_count: Label
 var _selection_label: Label
 var _waves_box: VBoxContainer
+## Wave Survival's waves, in place of the ones made from placed enemies.
+var _arena_waves: ArenaWavesPanel
+## Controls that only make sense in a scrolling game, or only in Wave Survival.
+var _scroll_only: Array[Control] = []
+var _arena_only: Array[Control] = []
+var _aim_pick: OptionButton
+var _endless_check: CheckBox
+var _right_panel: Control
+var _controls_hint: Label
 var _make_wave_button: Button
 var _unwave_button: Button
 var _sections_box: VBoxContainer
@@ -57,6 +66,8 @@ var _block_selection: Array = []
 ## Waves whose settings are unfolded in the waves panel (id -> true).
 var _open_waves := {}
 var _weapon_pick: OptionButton
+var _inertia_pick: OptionButton
+var _background_pick: OptionButton
 var _open_dialog: AcceptDialog
 var _open_list: ItemList
 var _confirm: ConfirmationDialog
@@ -100,6 +111,18 @@ func start_session() -> void:
 func _new_document(scroll: String = ScrollFrame.UP) -> void:
 	document = ArcadeFormat.new_document("Untitled shooter", scroll)
 	var def: Dictionary = document["definition"]
+	if scroll == ScrollFrame.NONE:
+		StarterArena.fill(def)
+	else:
+		_fill_starter_level(def)
+	MusicPanel.apply_default(document)
+	SoundPanel.apply_default(document)
+	_load_into_ui("New design")
+	dirty = false
+	_refresh_title()
+
+
+func _fill_starter_level(def: Dictionary) -> void:
 	# A small starter level so a new design is playable at once.
 	for i in 5:
 		def["enemies"].append({"type": "grunt", "x": 40 + i * 40, "at": 420})
@@ -138,11 +161,6 @@ func _new_document(scroll: String = ScrollFrame.UP) -> void:
 	for col in 15:
 		var type := "brick" if col >= 5 and col <= 9 else ("spikes" if col in [4, 10] else "steel")
 		def["blocks"].append({"type": type, "x": col * ShooterBlocks.BLOCK_SIZE, "at": 1312, "section": "section-1"})
-	MusicPanel.apply_default(document)
-	SoundPanel.apply_default(document)
-	_load_into_ui("New design")
-	dirty = false
-	_refresh_title()
 
 
 func _load_into_ui(status: String) -> void:
@@ -156,9 +174,17 @@ func _load_into_ui(status: String) -> void:
 	_settings["lives"].set_value_no_signal(def["player"]["lives"])
 	_settings["speed"].set_value_no_signal(def["player"]["speed"])
 	_settings["fire_cooldown"].set_value_no_signal(def["player"]["fire_cooldown"])
-	_settings["level_length"].set_value_no_signal(def["field"]["level_length"])
-	_settings["scroll_speed"].set_value_no_signal(def["field"]["scroll_speed"])
+	if _still():
+		_settings["growth"].set_value_no_signal(def["arena"]["growth"])
+		_endless_check.set_pressed_no_signal(def["arena"]["endless"])
+		_aim_pick.select(ShooterBlocks.AIM_MODES.find(def["player"]["aim"]))
+	else:
+		_settings["level_length"].set_value_no_signal(def["field"]["level_length"])
+		_settings["scroll_speed"].set_value_no_signal(def["field"]["scroll_speed"])
 	_weapon_pick.select(maxi(0, ShooterBlocks.WEAPONS.find(def["player"].get("weapon", "single"))))
+	_inertia_pick.select(ShooterBlocks.INERTIA.keys().find(def["player"].get("inertia", "none")))
+	_settings["brightness"].set_value_no_signal(GameBackground.settings_of(def)["brightness"])
+	_show_background()
 	_music_panel.set_document(document)
 	_sprite_panel.set_document(document)
 	_sound_panel.enemy_types = _canvas.art.enemy_types
@@ -170,15 +196,50 @@ func _load_into_ui(status: String) -> void:
 	_set_status(status)
 
 
+## Shows the game's background in its picker. "My sprite" is only there while
+## the game has a background tile of its own.
+func _show_background() -> void:
+	var background := GameBackground.settings_of(document["definition"])
+	var styles := GameBackground.STYLES.keys()
+	if _background_pick.item_count > styles.size():
+		_background_pick.remove_item(styles.size())
+	if background["sprite"] != "":
+		_background_pick.add_item("My sprite")
+		_background_pick.select(styles.size())
+	else:
+		_background_pick.select(styles.find(background["style"]))
+
+
+func _pick_background(i: int) -> void:
+	if i >= GameBackground.STYLES.size():
+		return
+	document["definition"].get_or_add("background", GameBackground.default_settings())["style"] = GameBackground.STYLES.keys()[i]
+	_sprite_panel.clear_background()
+	_on_types_changed()
+
+
 func _sideways() -> bool:
 	return ScrollFrame.is_sideways(document["definition"])
 
 
-## Lays the level map out for the game's scroll direction.
+## True for a Wave Survival game.
+func _still() -> bool:
+	return ArcadeFormat.is_arena(document["definition"])
+
+
+## Lays the editor out for the game's scroll direction, or for Wave Survival.
 func _apply_scroll_direction() -> void:
 	var sideways := _sideways()
+	var still := _still()
+	for c in _scroll_only:
+		c.visible = not still
+	for c in _arena_only:
+		c.visible = still
+	_controls_hint.text = ("Left click: select, drag\nDrag with a block tool: paint blocks\nDrag on empty space: box select\nCtrl+A: select all\nRight click: erase\nDelete: remove selected" if still
+		else "Left click: place, select, drag\nShift+click: add to selection\nDrag with a block tool: paint blocks\nDrag on empty space: box select\nCtrl+A: select all\nRight click: erase\nMouse wheel: scroll level\nDelete: remove selected")
+	_playtest_screen.mouse_default_cursor_shape = Control.CURSOR_CROSS if still else Control.CURSOR_ARROW
 	_editor_area.vertical = sideways
-	_canvas_scroll.visible = not sideways
+	_canvas_scroll.visible = not sideways and not still
 	_canvas_scroll_sideways.visible = sideways
 	# A wide game screen gets the full width, with the playtest log under it.
 	_playtest_area.vertical = sideways
@@ -205,6 +266,8 @@ func _on_changed(mark_dirty: bool = true) -> void:
 	SoundPanel.sync_assets(document)
 	_refresh_title()
 	_enemy_count.text = "%d enemies, %d blocks placed" % [document["definition"]["enemies"].size(), document["definition"]["blocks"].size()]
+	if _still():
+		_enemy_count.text = "%d enemies in waves, %d blocks placed" % [ArenaWavesPanel.count_enemies(document["definition"]["waves"]), document["definition"]["blocks"].size()]
 	_rebuild_waves()
 	_rebuild_sections()
 	_sync_scroll()
@@ -403,10 +466,15 @@ func _open_document(doc: Dictionary, errors: PackedStringArray, name: String = "
 static func _is_editable(doc: Dictionary) -> bool:
 	if doc.is_empty() or typeof(doc.get("manifest")) != TYPE_DICTIONARY:
 		return false
-	if doc["manifest"].get("genre", "") != ArcadeFormat.GENRE or typeof(doc["manifest"].get("title")) != TYPE_STRING:
+	if not doc["manifest"].get("genre", "") in [ArcadeFormat.GENRE, ArcadeFormat.GENRE_SURVIVAL] or typeof(doc["manifest"].get("title")) != TYPE_STRING:
 		return false
 	var def = doc.get("definition")
 	if typeof(def) != TYPE_DICTIONARY:
+		return false
+	if typeof(def.get("field")) == TYPE_DICTIONARY \
+			and ArcadeFormat.is_arena(def) != (doc["manifest"]["genre"] == ArcadeFormat.GENRE_SURVIVAL):
+		return false
+	if typeof(def.get("field")) == TYPE_DICTIONARY and ArcadeFormat.is_arena(def) and not ArenaWavesPanel.can_show(def):
 		return false
 	return typeof(def.get("field")) == TYPE_DICTIONARY and typeof(def.get("player")) == TYPE_DICTIONARY \
 		and typeof(def.get("enemies")) == TYPE_ARRAY and typeof(def.get("rules")) == TYPE_ARRAY \
@@ -533,6 +601,7 @@ func _start_playtest() -> void:
 	_runtime.rule_error.connect(func(m): _log("RULE ERROR: " + m))
 	_runtime.finished.connect(_on_playtest_finished)
 	_runtime.assets = result.document.get("assets", {})
+	_runtime.pointer_provider = ArcadeControls.pointer_on.bind(_playtest_screen)
 	_music_panel.stop_preview()
 	_sound_panel.stop_preview()
 	var errors := _runtime.load_game(result.document["definition"].duplicate(true), GameSession.new(document["manifest"]["game_id"], true))
@@ -542,13 +611,16 @@ func _start_playtest() -> void:
 		_runtime = null
 		return
 	_playtest_screen.texture = _runtime.get_screen_texture()
+	_fit_playtest_screen()
 	_playtest_log.clear()
 	_editor_area.visible = false
 	_playtest_area.visible = true
+	_right_panel.visible = not _still()  # a bigger screen is easier to aim on
 	_playtest_button.text = "Stop playtest"
 	get_viewport().gui_release_focus()
 	_runtime.start()
-	_set_status("Playtesting. Arrows/WASD move, Space fires, Esc pauses.")
+	_set_status("Playtesting. Arrows/WASD move, %s, Esc pauses." % ("Space fires" if not _still() else {
+		"free": "the mouse aims and fires", "move": "Space fires where you fly", "auto": "the ship fires by itself"}[document["definition"]["player"]["aim"]]))
 
 
 func _restart_playtest() -> void:
@@ -568,6 +640,7 @@ func _stop_playtest() -> void:
 	_playtest_screen.texture = null
 	_editor_area.visible = true
 	_playtest_area.visible = false
+	_right_panel.visible = true
 	_playtest_button.text = "Playtest (F5)"
 	_set_status("Back in the editor.")
 
@@ -577,9 +650,12 @@ func _process(_delta: float) -> void:
 		_write_draft()
 	if _runtime and _runtime.sim:
 		var sim := _runtime.sim
-		_playtest_info.text = "State: %s\nScore: %d\nLives: %d\nMultiplier: x%s\nLevel: %d / %d\nEnemies on screen: %d\nTime: %ds" % [
+		var progress := "Level: %d / %d" % [int(sim.distance), int(sim.level_length)]
+		if sim is ArenaSim:
+			progress = "Wave: %d" % sim.wave_number if sim.endless else "Wave: %d / %d" % [sim.wave_number, sim.wave_total]
+		_playtest_info.text = "State: %s\nScore: %d\nLives: %d\nMultiplier: x%s\n%s\nEnemies on screen: %d\nTime: %ds" % [
 			GameLifecycle.state_name(_runtime.lifecycle.state), sim.score, sim.player_lives, str(sim.multiplier),
-			int(sim.distance), int(sim.level_length), sim.enemies.size(), sim.tick / ShooterSim.TICK_RATE]
+			progress, sim.enemies.size(), sim.tick / ShooterSim.TICK_RATE]
 
 
 func _on_playtest_event(event: GameEvent) -> void:
@@ -761,6 +837,9 @@ func _group_row(group: Dictionary, color: Color, kind: String, count: int, on_se
 
 
 func _rebuild_waves() -> void:
+	if _still():
+		_arena_waves.show_waves(document["definition"], _canvas.art.enemy_types)
+		return
 	for c in _waves_box.get_children():
 		c.queue_free()
 	var def: Dictionary = document["definition"]
@@ -869,7 +948,7 @@ func _rebuild_rules() -> void:
 		row.sounds = sounds
 		row.enemy_types = _canvas.art.enemy_types
 		row.sideways = _sideways()
-		row.setup(rules[i], ShooterBlocks.library(), i, document["definition"]["waves"])
+		row.setup(rules[i], ShooterBlocks.library_for(document["definition"]), i, document["definition"]["waves"])
 		row.changed.connect(_on_changed)
 		row.remove_requested.connect(func():
 			rules.remove_at(i)
@@ -890,6 +969,7 @@ func _add_rule() -> void:
 ## The game's own types or a sprite changed: the map, rules and problems follow.
 func _on_types_changed() -> void:
 	_canvas.art = GameArt.new(document["definition"], document.get("assets", {}))
+	_show_background()
 	_sound_panel.enemy_types = _canvas.art.enemy_types
 	_sound_panel.refresh()
 	_rebuild_hitpoints()
@@ -1005,7 +1085,8 @@ func _build_ui() -> void:
 	_canvas.gui_input.connect(func(_e): _sync_scroll())
 	_canvas.changed_view.connect(_sync_scroll)
 	_center.add_child(_build_playtest_area())
-	body.add_child(_margin(_build_right_panel(), 8))
+	_right_panel = _margin(_build_right_panel(), 8)
+	body.add_child(_right_panel)
 	var status_bar := PanelContainer.new()
 	_status = Label.new()
 	_status.text = ""
@@ -1023,7 +1104,7 @@ func _build_top_bar() -> Control:
 	_title_label.add_theme_font_size_override("font_size", 18)
 	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(_title_label)
-	row.add_child(_button("New", func(): _ask_discard(_show_new_dialog), "Start a new design, scrolling up or sideways"))
+	row.add_child(_button("New", func(): _ask_discard(_show_new_dialog), "Start a new design: a scrolling shooter or Wave Survival"))
 	row.add_child(_button("Open…", _show_open_dialog, "Open a saved design"))
 	_save_button = _button("Save", _save, "Save this design (Ctrl+S)")
 	row.add_child(_save_button)
@@ -1066,11 +1147,13 @@ func _build_left_panel() -> Control:
 		_tool_buttons[t] = b
 		if t == "select":
 			_select_button = b
+		if ShooterBlocks.ENEMY_TYPES.has(t):
+			_scroll_only.append(b)
 		panel.add_child(b)
 	_sprite_panel = SpritePanel.new()
 	_sprite_panel.tool_group = group
 	_sprite_panel.changed.connect(_on_types_changed)
-	_sprite_panel.tool_picked.connect(func(id): _canvas.tool = id)
+	_sprite_panel.tool_picked.connect(_on_own_tool)
 	_sprite_panel.tool_removed.connect(func(id):
 		if _canvas.tool == id:
 			_use_select_tool())
@@ -1084,6 +1167,15 @@ func _build_left_panel() -> Control:
 	panel.add_child(_enemy_count)
 	panel.add_child(HSeparator.new())
 	panel.add_child(_heading("Waves"))
+	_arena_waves = ArenaWavesPanel.new()
+	_arena_waves.changed.connect(_on_changed)
+	_arena_waves.waves_changed.connect(func():
+		_rebuild_rules()
+		_on_changed())
+	_arena_waves.wave_renamed.connect(_rebuild_rules)
+	panel.add_child(_arena_waves)
+	_arena_only.append(_arena_waves)
+	var placed_from := panel.get_child_count()
 	_selection_label = Label.new()
 	_selection_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
 	_selection_label.autowrap_mode = TextServer.AUTOWRAP_WORD
@@ -1102,6 +1194,8 @@ func _build_left_panel() -> Control:
 	panel.add_child(_unsection_button)
 	_sections_box = VBoxContainer.new()
 	panel.add_child(_sections_box)
+	for i in range(placed_from, panel.get_child_count()):
+		_scroll_only.append(panel.get_child(i))
 	panel.add_child(HSeparator.new())
 	panel.add_child(_heading("Game"))
 	_title_edit = LineEdit.new()
@@ -1116,7 +1210,11 @@ func _build_left_panel() -> Control:
 	_settings["fire_cooldown"] = _spin_setting(panel, "Fire delay (ticks)", 2, 30, 1, func(v): document["definition"]["player"]["fire_cooldown"] = int(v))
 	_settings["level_length"] = _spin_setting(panel, "Level length", 320, 20000, 80, func(v): document["definition"]["field"]["level_length"] = int(v))
 	_settings["scroll_speed"] = _spin_setting(panel, "Scroll speed", 5, 200, 5, func(v): document["definition"]["field"]["scroll_speed"] = int(v))
+	_scroll_only.append(_settings["level_length"].get_parent())
+	_scroll_only.append(_settings["scroll_speed"].get_parent())
+	_build_arena_settings(panel)
 	var scroll_row := HBoxContainer.new()
+	_scroll_only.append(scroll_row)
 	scroll_row.tooltip_text = "Which way the game flies. You pick it when you start a new design."
 	var scroll_name := Label.new()
 	scroll_name.text = "Scrolls"
@@ -1139,6 +1237,15 @@ func _build_left_panel() -> Control:
 		_on_changed())
 	weapon_row.add_child(_weapon_pick)
 	panel.add_child(weapon_row)
+	_inertia_pick = _pick_setting(panel, "Inertia", ShooterBlocks.INERTIA_LABELS.values(),
+		"How long the ship keeps drifting when the player lets go. Off: it stops at once.", func(i):
+			document["definition"]["player"]["inertia"] = ShooterBlocks.INERTIA.keys()[i]
+			_on_changed())
+	_background_pick = _pick_setting(panel, "Background", GameBackground.STYLES.values(),
+		"Only a picture: it does not change how the game plays.\nParallax: layers move at different speeds.\nFor a tile of your own, use a sprite as \"Background tile\" under My sprites.", _pick_background)
+	_settings["brightness"] = _spin_setting(panel, "Brightness (%)", GameBackground.MIN_BRIGHTNESS, GameBackground.MAX_BRIGHTNESS, 5, func(v):
+		document["definition"].get_or_add("background", GameBackground.default_settings())["brightness"] = int(v)
+		_canvas.art = GameArt.new(document["definition"], document.get("assets", {})))
 	panel.add_child(HSeparator.new())
 	_music_panel = MusicPanel.new()
 	_music_panel.changed.connect(func():
@@ -1150,11 +1257,63 @@ func _build_left_panel() -> Control:
 	_sound_panel.changed.connect(_on_changed)
 	panel.add_child(_sound_panel)
 	var hint := Label.new()
-	hint.text = "Left click: place, select, drag\nShift+click: add to selection\nDrag with a block tool: paint blocks\nDrag on empty space: box select\nCtrl+A: select all\nRight click: erase\nMouse wheel: scroll level\nDelete: remove selected"
+	_controls_hint = hint
 	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
 	hint.add_theme_font_size_override("font_size", 12)
 	panel.add_child(hint)
 	return panel
+
+
+func _pick_setting(panel: Control, text: String, choices: Array, tip: String, apply: Callable) -> OptionButton:
+	var row := HBoxContainer.new()
+	var label := Label.new()
+	label.text = text
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	var pick := OptionButton.new()
+	pick.tooltip_text = tip
+	for c in choices:
+		pick.add_item(c)
+	pick.item_selected.connect(apply)
+	row.add_child(pick)
+	panel.add_child(row)
+	return pick
+
+
+## How the ship aims, and whether the waves repeat.
+func _build_arena_settings(panel: Control) -> void:
+	var aim_row := HBoxContainer.new()
+	var aim_label := Label.new()
+	aim_label.text = "Aim"
+	aim_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	aim_row.add_child(aim_label)
+	_aim_pick = OptionButton.new()
+	_aim_pick.tooltip_text = "Mouse, right stick: aim apart from flying.\nWhere it flies: the ship shoots the way it moves.\nBy itself: it aims and fires at the nearest enemy."
+	for mode in ShooterBlocks.AIM_MODES:
+		_aim_pick.add_item(ShooterBlocks.value_label(mode))
+	_aim_pick.item_selected.connect(func(i):
+		document["definition"]["player"]["aim"] = ShooterBlocks.AIM_MODES[i]
+		_on_changed())
+	aim_row.add_child(_aim_pick)
+	panel.add_child(aim_row)
+	_endless_check = CheckBox.new()
+	_endless_check.text = "Endless: waves repeat"
+	_endless_check.tooltip_text = "After the last wave the first one comes again, with more enemies. Play for the highest score."
+	_endless_check.toggled.connect(func(on):
+		document["definition"]["arena"]["endless"] = on
+		_on_changed())
+	panel.add_child(_endless_check)
+	_settings["growth"] = _spin_setting(panel, "More each time (%)", 0, 200, 5, func(v): document["definition"]["arena"]["growth"] = int(v))
+	_arena_only.append_array([aim_row, _endless_check, _settings["growth"].get_parent()])
+
+
+## The player picked one of the game's own types.
+func _on_own_tool(id: String) -> void:
+	if _still() and _canvas.art.enemy_types.has(id):
+		_use_select_tool()
+		_set_status("\"%s\" is in the game. Add it to a wave under Waves." % _canvas.art.enemy_types[id]["label"])
+		return
+	_canvas.tool = id
 
 
 func _build_right_panel() -> Control:
@@ -1190,13 +1349,16 @@ func _build_right_panel() -> Control:
 func _build_playtest_area() -> Control:
 	_playtest_area = BoxContainer.new()
 	_playtest_area.visible = false
+	var space := Control.new()
+	space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	space.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	space.resized.connect(_fit_playtest_screen)
+	_playtest_area.add_child(space)
 	_playtest_screen = TextureRect.new()
-	_playtest_screen.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_playtest_screen.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_playtest_screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_playtest_screen.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_playtest_screen.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_playtest_area.add_child(_playtest_screen)
+	space.add_child(_playtest_screen)
 	_playtest_side = BoxContainer.new()
 	_playtest_side.vertical = true
 	_playtest_area.add_child(_playtest_side)
@@ -1222,7 +1384,21 @@ func _build_playtest_area() -> Control:
 	return _playtest_area
 
 
-## Asks for the scroll direction, then starts the new design.
+## Shows the game as big as there is room. A Wave Survival screen grows in
+## whole steps, so its small text and sprites stay sharp.
+func _fit_playtest_screen() -> void:
+	var room: Vector2 = _playtest_screen.get_parent().size
+	var fit := room
+	if _runtime and _still():
+		var screen := _runtime.frame.screen_size()
+		var steps := floorf(minf(room.x / screen.x, room.y / screen.y))
+		if steps >= 1.0:
+			fit = screen * steps
+	_playtest_screen.position = ((room - fit) / 2.0).floor()
+	_playtest_screen.size = fit
+
+
+## Asks for the kind of game, then starts the new design.
 func _show_new_dialog() -> void:
 	_new_dialog.popup_centered()
 
@@ -1235,18 +1411,19 @@ func _build_new_dialog() -> void:
 	box.add_theme_constant_override("separation", 12)
 	_new_dialog.add_child(box)
 	var ask := Label.new()
-	ask.text = "Which way does your game scroll?"
+	ask.text = "What kind of game do you want to make?"
 	ask.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(ask)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	box.add_child(row)
-	for choice in [[ScrollFrame.UP, "Up", "The ship flies up the screen, and enemies come from the top."],
-			[ScrollFrame.RIGHT, "Sideways", "The ship flies to the right, and enemies come from the right."]]:
+	for choice in [[ScrollFrame.UP, "Scrolls up", "The ship flies up the screen, and enemies come from the top."],
+			[ScrollFrame.RIGHT, "Scrolls sideways", "The ship flies to the right, and enemies come from the right."],
+			[ScrollFrame.NONE, "Wave Survival", "One square map. Waves of enemies come from all around the ship."]]:
 		var b := _button(choice[1], func():
 			_new_dialog.hide()
 			_new_document(choice[0]), choice[2])
-		b.icon = _direction_picture(choice[0] == ScrollFrame.RIGHT)
+		b.icon = _direction_picture(choice[0])
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		b.custom_minimum_size = Vector2(200, 210)
@@ -1255,15 +1432,18 @@ func _build_new_dialog() -> void:
 
 
 ## A tiny picture of a game screen: the ship at its start and three enemies ahead.
-static func _direction_picture(sideways: bool) -> ImageTexture:
+static func _direction_picture(scroll: String) -> ImageTexture:
 	const SCALE := 2
-	var frame := ScrollFrame.new({"field": {"scroll": ScrollFrame.RIGHT if sideways else ScrollFrame.UP}})
+	var frame := ScrollFrame.new({"field": {"scroll": scroll}})
 	var img := Image.create(160, 160, false, Image.FORMAT_RGBA8)
 	var size := Vector2i(frame.screen_size() / 2)
 	var corner := (img.get_size() - size) / 2
 	img.fill_rect(Rect2i(corner, size), Color("0b0d1f"))
-	for item in [["player", Vector2(120, 270)], ["grunt", Vector2(50, 90)], ["zigzag", Vector2(120, 50)], ["grunt", Vector2(190, 90)]]:
-		var sprite := PixelSprites.make_image(item[0], SCALE, sideways)
+	var items := [["player", Vector2(120, 270)], ["grunt", Vector2(50, 90)], ["zigzag", Vector2(120, 50)], ["grunt", Vector2(190, 90)]]
+	if frame.still:
+		items = [["player", Vector2(144, 152)], ["grunt", Vector2(50, 60)], ["zigzag", Vector2(238, 80)], ["diver", Vector2(40, 210)], ["grunt", Vector2(150, 258)], ["zigzag", Vector2(246, 220)]]
+	for item in items:
+		var sprite := PixelSprites.make_image(item[0], SCALE, frame.sideways)
 		img.blit_rect(sprite, Rect2i(Vector2i.ZERO, sprite.get_size()), corner + Vector2i(frame.to_screen(item[1]) / 2) - sprite.get_size() / 2)
 	return ImageTexture.create_from_image(img)
 

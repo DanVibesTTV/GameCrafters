@@ -38,13 +38,23 @@ extends RefCounted
 ##      Everything else keeps its meaning in both: "x" runs across the flight
 ##      path and "at" along it. [ScrollFrame] turns the field for the screen.
 ##      Own enemy types can have a "width" (of their art) next to "height".
+##  14  Wave Survival: a second genre (GENRE_SURVIVAL) with "field.scroll"
+##      "none": one square map that never scrolls. Its waves have "groups" of
+##      enemies that come in around the ship instead of enemies placed on a map,
+##      "arena" holds its own settings and "player.aim" how the ship aims.
+##      Scrolling shooters are unchanged. Two optional settings for every game:
+##      "player.inertia" (the ship drifts on, "none" if missing) and
+##      "background" (see [GameBackground], the standard one if missing).
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
 ## old migration once it has shipped.
 
+## Scrolling shooters.
 const GENRE := "arcade.shooter"
-const CURRENT_VERSION := 13
+## Wave Survival: enemies come in waves around the ship on a fixed square map.
+const GENRE_SURVIVAL := "arcade.survival"
+const CURRENT_VERSION := 14
 const MAX_WAVES := 64
 const MAX_BLOCKS := 4000
 const MAX_SECTIONS := 64
@@ -52,26 +62,59 @@ const MAX_OWN_TYPES := 32
 const MAX_HIT_RADIUS := 32
 const FIELD_WIDTH := 240
 const FIELD_HEIGHT := 320
+## Wave Survival maps are square: 18 x 18 blocks. With the strip above it, the
+## screen is 288 x 304, which shows at twice its size in a 1280 x 720 editor.
+const ARENA_SIZE := 288
+## Limits of a Wave Survival wave.
+const MAX_GROUPS := 8
+const MAX_GROUP_COUNT := 100
 
 
 static func migrations() -> Dictionary:
-	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10, 10: _migrate_v10_to_v11, 11: _migrate_v11_to_v12, 12: _migrate_v12_to_v13}
+	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10, 10: _migrate_v10_to_v11, 11: _migrate_v11_to_v12, 12: _migrate_v12_to_v13, 13: _migrate_v13_to_v14}
 
 
-## [param scroll]: ScrollFrame.UP, or ScrollFrame.RIGHT for a side-scroller.
+## [param scroll]: ScrollFrame.UP, ScrollFrame.RIGHT for a side-scroller, or
+## ScrollFrame.NONE for Wave Survival.
 static func new_document(title: String = "Untitled shooter", scroll: String = ScrollFrame.UP) -> Dictionary:
 	return {
 		"format_version": CURRENT_VERSION,
-		"manifest": GamePackage.new_manifest(GENRE, title),
+		"manifest": GamePackage.new_manifest(GENRE_SURVIVAL if scroll == ScrollFrame.NONE else GENRE, title),
 		"definition": default_definition(scroll),
 	}
 
 
 static func default_definition(scroll: String = ScrollFrame.UP) -> Dictionary:
+	var def := _shooter_definition(scroll)
+	if scroll == ScrollFrame.NONE:
+		def["field"] = {"width": ARENA_SIZE, "height": ARENA_SIZE, "scroll": scroll}
+		def["player"].merge({"x": ARENA_SIZE / 2, "y": ARENA_SIZE / 2, "aim": "free"}, true)
+		def["waves"] = [ShooterBlocks.default_arena_wave("wave-1", "Wave 1")]
+		def["arena"] = default_arena()
+	return def
+
+
+## Wave Survival's own settings. "endless": after the last wave the first one
+## comes again, each time with "growth" percent more enemies.
+static func default_arena() -> Dictionary:
+	return {"endless": false, "growth": 25}
+
+
+## True for Wave Survival games.
+static func is_arena(definition: Dictionary) -> bool:
+	return ScrollFrame.is_still(definition)
+
+
+static func field_size(definition: Dictionary) -> Vector2i:
+	return Vector2i(ARENA_SIZE, ARENA_SIZE) if is_arena(definition) else Vector2i(FIELD_WIDTH, FIELD_HEIGHT)
+
+
+static func _shooter_definition(scroll: String) -> Dictionary:
 	return {
 		"seed": 1,
 		"field": {"width": FIELD_WIDTH, "height": FIELD_HEIGHT, "level_length": 1600, "scroll_speed": 30, "scroll": scroll},
-		"player": {"x": 120, "y": 290, "lives": 3, "speed": 100, "fire_cooldown": 8, "weapon": "single", "sprite": ""},
+		"player": {"x": 120, "y": 290, "lives": 3, "speed": 100, "fire_cooldown": 8, "weapon": "single", "sprite": "", "inertia": "none"},
+		"background": GameBackground.default_settings(),
 		"enemy_types": [],
 		"block_types": [],
 		"enemy_hp": {},
@@ -127,11 +170,13 @@ static func prepare(document: Dictionary) -> FormatMigrator.Result:
 		result.errors.append("The design has no manifest.")
 		return result
 	result.errors.append_array(GamePackage.validate_manifest(manifest))
-	if manifest.get("genre", "") != GENRE:
+	if not manifest.get("genre", "") in [GENRE, GENRE_SURVIVAL]:
 		result.errors.append("This is a \"%s\" game, not a space shooter." % manifest.get("genre", "?"))
 	if not result.ok():
 		return result
 	result.errors.append_array(validate_definition(result.document.get("definition", {})))
+	if result.ok() and is_arena(result.document["definition"]) != (manifest["genre"] == GENRE_SURVIVAL):
+		result.errors.append("The game's genre does not match its map.")
 	if result.ok():
 		result.errors.append_array(_check_music(result.document))
 		result.errors.append_array(_check_sprites(result.document))
@@ -181,6 +226,8 @@ static func sprite_uses(definition: Dictionary) -> Array:
 	var uses := []
 	if definition["player"].get("sprite", "") != "":
 		uses.append({"name": "The player ship", "sprite": definition["player"]["sprite"]})
+	if GameBackground.settings_of(definition)["sprite"] != "":
+		uses.append({"name": "The background", "sprite": definition["background"]["sprite"]})
 	for t in definition["enemy_types"] + definition["block_types"]:
 		uses.append({"name": "\"%s\"" % t["name"], "sprite": t["sprite"]})
 	return uses
@@ -318,6 +365,7 @@ static func validate_definition(definition) -> PackedStringArray:
 		errors.append("The game's scroll direction is unknown.")
 		return errors
 	errors.append_array(check_own_types(definition))
+	errors.append_array(GameBackground.check(definition))
 	if not errors.is_empty():
 		return errors
 	var enemy_types := ShooterBlocks.enemy_catalog(definition)
@@ -333,11 +381,19 @@ static func validate_definition(definition) -> PackedStringArray:
 		errors.append("The player needs at least one life.")
 	if not player.get("weapon", "single") in ShooterBlocks.WEAPONS:
 		errors.append("The ship's starting weapon is unknown.")
-	var field: Dictionary = definition["field"]
-	if int(field.get("level_length", 0)) < FIELD_HEIGHT:
-		errors.append("The level must be at least %d pixels long." % FIELD_HEIGHT)
-	if float(field.get("scroll_speed", 0)) <= 0.0:
-		errors.append("The scroll speed must be above zero.")
+	if not ShooterBlocks.INERTIA.has(player.get("inertia", "none")):
+		errors.append("The ship's inertia setting is unknown.")
+	var arena := is_arena(definition)
+	if arena:
+		errors.append_array(_check_arena(definition))
+		if not errors.is_empty():
+			return errors
+	else:
+		var field: Dictionary = definition["field"]
+		if int(field.get("level_length", 0)) < FIELD_HEIGHT:
+			errors.append("The level must be at least %d pixels long." % FIELD_HEIGHT)
+		if float(field.get("scroll_speed", 0)) <= 0.0:
+			errors.append("The scroll speed must be above zero.")
 	var wave_names := {}
 	var waves = definition["waves"]
 	if typeof(waves) != TYPE_ARRAY or waves.size() > MAX_WAVES:
@@ -350,7 +406,9 @@ static func validate_definition(definition) -> PackedStringArray:
 		if wave_names.has(w["id"]):
 			errors.append("Two waves share the id \"%s\"." % w["id"])
 		wave_names[w["id"]] = w["name"]
-		errors.append_array(_check_wave_settings(w))
+		errors.append_array(_check_wave_settings(w, arena))
+		if arena:
+			errors.append_array(_check_arena_wave(w, enemy_types))
 	var enemies: Array = definition["enemies"]
 	for i in enemies.size():
 		var e = enemies[i]
@@ -374,18 +432,17 @@ static func validate_definition(definition) -> PackedStringArray:
 		if w.get("wait_section", "") != "" and not section_names.has(w["wait_section"]):
 			errors.append("Wave \"%s\" waits for a section that no longer exists." % w["name"])
 	errors.append_array(_check_blocks(definition, section_names))
-	var compiled := BlockCompiler.new(ShooterBlocks.library()).compile(definition["rules"])
+	var compiled := BlockCompiler.new(ShooterBlocks.library_for(definition)).compile(definition["rules"])
 	errors.append_array(compiled.errors)
 	if compiled.ok():
-		errors.append_array(_check_group_refs(definition["rules"], {"wave": wave_names, "block_section": section_names, "enemy_type": enemy_types}))
+		errors.append_array(_check_group_refs(definition["rules"], ShooterBlocks.library_for(definition), {"wave": wave_names, "block_section": section_names, "enemy_type": enemy_types}))
 	return errors
 
 
 ## Rule blocks that name a wave, section or enemy type must name one that exists.
 ## [param names]: parameter type -> known ids.
-static func _check_group_refs(rules: Array, names: Dictionary) -> PackedStringArray:
+static func _check_group_refs(rules: Array, lib: BlockLibrary, names: Dictionary) -> PackedStringArray:
 	var errors := PackedStringArray()
-	var lib := ShooterBlocks.library()
 	for i in rules.size():
 		var blocks: Array = rules[i].get("actions", []).duplicate()
 		var stack: Array = [rules[i].get("condition")] if rules[i].get("condition") != null else []
@@ -404,12 +461,53 @@ static func _check_group_refs(rules: Array, names: Dictionary) -> PackedStringAr
 	return errors
 
 
-static func _check_wave_settings(w: Dictionary) -> PackedStringArray:
+## Wave Survival's own settings.
+static func _check_arena(definition: Dictionary) -> PackedStringArray:
+	var errors := PackedStringArray()
+	var arena = definition.get("arena")
+	if typeof(arena) != TYPE_DICTIONARY or typeof(arena.get("endless")) != TYPE_BOOL or not _in_range(arena.get("growth"), 0, 200):
+		errors.append("The settings for repeating the waves are broken.")
+	if not definition["player"].get("aim") in ShooterBlocks.AIM_MODES:
+		errors.append("The way the ship aims is unknown.")
+	if not _in_range(definition["player"].get("x"), 0, ARENA_SIZE) or not _in_range(definition["player"].get("y"), 0, ARENA_SIZE):
+		errors.append("The ship starts outside the map.")
+	if typeof(definition["enemies"]) != TYPE_ARRAY or not definition["enemies"].is_empty():
+		errors.append("Wave Survival enemies belong in waves, not on the map.")
+	var waves = definition["waves"]
+	if typeof(waves) == TYPE_ARRAY and not waves.any(func(w): return typeof(w) == TYPE_DICTIONARY and not w.get("on_cue", false)):
+		errors.append("Add a wave that does not wait for \"Send wave\".")
+	return errors
+
+
+static func _check_arena_wave(w: Dictionary, enemy_types: Dictionary) -> PackedStringArray:
 	var errors := PackedStringArray()
 	var name: String = w["name"]
-	if not w.get("path", "default") in ShooterBlocks.PATHS:
+	if not w.get("spawn") in ShooterBlocks.SPAWN_PLACES:
+		errors.append("Wave \"%s\" comes from an unknown place." % name)
+	if not _in_range(w.get("delay"), 0, 60):
+		errors.append("Wave \"%s\" needs a break between 0 and 60 seconds." % name)
+	if not _in_range(w.get("next_after"), 0, 300):
+		errors.append("Wave \"%s\" must send the next one after 0 to 300 seconds." % name)
+	var groups = w.get("groups")
+	if typeof(groups) != TYPE_ARRAY or groups.size() > MAX_GROUPS:
+		errors.append("The enemies of wave \"%s\" are broken, or there are more than %d kinds." % [name, MAX_GROUPS])
+	elif groups.is_empty():
+		errors.append("Wave \"%s\" has no enemies. Add some, or delete the wave." % name)
+	else:
+		for g in groups:
+			if typeof(g) != TYPE_DICTIONARY or not enemy_types.has(g.get("type")):
+				errors.append("Wave \"%s\" has an enemy of an unknown type." % name)
+			elif not _in_range(g.get("count"), 1, MAX_GROUP_COUNT):
+				errors.append("Wave \"%s\" needs 1 to %d enemies of each kind." % [name, MAX_GROUP_COUNT])
+	return errors
+
+
+static func _check_wave_settings(w: Dictionary, arena := false) -> PackedStringArray:
+	var errors := PackedStringArray()
+	var name: String = w["name"]
+	if not w.get("path", "default") in (ShooterBlocks.ARENA_PATHS if arena else ShooterBlocks.PATHS):
 		errors.append("Wave \"%s\" has an unknown movement path." % name)
-	if not w.get("fire", "default") in ShooterBlocks.FIRE_PATTERNS:
+	if not w.get("fire", "default") in (ShooterBlocks.ARENA_FIRE_PATTERNS if arena else ShooterBlocks.FIRE_PATTERNS):
 		errors.append("Wave \"%s\" has an unknown shot pattern." % name)
 	var speed = w.get("speed", 100)
 	if not typeof(speed) in [TYPE_INT, TYPE_FLOAT] or speed < 25 or speed > 300:
@@ -440,7 +538,8 @@ static func _check_blocks(definition: Dictionary, section_names: Dictionary) -> 
 		return errors
 	var size := ShooterBlocks.BLOCK_SIZE
 	var player: Dictionary = definition["player"]
-	var ship := Vector2(player.get("x", FIELD_WIDTH / 2.0), FIELD_HEIGHT - float(player.get("y", FIELD_HEIGHT - 30)))
+	var field := field_size(definition)
+	var ship := Vector2(player.get("x", field.x / 2.0), field.y - float(player.get("y", field.y - 30)))
 	var ship_box := Rect2(ship, Vector2.ZERO).grow(ShooterSim.PLAYER_HALF)
 	var seen := {}
 	var block_types := ShooterBlocks.block_catalog(definition)
@@ -449,7 +548,8 @@ static func _check_blocks(definition: Dictionary, section_names: Dictionary) -> 
 		if typeof(b) != TYPE_DICTIONARY or not block_types.has(b.get("type", "")):
 			errors.append("Block %d has an unknown type." % (i + 1))
 			continue
-		if not _on_grid(b.get("x")) or not _on_grid(b.get("at")) or b["x"] > FIELD_WIDTH - size:
+		if not _on_grid(b.get("x")) or not _on_grid(b.get("at")) or b["x"] > field.x - size \
+				or (is_arena(definition) and b["at"] > field.y - size):
 			errors.append("Block %d is not on the grid." % (i + 1))
 			continue
 		if b.has("section") and not section_names.has(b["section"]):
@@ -538,7 +638,7 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 	var rules: Array = definition.get("rules", [])
 	for i in rules.size():
 		var r: Dictionary = rules[i]
-		var provides: Array = ShooterBlocks.library().events[r["event"]]["provides"]
+		var provides: Array = ShooterBlocks.library_for(definition).events[r["event"]]["provides"]
 		for a in r.get("actions", []):
 			if a.get("block", "") == "add_hitpoints":
 				var to: String = a["params"]["to"]
@@ -560,6 +660,8 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 	for s in definition.get("sections", []):
 		if section_end(definition, s["id"]) < 0:
 			out.append("Section \"%s\" has no blocks, so it is never passed." % s["name"])
+	if is_arena(definition):
+		return out
 	var closed := blocked_at(definition)
 	if closed >= 0:
 		out.append("The blocks close the whole path near %d. Leave a gap or use brick blocks, or the ship will be crushed." % closed)
@@ -567,6 +669,11 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 
 
 # --- Migrations ---------------------------------------------------------------
+
+## v14 adds Wave Survival. Nothing changes for scrolling shooters.
+static func _migrate_v13_to_v14(doc: Dictionary) -> Dictionary:
+	return doc
+
 
 ## v13 adds the scroll direction. Older games all scroll up.
 static func _migrate_v12_to_v13(doc: Dictionary) -> Dictionary:

@@ -1,7 +1,8 @@
 class_name SpritePanel
 extends VBoxContainer
 ## The Arcade editor's "My sprites": gives sprites saved in PixelStudio a role
-## in this game, as an enemy, a block type or the player's ship.
+## in this game, as an enemy, a block type, the player's
+## ship or a background tile.
 ##
 ## An enemy or block made from a sprite behaves like a built-in type and has its
 ## own name, so rules can use it ("Enemy is Slime"). Adding a sprite copies it
@@ -14,8 +15,8 @@ signal tool_picked(id: String)
 ## An own type was taken out. Its id is no longer a tool.
 signal tool_removed(id: String)
 
-const ROLES := ["enemy", "block", "player"]
-const ROLE_LABELS := {"enemy": "Enemy", "block": "Block type", "player": "Player ship"}
+const ROLES := ["enemy", "block", "player", "background"]
+const ROLE_LABELS := {"enemy": "Enemy", "block": "Block type", "player": "Player ship", "background": "Background tile"}
 
 var document: Dictionary
 ## Shared with the built-in tools, so one tool is active at a time.
@@ -90,6 +91,8 @@ func refresh() -> void:
 		_info.text = "Blocks are 16 x 16 pixels; other sizes are scaled. The ship keeps its small hit area."
 		if ScrollFrame.is_sideways(document["definition"]):
 			_info.text += " Sprites show as drawn: in a side-scroller, draw the ship facing right and enemies facing left."
+		elif ScrollFrame.is_still(document["definition"]):
+			_info.text += " Sprites show as drawn and do not turn. A dot shows where the ship aims."
 	_rebuild_rows()
 
 
@@ -101,6 +104,8 @@ func add_role(sprite: Dictionary, role: String, base: String) -> String:
 	var id := ""
 	if role == "player":
 		def["player"]["sprite"] = sprite["sprite_id"]
+	elif role == "background":
+		def.get_or_add("background", GameBackground.default_settings())["sprite"] = sprite["sprite_id"]
 	else:
 		var types: Array = def["enemy_types" if role == "enemy" else "block_types"]
 		if types.size() >= ArcadeFormat.MAX_OWN_TYPES:
@@ -130,6 +135,16 @@ func clear_player() -> void:
 	_rebuild_rows()
 
 
+## Takes the background tile away, so the built-in background shows again.
+func clear_background() -> void:
+	if GameBackground.settings_of(document["definition"])["sprite"] == "":
+		return
+	document["definition"]["background"]["sprite"] = ""
+	_prune()
+	changed.emit()
+	_rebuild_rows()
+
+
 ## Takes an own type out of the game. What was placed turns into the built-in
 ## type it behaved like. Rules that only watched for this enemy go with it.
 func remove_type(kind: String, id: String) -> void:
@@ -142,6 +157,10 @@ func remove_type(kind: String, id: String) -> void:
 		if placed["type"] == id:
 			placed["type"] = base
 	if kind == "enemy_types":
+		for w in def["waves"]:
+			for g in w.get("groups", []):
+				if g["type"] == id:
+					g["type"] = base
 		def["enemy_hp"].erase(id)
 		def["sounds"]["enemies"].erase(id)
 		def["rules"].assign(def["rules"].filter(func(r):
@@ -235,19 +254,37 @@ func _rebuild_rows() -> void:
 	var art := GameArt.new(def, document.get("assets", {}))
 	var ship: String = def["player"].get("sprite", "")
 	if ship != "":
-		var row := HBoxContainer.new()
-		var label := Button.new()
-		label.text = "Player ship"
-		label.icon = SpriteSet.icon(art.sprites.image(ship)) if art.sprites.has(ship) else null
-		label.disabled = true
-		label.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(label)
-		row.add_child(_x_button(clear_player, "Use the built-in ship again"))
-		_rows.add_child(row)
+		_rows.add_child(_single_row("Player ship", ship, art, clear_player, "Use the built-in ship again"))
+	var tile: String = GameBackground.settings_of(def)["sprite"]
+	if tile != "":
+		_rows.add_child(_single_row("Background", tile, art, clear_background, "Use the built-in background again"))
+		var depth := OptionButton.new()
+		depth.tooltip_text = "On the ground: it moves with the map.\nFar away: it moves slower, so the game seems to fly high above it."
+		depth.focus_mode = Control.FOCUS_NONE
+		for d in GameBackground.DEPTHS:
+			depth.add_item(GameBackground.DEPTHS[d])
+		depth.select(GameBackground.DEPTHS.keys().find(GameBackground.settings_of(def)["depth"]))
+		depth.item_selected.connect(func(i):
+			def["background"]["depth"] = GameBackground.DEPTHS.keys()[i]
+			changed.emit())
+		_rows.add_child(depth)
 	for kind in ["enemy_types", "block_types"]:
 		for t in def[kind]:
 			_rows.add_child(_type_row(kind, t, art))
+
+
+## A role that only one sprite can have.
+func _single_row(text: String, sprite: String, art: GameArt, on_remove: Callable, tip: String) -> Control:
+	var row := HBoxContainer.new()
+	var label := Button.new()
+	label.text = text
+	label.icon = SpriteSet.icon(art.sprites.image(sprite)) if art.sprites.has(sprite) else null
+	label.disabled = true
+	label.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	row.add_child(_x_button(on_remove, tip))
+	return row
 
 
 func _type_row(kind: String, type: Dictionary, art: GameArt) -> Control:
@@ -264,7 +301,8 @@ func _type_row(kind: String, type: Dictionary, art: GameArt) -> Control:
 	pick.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pick.focus_mode = Control.FOCUS_NONE
-	pick.tooltip_text = "Place this %s on the level map" % ("enemy" if kind == "enemy_types" else "block. Drag to paint")
+	pick.tooltip_text = "Its enemies come in waves" if kind == "enemy_types" and ScrollFrame.is_still(document["definition"]) \
+		else "Place this %s on the level map" % ("enemy" if kind == "enemy_types" else "block. Drag to paint")
 	pick.pressed.connect(func(): _pick_tool(type["id"]))
 	row.add_child(pick)
 	row.add_child(_x_button(func(): remove_type(kind, type["id"]), "Take it out of this game. Placed ones turn into the built-in type."))

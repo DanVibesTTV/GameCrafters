@@ -8,9 +8,12 @@ extends RefCounted
 var enemy_types: Dictionary
 var block_types: Dictionary
 var sprites: SpriteSet
+var background: GameBackground
 ## Built-in ships face right (and enemies left) in a side-scroller. The game's
 ## own sprites are always shown as they were drawn.
 var sideways := false
+## In Wave Survival the built-in ship turns to where it aims.
+var turns := false
 
 var _player_sprite: String
 var _tiles := {}
@@ -20,7 +23,9 @@ func _init(definition: Dictionary = {}, assets: Dictionary = {}) -> void:
 	enemy_types = ShooterBlocks.enemy_catalog(definition)
 	block_types = ShooterBlocks.block_catalog(definition)
 	sprites = SpriteSet.new(assets)
+	background = GameBackground.new(definition, sprites)
 	sideways = ScrollFrame.is_sideways(definition)
+	turns = ScrollFrame.is_still(definition)
 	_player_sprite = String(definition.get("player", {}).get("sprite", ""))
 
 
@@ -32,9 +37,13 @@ func draw_enemy(canvas: CanvasItem, type: String, center: Vector2, scale: float 
 		PixelSprites.draw(canvas, _base(enemy_types, type), center, scale, tint, sideways)
 
 
-func draw_player(canvas: CanvasItem, center: Vector2, scale: float = 1.0, tick: int = 0) -> void:
+## [param heading]: where the ship aims, as an angle. Only used if [member turns].
+## Own sprites stay as they were drawn.
+func draw_player(canvas: CanvasItem, center: Vector2, scale: float = 1.0, tick: int = 0, heading: float = -PI / 2) -> void:
 	if sprites.has(_player_sprite):
 		sprites.draw(canvas, _player_sprite, center, scale, Color.WHITE, tick)
+	elif turns:
+		PixelSprites.draw_ship_facing(canvas, center, scale, heading)
 	else:
 		PixelSprites.draw(canvas, "player", center, scale, Color.WHITE, sideways)
 

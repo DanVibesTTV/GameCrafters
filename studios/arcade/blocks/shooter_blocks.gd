@@ -33,6 +33,21 @@ const TERRAIN_MODES := ["blocked", "pass"]
 const PATHS := ["default", "straight", "zigzag", "dive", "swoop_left", "swoop_right", "loop", "hover", "strafe"]
 ## Enemy shot patterns. "default" keeps each enemy type's own (aimed, or none).
 const FIRE_PATTERNS := ["default", "none", "aimed", "down", "spread3", "spread5", "ring8", "ring16", "spiral"]
+## How a Wave Survival wave's enemies move. "default" keeps each type's own (ARENA_MOVES).
+const ARENA_PATHS := ["default", "chase", "weave", "charge", "keep_away", "wander"]
+## What an enemy type's own movement means on a map that does not scroll.
+const ARENA_MOVES := {"straight": "chase", "zigzag": "weave", "dive": "charge", "strafe": "chase"}
+## Shot patterns there: "down" has no meaning when enemies come from everywhere.
+const ARENA_FIRE_PATTERNS := ["default", "none", "aimed", "spread3", "spread5", "ring8", "ring16", "spiral"]
+## Where a Wave Survival wave's enemies appear.
+const SPAWN_PLACES := ["around", "edges", "top", "bottom", "left", "right"]
+## How the Wave Survival ship aims: with the mouse or the right stick, where it
+## flies, or by itself at the nearest enemy (it fires by itself too).
+const AIM_MODES := ["free", "move", "auto"]
+## How long the ship drifts on when the player lets go: seconds from full speed
+## to a stop. "none" stops at once.
+const INERTIA := {"none": 0.0, "light": 0.3, "medium": 0.7, "strong": 1.5}
+const INERTIA_LABELS := {"none": "Off", "light": "A little", "medium": "Medium", "strong": "A lot"}
 ## Patterns the "Fire bullets" action can use.
 const SHOT_PATTERNS := ["aimed", "down", "spread3", "spread5", "ring8", "ring16"]
 ## Player weapons. A power-up of the same name switches to it.
@@ -54,6 +69,9 @@ const VALUE_LABELS := {
 	"blocked": "Stopped by blocks", "pass": "Fly through blocks",
 	"this": "This enemy", "near": "Others near it", "wave": "Its whole wave", "all": "All enemies", "bosses": "All bosses",
 	"shield": "Shield", "life": "Extra life", "bomb": "Bomb",
+	"chase": "Chase the ship", "weave": "Chase in curves", "charge": "Charge", "keep_away": "Keep away", "wander": "Wander",
+	"around": "Around the ship", "edges": "All edges", "top": "Top edge", "bottom": "Bottom edge", "left": "Left edge", "right": "Right edge",
+	"free": "Mouse, right stick", "move": "Where it flies", "auto": "By itself",
 	"now": "Right away", "beat": "At the next beat", "bar": "At the next bar", "pattern": "At the pattern's end",
 }
 
@@ -92,8 +110,10 @@ const EVENT_BOSS_ARRIVES := "boss_arrives"
 const EVENT_BOSS_PHASE := "boss_phase"
 const EVENT_BLOCK_DESTROYED := "block_destroyed"
 const EVENT_SECTION_PASSED := "section_passed"
+const EVENT_WAVE_STARTED := "wave_started"
 
 static var _library: BlockLibrary
+static var _arena_library: BlockLibrary
 
 
 static func enemy_type_ids() -> Array:
@@ -158,6 +178,53 @@ static func is_boss(type: String) -> bool:
 static func default_wave(id: String, name: String) -> Dictionary:
 	return {"id": id, "name": name, "path": "default", "fire": "default", "speed": 100, "gap": 0.0, "on_cue": false, "shot_speed": 100,
 		"terrain": "blocked", "wait_at": 0, "wait_section": ""}
+
+
+## Default settings of a Wave Survival wave (format 14). It comes "delay"
+## seconds after the wave before it is cleared, or at the latest "next_after"
+## seconds after that one began (its own setting, 0 = no limit). "groups" come
+## in one after the other, "gap" seconds between enemies.
+static func default_arena_wave(id: String, name: String) -> Dictionary:
+	return {"id": id, "name": name, "groups": [{"type": "grunt", "count": 6}], "spawn": "around", "delay": 3, "next_after": 0,
+		"path": "default", "fire": "default", "speed": 100, "gap": 0.5, "on_cue": false, "shot_speed": 100, "terrain": "blocked"}
+
+
+## The blocks a game's rules can use.
+static func library_for(definition: Dictionary) -> BlockLibrary:
+	return _survival_library() if ScrollFrame.is_still(definition) else library()
+
+
+## Wave Survival has the shooter's blocks without those about scrolling, and its own.
+static func _survival_library() -> BlockLibrary:
+	if _arena_library:
+		return _arena_library
+	var base := library()
+	var lib := BlockLibrary.new("arcade.survival")
+	for id in base.events:
+		if id == EVENT_WAVE_DESTROYED:
+			lib.add_event(EVENT_WAVE_STARTED, "Wave begins", ["wave"])
+		if not id in [EVENT_ENEMY_ESCAPED, EVENT_WAVE_ESCAPED, EVENT_SECTION_PASSED]:
+			lib.events[id] = base.events[id].duplicate(true)
+	lib.events[EVENT_LEVEL_COMPLETE]["label"] = "All waves cleared"
+	for id in base.conditions:
+		if not id in ["section_is", "section_was_passed", "ship_passed"]:
+			lib.conditions[id] = base.conditions[id].duplicate(true)
+		if id == "wave_is":
+			lib.add_condition("wave_number", "Wave number at least", {"number": {"type": "int", "min": 1, "max": 999, "default": 5}})
+	for id in base.actions:
+		if id == "set_scroll_speed":
+			continue
+		lib.actions[id] = base.actions[id].duplicate(true)
+		for p in lib.actions[id].get("params", {}).values():
+			if p.has("values"):
+				p["values"] = p["values"].filter(func(v): return not (v is String and v == "down"))
+	lib.add_action("spawn_enemy", "Spawn enemies", {
+		"type": {"type": "enemy_type", "default": "grunt"},
+		"count": {"type": "int", "min": 1, "max": 50, "default": 1},
+		"from": {"type": "enum", "values": SPAWN_PLACES},
+	})
+	_arena_library = lib
+	return lib
 
 
 static func library() -> BlockLibrary:

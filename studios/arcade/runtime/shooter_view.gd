@@ -70,8 +70,11 @@ func on_event(event: GameEvent) -> void:
 					"pos": frame.to_screen(event.data["pos"]), "vel": Vector2.from_angle(TAU * i / 10.0) * 40.0,
 					"life": 14, "color": Color("06d6a0"),
 				})
+		&"wave_started":
+			_message = "WAVE %d" % event.data["number"]
+			_message_life = 90
 		&"game_over":
-			_message = "STAGE CLEAR" if event.data.get("outcome") == "win" else "GAME OVER"
+			_message = ("YOU SURVIVED" if frame.still else "STAGE CLEAR") if event.data.get("outcome") == "win" else "GAME OVER"
 			_message_life = 1 << 30
 
 
@@ -100,9 +103,9 @@ func _draw_blocks() -> void:
 	if sim.blocks.is_empty():
 		return
 	var size := ShooterBlocks.BLOCK_SIZE
-	for row in range(floori(sim.distance / size), ceili((sim.distance + 320.0) / size)):
-		var y := floorf(sim.distance + 320.0 - (row + 1) * size)
-		for col in 240 / size:
+	for row in range(floori(sim.distance / size), ceili((sim.distance + sim.field.y) / size)):
+		var y := floorf(sim.distance + sim.field.y - (row + 1) * size)
+		for col in int(sim.field.x) / size:
 			var b = sim.blocks.get(Vector2i(col, row))
 			if b == null:
 				continue
@@ -126,16 +129,29 @@ func _draw_health(e: Dictionary) -> void:
 
 func _draw() -> void:
 	var screen := frame.screen_size()
-	draw_rect(Rect2(Vector2.ZERO, screen), Color("0b0d1f"))
+	draw_rect(Rect2(Vector2.ZERO, screen), GameBackground.BASE)
 	if sim == null:
 		return
+	_draw_background(screen)
+	if frame.still:
+		_draw_floor()
 	for s in _stars:
+		if frame.still or not art.background.is_standard():
+			break
 		var y := fposmod(s.y + sim.distance * s.z * 1.5, 320.0)
 		draw_rect(frame.rect_to_screen(Rect2(floorf(s.x), floorf(y), 1, 1)), Color(1, 1, 1, s.z * 0.8))
 	_draw_blocks()
+	if sim is ArenaSim:
+		_draw_arriving(sim)
 	for b in sim.player_bullets:
+		if frame.still:  # shots fly every way
+			for back in 3:
+				draw_rect(Rect2((frame.to_screen(b["pos"]) - b["vel"].normalized() * back).floor(), Vector2.ONE), Color("fff3b0"))
+			continue
 		draw_rect(frame.rect_to_screen(Rect2(b["pos"].x - 0.5, b["pos"].y - 3, 1, 4)), Color("fff3b0"))
 	for pk in sim.pickups:
+		if pk.get("age", 0) > ArenaSim.PICKUP_TICKS - 180 and (sim.tick / 6) % 2 == 0:
+			continue  # about to vanish
 		var c: Color = PICKUP_COLORS.get(pk["kind"], Color.WHITE)
 		var blink := 0.6 if (sim.tick / 8) % 2 == 0 else 1.0
 		var r := Rect2(frame.to_screen(pk["pos"]).floor() - Vector2(4, 4), Vector2(9, 9))
@@ -150,7 +166,9 @@ func _draw() -> void:
 		draw_rect(Rect2(frame.to_screen(b["pos"]) - Vector2(1, 1), Vector2(2, 2)), Color("ff8fab"))
 	if sim.player_lives > 0 and (sim.player_invulnerable == 0 or (sim.tick / 4) % 2 == 0):
 		var ship := frame.to_screen(sim.player_pos)
-		art.draw_player(self, ship, 1.0, sim.tick)
+		art.draw_player(self, ship, 1.0, sim.tick, sim.aim.angle())
+		if frame.still:  # a dot shows exactly where the ship aims
+			draw_rect(Rect2((ship + sim.aim * 11.0 - Vector2(0.5, 0.5)).floor(), Vector2(2, 2)), Color("5fd3f3", 0.8))
 		if sim.shield:
 			draw_arc(ship.floor() + Vector2(0.5, 0.5), 7.0, 0, TAU, 16, Color("06d6a0", 0.8), 1.0)
 	for p in _particles:
@@ -164,17 +182,47 @@ func _draw() -> void:
 		draw_string(_font, Vector2(0, screen.y / 2), _message, HORIZONTAL_ALIGNMENT_CENTER, screen.x, 16, Color.WHITE)
 
 
+func _draw_background(screen: Vector2) -> void:
+	if art.background.is_standard():
+		return
+	if frame.still:
+		art.background.draw(self, frame.rect_to_screen(Rect2(Vector2.ZERO, sim.field)), Vector2.ZERO, sim.player_pos - sim.field / 2.0, 1.0, sim.tick)
+	else:
+		var travel := Vector2(-sim.distance, 0) if frame.sideways else Vector2(0, sim.distance + sim.field.y)
+		art.background.draw(self, Rect2(Vector2.ZERO, screen), travel, Vector2.ZERO, 1.0, sim.tick)
+
+
+## The Wave Survival map: a faint grid with a border, so movement is easy to see.
+func _draw_floor() -> void:
+	var map := frame.rect_to_screen(Rect2(Vector2.ZERO, sim.field))
+	for i in range(1, int(sim.field.x) / 32 if art.background.is_standard() else 0):
+		var at := i * 32.0
+		draw_rect(Rect2(map.position + Vector2(at, 0), Vector2(1, map.size.y)), Color(1, 1, 1, 0.045))
+		draw_rect(Rect2(map.position + Vector2(0, at), Vector2(map.size.x, 1)), Color(1, 1, 1, 0.045))
+	draw_rect(map.grow(-0.5), Color("5fd3f3", 0.35), false, 1.0)
+
+
+## A closing ring where an enemy is about to appear.
+func _draw_arriving(arena: ArenaSim) -> void:
+	for a in arena.arriving:
+		var left := clampf(float(a["tick"] - arena.tick) / ArenaSim.ARRIVE_TICKS, 0.0, 1.0)
+		var c := art.enemy_color(a["type"])
+		var at := frame.to_screen(a["pos"]).floor()
+		draw_arc(at, 4.0 + 10.0 * left, 0, TAU, 16, Color(c, 0.9 - 0.5 * left), 1.0)
+		draw_rect(Rect2(at - Vector2(1, 1), Vector2(2, 2)), c)
+
+
 func _draw_hud(screen: Vector2) -> void:
 	# In a side-scroller the ship can fly along the top edge, so nothing there
 	# may hide the level: no dark bar, and outlined text instead.
 	if not frame.sideways:
-		draw_rect(Rect2(0, 0, screen.x, 12), Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(0, 0, screen.x, ScrollFrame.STRIP if frame.still else 12), Color("15172b") if frame.still else Color(0, 0, 0, 0.6))
 	_hud_text(Vector2(4, 9), "SCORE %07d" % sim.score, Color.WHITE)
 	if not is_equal_approx(sim.multiplier, 1.0):
 		_hud_text(Vector2(84, 9), "x%s" % str(snappedf(sim.multiplier, 0.01)), Color("ffd166"))
 	for i in mini(sim.player_lives, 8):
 		art.draw_life(self, Vector2(screen.x - 8 - i * 10, 6))
-	var bar_y := 14
+	var bar_y := 20 if frame.still else 14
 	for e in sim.enemies:
 		if e.get("boss", false) and e.get("arrived", false):
 			var frac := clampf(float(e["hp"]) / maxf(1.0, float(e["max_hp"])), 0.0, 1.0)
@@ -183,6 +231,14 @@ func _draw_hud(screen: Vector2) -> void:
 			draw_rect(Rect2(bar.position, Vector2(200 * frac, 4)), Color("f15bb5") if e["phase"] < 3 else Color("ff5a5a"))
 			draw_rect(bar, Color(1, 1, 1, 0.5), false, 1.0)
 			bar_y += 7
+	if sim is ArenaSim:
+		var arena: ArenaSim = sim
+		var wait := arena.seconds_to_wave()
+		var text := "NEXT WAVE IN %d" % wait if wait > 0 and wait <= 60 else ("WAVE %d" % arena.wave_number if arena.endless else "WAVE %d / %d" % [arena.wave_number, arena.wave_total])
+		draw_string(_font, Vector2(screen.x / 2 - 60, 9), text, HORIZONTAL_ALIGNMENT_CENTER, 120, 8, Color("5fd3f3"))
+		if sim.weapon != "single":
+			_hud_text(Vector2(4, screen.y - 4), ShooterBlocks.value_label(sim.weapon).to_upper(), Color(1, 1, 1, 0.6))
+		return
 	# How far through the level: up the right edge, or along the bottom.
 	var progress := sim.distance / maxf(sim.level_length, 1.0)
 	if frame.sideways:

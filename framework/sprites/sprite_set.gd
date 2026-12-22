@@ -32,6 +32,10 @@ func has(id: String) -> bool:
 	return _sprites.has(id)
 
 
+func frame_count(id: String) -> int:
+	return _sprites[id]["images"].size()
+
+
 ## Which frame shows at [param tick] (60 per second).
 func frame_at(id: String, tick: int) -> int:
 	var s: Dictionary = _sprites[id]
