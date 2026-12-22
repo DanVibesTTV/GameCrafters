@@ -56,11 +56,22 @@ func _load_music(settings: Dictionary) -> void:
 		return
 	music = MusicPlayer.new()
 	add_child(music)
-	var errors := music.load_song(song, String(settings.get("start_section", "")))
+	var start := String(settings.get("start_section", ""))
+	var errors := music.load_song(song, start, _music_sections_used(start))
 	if not errors.is_empty():
 		push_warning("Music not loaded: %s" % " ".join(errors))
 		music.queue_free()
 		music = null
+
+
+## The song sections this game can start: its start section and those its rules play.
+func _music_sections_used(start: String) -> Array:
+	var used := [start]
+	for r in definition.get("rules", []):
+		for a in r.get("actions", []):
+			if a.get("block", "") == "play_music_section" and not a["params"]["section"] in used:
+				used.append(a["params"]["section"])
+	return used
 
 
 func _on_initialize() -> PackedStringArray:

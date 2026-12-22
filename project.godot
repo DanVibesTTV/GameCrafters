@@ -11,7 +11,9 @@ config/version="0.1.0"
 run/main_scene="res://app/main.tscn"
 run/main_scene.tracker_bench="res://experiments/tracker_bench/tracker_bench.tscn"
 run/main_scene.teaser_comet_crown="res://teasers/comet_crown/comet_crown.tscn"
+run/main_scene.teaser_static_hive="res://teasers/static_hive/static_hive.tscn"
 config/name.teaser_comet_crown="Comet Crown"
+config/name.teaser_static_hive="Static Hive"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 
 [autoload]
@@ -24,8 +26,9 @@ window/size/viewport_width=1280
 window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
-; The teaser scales its game screen itself, by whole numbers, in real pixels.
+; The teasers scale their game screen themselves, by whole numbers, in real pixels.
 window/stretch/mode.teaser_comet_crown="disabled"
+window/stretch/mode.teaser_static_hive="disabled"
 
 [physics]
 
