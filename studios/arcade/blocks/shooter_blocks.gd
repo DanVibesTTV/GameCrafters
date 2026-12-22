@@ -139,6 +139,7 @@ static func enemy_catalog(definition: Dictionary) -> Dictionary:
 	var out := _catalog(ENEMY_TYPES, definition.get("enemy_types", []), ["sprite", "radius", "height"])
 	for t in definition.get("enemy_types", []):
 		out[t["id"]]["width"] = t.get("width", t["height"])
+		out[t["id"]]["turns"] = t.get("turns", false)
 		out[t["id"]]["length"] = out[t["id"]]["width" if ScrollFrame.is_sideways(definition) else "height"]
 	var hitpoints: Dictionary = definition.get("enemy_hp", {})
 	for type in hitpoints:

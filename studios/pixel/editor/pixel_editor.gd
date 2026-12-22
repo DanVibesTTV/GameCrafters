@@ -7,6 +7,9 @@ extends Control
 ## 16-color palettes. Up to four frames make a small animation. Saved sprites
 ## show up in the Arcade editor's "My sprites", where each gets its role: an
 ## enemy, a block type or the player's ship.
+##
+## A sprite can also have states: extra frames for moving and turning. They are
+## optional, and what is not drawn shows the idle frames.
 
 const STUDIO_NAME := "GameCrafters: PixelStudio"
 const MAX_UNDO := 100
@@ -17,12 +20,26 @@ const TOOLS := [
 	["pick", "Color picker (I)", "Take a color from the drawing"],
 ]
 const TOOL_KEYS := {KEY_B: "pencil", KEY_E: "eraser", KEY_G: "fill", KEY_I: "pick"}
+const STATE_TIPS := {
+	"idle": "What the sprite shows when it stands still, and whenever a state is missing",
+	"forward": "Optional: moving forward. Ships fly up, or to the right in a side-scroller. Enemies there come towards the ship.",
+	"back": "Optional: moving backward",
+	"left": "Optional: moving to its left side. In a side-scroller this is up.",
+	"right": "Optional: moving to its right side. In a side-scroller this is down.",
+	"turn": "Optional: turning on the spot, in Wave Survival",
+}
 const SIZES := [8, 16, 24, 32, 48, 64]
 const MAX_SWATCHES := 32
 
-## The sprite's details. The pictures are in [member frames] until it is saved.
+## The sprite's details. The pictures are in [member states] until it is saved.
 var sprite: Dictionary
-var frames: Array[Image] = []
+## State -> its frames. Always has SpriteFormat.IDLE.
+var states := {}
+## The state that is being drawn.
+var state := SpriteFormat.IDLE
+## The frames of [member state].
+var frames: Array[Image]:
+	get: return states[state]
 var frame := 0
 var dirty := false
 
@@ -41,6 +58,8 @@ var _width_pick: OptionButton
 var _height_pick: OptionButton
 var _frames_box: HBoxContainer
 var _add_frame_button: Button
+var _states_box: HBoxContainer
+var _remove_state_button: Button
 var _delete_frame_button: Button
 var _onion: CheckBox
 var _fps: SpinBox
@@ -72,8 +91,12 @@ func _new_sprite() -> void:
 
 func _open_sprite(p_sprite: Dictionary, status: String) -> void:
 	sprite = p_sprite.duplicate(true)
-	frames = SpriteFormat.images(sprite)
+	states = {SpriteFormat.IDLE: SpriteFormat.images(sprite)}
+	for s in sprite["states"]:
+		states[s] = SpriteFormat.images(sprite, s)
 	sprite.erase("frames")
+	sprite.erase("states")
+	state = SpriteFormat.IDLE
 	frame = 0
 	_undo.clear()
 	_redo.clear()
@@ -90,7 +113,11 @@ func _open_sprite(p_sprite: Dictionary, status: String) -> void:
 ## The whole sprite as it is saved.
 func to_document() -> Dictionary:
 	var doc := sprite.duplicate(true)
-	SpriteFormat.set_images(doc, frames)
+	SpriteFormat.set_images(doc, states[SpriteFormat.IDLE])
+	doc["states"] = {}
+	for s in SpriteFormat.STATES:
+		if states.has(s):
+			SpriteFormat.set_state_images(doc, s, states[s])
 	return doc
 
 
@@ -131,11 +158,26 @@ func _set_status(text: String) -> void:
 
 func _state() -> Dictionary:
 	return {"width": sprite["width"], "height": sprite["height"], "fps": sprite["fps"], "palette": sprite["palette"],
-		"frame": frame, "frames": frames.map(func(img): return img.get_data())}
+		"frame": frame, "state": state, "states": _map_states(func(img): return img.get_data())}
 
 
-func _snapshot(state: Dictionary = _state()) -> void:
-	_undo.append(state)
+func _map_states(change: Callable) -> Dictionary:
+	var out := {}
+	for s in states:
+		out[s] = states[s].map(change)
+	return out
+
+
+## The frames of all states.
+func _all_frames() -> Array[Image]:
+	var out: Array[Image] = []
+	for s in states:
+		out.append_array(states[s])
+	return out
+
+
+func _snapshot(before: Dictionary = _state()) -> void:
+	_undo.append(before)
 	if _undo.size() > MAX_UNDO:
 		_undo.pop_front()
 	_redo.clear()
@@ -146,13 +188,17 @@ func _undo_step(from: Array, to: Array, what: String) -> void:
 		_set_status("Nothing to %s." % what)
 		return
 	to.append(_state())
-	var state: Dictionary = from.pop_back()
+	var back: Dictionary = from.pop_back()
 	for key in ["width", "height", "fps", "palette"]:
-		sprite[key] = state[key]
-	frames.clear()
-	for data in state["frames"]:
-		frames.append(Image.create_from_data(int(state["width"]), int(state["height"]), false, Image.FORMAT_RGBA8, data))
-	frame = state["frame"]
+		sprite[key] = back[key]
+	states.clear()
+	for s in back["states"]:
+		var images: Array[Image] = []
+		for data in back["states"][s]:
+			images.append(Image.create_from_data(int(back["width"]), int(back["height"]), false, Image.FORMAT_RGBA8, data))
+		states[s] = images
+	state = back["state"]
+	frame = back["frame"]
 	_load_into_ui()
 	_changed()
 	_set_status("%s." % what.capitalize())
@@ -204,7 +250,7 @@ func _on_palette_selected(i: int) -> void:
 ## Colors in the drawing, in the order they appear.
 func _used_colors() -> Array[Color]:
 	var seen := {}
-	for img in frames:
+	for img in _all_frames():
 		for y in img.get_height():
 			for x in img.get_width():
 				var c := img.get_pixel(x, y)
@@ -237,8 +283,8 @@ func _refresh_swatches() -> void:
 		if c.to_rgba32() == _canvas.color.to_rgba32():
 			style.set_border_width_all(3)
 			style.border_color = Color.WHITE if c.get_luminance() < 0.6 else Color("ef476f")
-		for state in ["normal", "hover", "pressed"]:
-			b.add_theme_stylebox_override(state, style)
+		for look in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(look, style)
 		b.pressed.connect(func():
 			_set_color(c)
 			if _canvas.tool in ["eraser", "pick"]:
@@ -250,7 +296,7 @@ func _refresh_swatches() -> void:
 func _fit_to_palette() -> void:
 	_snapshot()
 	var nearest := {}
-	for img in frames:
+	for img in _all_frames():
 		for y in img.get_height():
 			for x in img.get_width():
 				var c := img.get_pixel(x, y)
@@ -281,19 +327,20 @@ func _on_size_selected() -> void:
 func resize_canvas(width: int, height: int) -> void:
 	if width == int(sprite["width"]) and height == int(sprite["height"]):
 		return
-	var art := SpriteFormat.art_rect(frames)
+	var art := SpriteFormat.art_rect(_all_frames())
 	_snapshot()
-	for i in frames.size():
-		var old := frames[i]
-		var img := SpriteFormat.new_image(width, height)
-		var shift := (Vector2i(width, height) - old.get_size()) / 2
-		img.blit_rect(old, Rect2i(Vector2i.ZERO, old.get_size()), shift)
-		frames[i] = img
+	for s in states:
+		for i in states[s].size():
+			var old: Image = states[s][i]
+			var img := SpriteFormat.new_image(width, height)
+			var shift := (Vector2i(width, height) - old.get_size()) / 2
+			img.blit_rect(old, Rect2i(Vector2i.ZERO, old.get_size()), shift)
+			states[s][i] = img
 	sprite["width"] = width
 	sprite["height"] = height
 	_load_into_ui()
 	_changed()
-	var cut := art.has_area() and SpriteFormat.art_rect(frames).size != art.size
+	var cut := art.has_area() and SpriteFormat.art_rect(_all_frames()).size != art.size
 	_set_status("Canvas is now %d x %d.%s" % [width, height, " Part of the drawing was cut off; Ctrl+Z brings it back." if cut else ""])
 
 
@@ -342,9 +389,61 @@ func _clear_frame() -> void:
 	_changed()
 
 
-## Rebuilds everything that shows the pictures: canvas, strip, preview, swatches.
+## Mirrors every frame of the state, for example to make "Right" from "Left".
+func _flip_frames() -> void:
+	_snapshot()
+	for img in frames:
+		img.flip_x()
+	_refresh_frames()
+	_changed()
+
+
+## Goes to a state. One the sprite does not have yet starts as a copy of what is
+## shown now, ready to be changed.
+func _show_state(id: String) -> void:
+	if not states.has(id):
+		_snapshot()
+		var copy: Array[Image] = []
+		for img in frames:
+			copy.append(img.duplicate())
+		states[id] = copy
+		_changed()
+		_set_status("\"%s\" starts as a copy. Change it. Games show it by themselves when the sprite moves that way." % SpriteFormat.STATES[id])
+	state = id
+	frame = 0
+	_refresh_frames()
+
+
+func _remove_state() -> void:
+	if state == SpriteFormat.IDLE:
+		return
+	_snapshot()
+	states.erase(state)
+	state = SpriteFormat.IDLE
+	frame = 0
+	_refresh_frames()
+	_changed()
+
+
+func _refresh_states() -> void:
+	for c in _states_box.get_children():
+		_states_box.remove_child(c)
+		c.queue_free()
+	for id in [SpriteFormat.IDLE] + SpriteFormat.STATES.keys():
+		var label: String = SpriteFormat.STATES.get(id, "Idle")
+		var b := _button(label if states.has(id) else "+ " + label, func(): _show_state.call_deferred(id), STATE_TIPS[id])
+		b.toggle_mode = true
+		b.button_pressed = id == state
+		if not states.has(id):
+			b.add_theme_color_override("font_color", Color(1, 1, 1, 0.45))
+		_states_box.add_child(b)
+	_remove_state_button.disabled = state == SpriteFormat.IDLE
+
+
+## Rebuilds everything that shows the pictures: canvas, strips, preview, swatches.
 func _refresh_frames() -> void:
 	_canvas.show_frame(frames[frame], frames[frame - 1] if _onion.button_pressed and frames.size() > 1 else null)
+	_refresh_states()
 	_preview_textures.clear()
 	for img in frames:
 		_preview_textures.append(ImageTexture.create_from_image(img))
@@ -547,6 +646,7 @@ func _build_ui() -> void:
 	var middle := VBoxContainer.new()
 	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	middle.add_child(_canvas)
+	middle.add_child(_build_state_strip())
 	middle.add_child(_build_frame_strip())
 	body.add_child(middle)
 	body.add_child(_scrolled(_build_right_panel()))
@@ -628,6 +728,20 @@ func _build_left_panel() -> Control:
 	return panel
 
 
+func _build_state_strip() -> Control:
+	var row := HBoxContainer.new()
+	var l := Label.new()
+	l.text = "States"
+	l.tooltip_text = "Optional pictures for moving and turning"
+	l.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.add_child(l)
+	_states_box = HBoxContainer.new()
+	row.add_child(_states_box)
+	_remove_state_button = _button("Remove", _remove_state, "Remove this state. The sprite then shows its idle frames instead.")
+	row.add_child(_remove_state_button)
+	return _margin(row, 4)
+
+
 func _build_frame_strip() -> Control:
 	var bar := PanelContainer.new()
 	var row := HBoxContainer.new()
@@ -643,6 +757,7 @@ func _build_frame_strip() -> Control:
 	buttons.add_child(_add_frame_button)
 	buttons.add_child(_button("<", _move_frame.bind(-1), "Move this frame earlier"))
 	buttons.add_child(_button(">", _move_frame.bind(1), "Move this frame later"))
+	buttons.add_child(_button("Flip", _flip_frames, "Mirror all frames of this state, for example to make \"Right\" from \"Left\""))
 	buttons.add_child(_button("Clear", _clear_frame, "Empty this frame"))
 	_delete_frame_button = _button("Delete", _delete_frame, "Delete this frame")
 	buttons.add_child(_delete_frame_button)

@@ -16,6 +16,8 @@ var sideways := false
 var turns := false
 
 var _player_sprite: String
+## In Wave Survival the ship's own sprite can turn as well.
+var _player_turns := false
 var _tiles := {}
 
 
@@ -27,25 +29,51 @@ func _init(definition: Dictionary = {}, assets: Dictionary = {}) -> void:
 	sideways = ScrollFrame.is_sideways(definition)
 	turns = ScrollFrame.is_still(definition)
 	_player_sprite = String(definition.get("player", {}).get("sprite", ""))
+	_player_turns = turns and definition.get("player", {}).get("turns", false)
 
 
-func draw_enemy(canvas: CanvasItem, type: String, center: Vector2, scale: float = 1.0, tint: Color = Color.WHITE, tick: int = 0) -> void:
+## [param state] and [param heading] (an angle) only matter for own sprites.
+func draw_enemy(canvas: CanvasItem, type: String, center: Vector2, scale: float = 1.0, tint: Color = Color.WHITE, tick: int = 0, state: String = SpriteFormat.IDLE, heading: float = -PI / 2) -> void:
 	var sprite := _sprite_of(enemy_types, type)
 	if sprite != "":
-		sprites.draw(canvas, sprite, center, scale, tint, tick)
+		sprites.draw(canvas, sprite, center, scale, tint, tick, state, _eighth(heading) if enemy_turns(type) else 0)
 	else:
 		PixelSprites.draw(canvas, _base(enemy_types, type), center, scale, tint, sideways)
 
 
 ## [param heading]: where the ship aims, as an angle. Only used if [member turns].
-## Own sprites stay as they were drawn.
-func draw_player(canvas: CanvasItem, center: Vector2, scale: float = 1.0, tick: int = 0, heading: float = -PI / 2) -> void:
+## Own sprites stay as they were drawn, unless the game lets them turn.
+func draw_player(canvas: CanvasItem, center: Vector2, scale: float = 1.0, tick: int = 0, heading: float = -PI / 2, state: String = SpriteFormat.IDLE) -> void:
 	if sprites.has(_player_sprite):
-		sprites.draw(canvas, _player_sprite, center, scale, Color.WHITE, tick)
+		sprites.draw(canvas, _player_sprite, center, scale, Color.WHITE, tick, state, _eighth(heading) if _player_turns else 0)
 	elif turns:
 		PixelSprites.draw_ship_facing(canvas, center, scale, heading)
 	else:
 		PixelSprites.draw(canvas, "player", center, scale, Color.WHITE, sideways)
+
+
+## True if this enemy type's own sprite turns to where it faces.
+func enemy_turns(type: String) -> bool:
+	return turns and enemy_types.get(type, {}).get("turns", false)
+
+
+func player_turns() -> bool:
+	return _player_turns
+
+
+## The optional states of an enemy type's sprite. Built-in art has none.
+func enemy_states(type: String) -> Array:
+	var sprite := _sprite_of(enemy_types, type)
+	return sprites.states(sprite) if sprite != "" else []
+
+
+func player_states() -> Array:
+	return sprites.states(_player_sprite) if sprites.has(_player_sprite) else []
+
+
+## The nearest of eight directions, clockwise from up.
+static func _eighth(heading: float) -> int:
+	return posmod(roundi((heading + PI / 2) / (TAU / 8.0)), 8)
 
 
 ## The small ship that counts lives. A sprite is shrunk to fit.

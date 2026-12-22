@@ -45,6 +45,8 @@ extends RefCounted
 ##      Scrolling shooters are unchanged. Two optional settings for every game:
 ##      "player.inertia" (the ship drifts on, "none" if missing) and
 ##      "background" (see [GameBackground], the standard one if missing).
+##      In Wave Survival "player.turns" and "turns" of an own enemy type let
+##      their sprite turn to where it faces (false if missing).
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
@@ -315,7 +317,8 @@ static func check_sound_settings(sounds, enemy_types: Dictionary) -> PackedStrin
 ## definition can be read safely until this is empty.
 static func check_own_types(definition: Dictionary) -> PackedStringArray:
 	var errors := PackedStringArray()
-	if typeof(definition.get("player")) != TYPE_DICTIONARY or typeof(definition["player"].get("sprite", "")) != TYPE_STRING:
+	if typeof(definition.get("player")) != TYPE_DICTIONARY or typeof(definition["player"].get("sprite", "")) != TYPE_STRING \
+			or typeof(definition["player"].get("turns", false)) != TYPE_BOOL:
 		errors.append("The player ship's settings are broken.")
 	for kind in [["enemy_types", ShooterBlocks.ENEMY_TYPES, "enemy"], ["block_types", ShooterBlocks.BLOCK_TYPES, "block"]]:
 		var types = definition.get(kind[0])
@@ -332,6 +335,8 @@ static func check_own_types(definition: Dictionary) -> PackedStringArray:
 			seen[t["id"]] = true
 			if not kind[1].has(t["base"]):
 				errors.append("\"%s\" behaves like an unknown %s type." % [t["name"], kind[2]])
+			if typeof(t.get("turns", false)) != TYPE_BOOL:
+				errors.append("The settings of \"%s\" are broken." % t["name"])
 			if kind[2] == "enemy" and not (_in_range(t.get("radius"), 1, MAX_HIT_RADIUS) and _in_range(t.get("height"), 1, SpriteFormat.MAX_SIZE) \
 					and _in_range(t.get("width", 1), 1, SpriteFormat.MAX_SIZE)):
 				errors.append("\"%s\" needs a hit size between 1 and %d." % [t["name"], MAX_HIT_RADIUS])
