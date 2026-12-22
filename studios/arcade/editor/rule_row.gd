@@ -21,6 +21,8 @@ var waves: Array = []
 var block_sections: Array = []
 ## Section names of the game's song, for music blocks. Set before setup().
 var music_sections: Array = []
+## Sounds the sound blocks can pick (SoundPanel.choices). Set before setup().
+var sounds: Array = []
 ## The game's enemy types (ShooterBlocks.enemy_catalog). Set before setup().
 var enemy_types: Dictionary = ShooterBlocks.ENEMY_TYPES
 
@@ -384,6 +386,15 @@ func _build_params(container: Control, spec: Dictionary, block: Dictionary) -> v
 					pick.add_item(n if n in music_sections else "%s (not in song)" % n)
 				pick.select(names.find(values.get(name, "")))
 				pick.item_selected.connect(func(i): values[name] = names[i]; changed.emit())
+				container.add_child(pick)
+			"sound", "loop_sound":
+				var pick := OptionButton.new()
+				var fitting := sounds.filter(func(s): return s["loop"] == (p["type"] == "loop_sound"))
+				for s in fitting:
+					pick.add_item(s["title"])
+				# A missing sound shows as no choice; the problems panel says why.
+				pick.select(fitting.find_custom(func(s): return s["sound_id"] == values.get(name)))
+				pick.item_selected.connect(func(i): values[name] = fitting[i]["sound_id"]; changed.emit())
 				container.add_child(pick)
 			"int", "float":
 				var spin := SpinBox.new()

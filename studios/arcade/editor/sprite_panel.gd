@@ -141,6 +141,7 @@ func remove_type(kind: String, id: String) -> void:
 			placed["type"] = base
 	if kind == "enemy_types":
 		def["enemy_hp"].erase(id)
+		def["sounds"]["enemies"].erase(id)
 		def["rules"].assign(def["rules"].filter(func(r):
 			var c = r.get("condition")
 			return not (c is Dictionary and c.get("block", "") == "enemy_type_is" and c.get("params", {}).get("type", "") == id)))

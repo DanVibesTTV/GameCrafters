@@ -1,12 +1,12 @@
 extends Control
 ## The browser app: GameCrafters studios side by side, one visible at a time.
 ## Arcade is where games are built; PixelStudio draws the
-## sprites and TrackerStudio writes the songs they use.
+## sprites and TrackerStudio makes the songs and sounds they use.
 ## Hidden studios stop processing, so their keys and audio stay quiet.
 
 const STUDIOS := [
 	["Arcade", "res://studios/arcade/editor/arcade_editor.gd"],
-	["TrackerStudio", "res://studios/tracker/editor/tracker_editor.gd"],
+	["TrackerStudio", "res://studios/tracker/editor/tracker_studio.gd"],
 	["PixelStudio", "res://studios/pixel/editor/pixel_editor.gd"],
 ]
 

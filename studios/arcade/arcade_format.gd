@@ -28,13 +28,17 @@ extends RefCounted
 ##  10  Hitpoints: "enemy_hp" sets the hitpoints of enemy types (type id ->
 ##      number). Rules get "Each second an enemy is on screen", "Cooldown",
 ##      "Enemy health at most" and "Add hitpoints".
+##  11  Sound effects: "sounds" gives the game's moments (shots, hits,
+##      explosions) a sound, and optional loops for the background, the moving
+##      ship and enemy types. Rules get "Play sound", "Set background sound"
+##      and "Stop the background sound". Sounds are in the package's assets.
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
 ## old migration once it has shipped.
 
 const GENRE := "arcade.shooter"
-const CURRENT_VERSION := 10
+const CURRENT_VERSION := 11
 const MAX_WAVES := 64
 const MAX_BLOCKS := 4000
 const MAX_SECTIONS := 64
@@ -45,7 +49,7 @@ const FIELD_HEIGHT := 320
 
 
 static func migrations() -> Dictionary:
-	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10}
+	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10, 10: _migrate_v10_to_v11}
 
 
 static func new_document(title: String = "Untitled shooter") -> Dictionary:
@@ -70,6 +74,7 @@ static func default_definition() -> Dictionary:
 		"sections": [],
 		"rules": default_rules(),
 		"music": no_music(),
+		"sounds": no_sounds(),
 	}
 
 
@@ -77,6 +82,15 @@ static func default_definition() -> Dictionary:
 ## document's assets ("assets": {"songs": {id: song}}).
 static func no_music() -> Dictionary:
 	return {"song": "", "start_section": ""}
+
+
+## A game without sound effects. Every value is a sound id in the document's
+## assets ("assets": {"sounds": {id: sound}}). "moments" maps
+## ShooterBlocks.SOUND_MOMENTS to sounds that play once. The others are loops:
+## "background" plays all the time, "ship" while the ship moves, and "enemies"
+## (enemy type -> sound) while an enemy of that type is on screen.
+static func no_sounds() -> Dictionary:
+	return {"moments": {}, "background": "", "ship": "", "enemies": {}}
 
 
 static func default_rules() -> Array:
@@ -114,6 +128,7 @@ static func prepare(document: Dictionary) -> FormatMigrator.Result:
 	if result.ok():
 		result.errors.append_array(_check_music(result.document))
 		result.errors.append_array(_check_sprites(result.document))
+		result.errors.append_array(_check_sounds(result.document))
 	return result
 
 
@@ -181,6 +196,67 @@ static func _check_sprites(document: Dictionary) -> PackedStringArray:
 	return errors
 
 
+## Every use of a sound in the game: [{"name", "sound", "loop"}]. "loop" is
+## whether that place needs a looping sound.
+static func sound_uses(definition: Dictionary) -> Array:
+	var uses := []
+	var sounds: Dictionary = definition["sounds"]
+	for moment in sounds["moments"]:
+		uses.append({"name": "\"%s\"" % ShooterBlocks.SOUND_MOMENTS.get(moment, moment), "sound": sounds["moments"][moment], "loop": false})
+	if sounds["background"] != "":
+		uses.append({"name": "The background", "sound": sounds["background"], "loop": true})
+	if sounds["ship"] != "":
+		uses.append({"name": "The moving ship", "sound": sounds["ship"], "loop": true})
+	for type in sounds["enemies"]:
+		uses.append({"name": "The movement of an enemy", "sound": sounds["enemies"][type], "loop": true})
+	var rules: Array = definition["rules"]
+	var lib := ShooterBlocks.library()
+	for i in rules.size():
+		for a in rules[i].get("actions", []):
+			var params: Dictionary = lib.actions.get(a.get("block", ""), {}).get("params", {})
+			for pname in params:
+				if params[pname].get("type") in ["sound", "loop_sound"]:
+					uses.append({"name": "Rule %d" % (i + 1), "sound": String(a.get("params", {}).get(pname, "")), "loop": params[pname]["type"] == "loop_sound"})
+	return uses
+
+
+## Every sound the game uses must be in its assets, valid, and loop or play
+## once as its place needs. (A loop in place of a shot would never end.)
+static func _check_sounds(document: Dictionary) -> PackedStringArray:
+	var errors := PackedStringArray()
+	var sounds = document.get("assets", {}).get("sounds", {})
+	for use in sound_uses(document["definition"]):
+		var sound = sounds.get(use["sound"]) if typeof(sounds) == TYPE_DICTIONARY else null
+		if typeof(sound) != TYPE_DICTIONARY:
+			errors.append("%s uses a sound that is missing. Pick another one." % use["name"])
+			continue
+		var prepared := SoundFormat.prepare(sound)
+		if not prepared.ok():
+			errors.append("%s uses a broken sound: %s" % [use["name"], prepared.errors[0]])
+			continue
+		sounds[use["sound"]] = prepared.document
+		if prepared.document["loop"] != use["loop"]:
+			errors.append("%s needs a sound that %s, and \"%s\" does not." % [use["name"], "loops" if use["loop"] else "plays once", prepared.document["title"]])
+	return errors
+
+
+## Problems in the shape of the sound settings.
+static func check_sound_settings(sounds, enemy_types: Dictionary) -> PackedStringArray:
+	var errors := PackedStringArray()
+	if typeof(sounds) != TYPE_DICTIONARY or typeof(sounds.get("moments")) != TYPE_DICTIONARY or typeof(sounds.get("enemies")) != TYPE_DICTIONARY \
+			or typeof(sounds.get("background")) != TYPE_STRING or typeof(sounds.get("ship")) != TYPE_STRING \
+			or not (sounds["moments"].values() + sounds["enemies"].values()).all(func(v): return typeof(v) == TYPE_STRING):
+		errors.append("The sound settings are broken.")
+		return errors
+	for moment in sounds["moments"]:
+		if not ShooterBlocks.SOUND_MOMENTS.has(moment):
+			errors.append("A sound is set for a moment that does not exist (\"%s\")." % moment)
+	for type in sounds["enemies"]:
+		if not enemy_types.has(type):
+			errors.append("A movement sound is set for an enemy type that does not exist (\"%s\")." % type)
+	return errors
+
+
 ## Problems in the game's own enemy and block types. Nothing else in the
 ## definition can be read safely until this is empty.
 static func check_own_types(definition: Dictionary) -> PackedStringArray:
@@ -237,6 +313,9 @@ static func validate_definition(definition) -> PackedStringArray:
 	var music = definition.get("music", no_music())
 	if typeof(music) != TYPE_DICTIONARY or typeof(music.get("song")) != TYPE_STRING or typeof(music.get("start_section")) != TYPE_STRING:
 		errors.append("The music settings are broken.")
+		return errors
+	errors.append_array(check_sound_settings(definition.get("sounds"), enemy_types))
+	if not errors.is_empty():
 		return errors
 	var player: Dictionary = definition["player"]
 	if int(player.get("lives", 0)) < 1:
@@ -477,6 +556,15 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 
 
 # --- Migrations ---------------------------------------------------------------
+
+## v11 adds sound effects. Older designs stay as they were, without any.
+static func _migrate_v10_to_v11(doc: Dictionary) -> Dictionary:
+	var def: Dictionary = doc.get("definition", {})
+	if not def.has("sounds"):
+		def["sounds"] = no_sounds()
+	doc["definition"] = def
+	return doc
+
 
 ## v10 adds hitpoints per enemy type. Older designs keep the normal ones.
 static func _migrate_v9_to_v10(doc: Dictionary) -> Dictionary:

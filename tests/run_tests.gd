@@ -1,6 +1,7 @@
 extends SceneTree
 ## Headless test runner:  godot --headless --script res://tests/run_tests.gd
-## Exits with code 1 if any test fails.
+## Exits with code 1 if any test fails. Add names to run only those files:
+##   ... run_tests.gd -- test_sounds test_tracker    ("core" is this file's own tests)
 
 var _failures := 0
 var _checks := 0
@@ -9,6 +10,7 @@ var _current := ""
 
 func _initialize() -> void:
 	ArcadeControls.register_actions()
+	var only := OS.get_cmdline_user_args()
 	for t in [
 		"test_all_scripts_compile",
 		"test_lifecycle_transitions",
@@ -38,19 +40,16 @@ func _initialize() -> void:
 		"test_chance_is_deterministic",
 		"test_new_blocks_compile_in_rules",
 	]:
+		if not only.is_empty() and not "core" in only:
+			break
 		_current = t
 		call(t)
-	# TrackerStudio and game-music tests live in their own file. They build
-	# editor UI, so they wait for the first frame, when the scene tree is live.
+	# The other tests live in their own files. They build editor UI, so they wait
+	# for the first frame, when the scene tree is live.
 	await process_frame
-	load("res://tests/test_tracker.gd").new().run(check, root, func(n): _current = n)
-	await load("res://tests/test_teaser.gd").new().run(check, root, func(n): _current = n)
-	await load("res://tests/test_rule_editor.gd").new().run(check, root, func(n): _current = n)
-	await load("res://tests/test_midi_import.gd").new().run(check, root, func(n): _current = n)
-	await load("res://tests/test_terrain.gd").new().run(check, root, func(n): _current = n)
-	await load("res://tests/test_sprites.gd").new().run(check, root, func(n): _current = n)
-	await load("res://tests/test_hitpoints.gd").new().run(check, root, func(n): _current = n)
-	await load("res://tests/test_static_hive.gd").new().run(check, root, func(n): _current = n)
+	for file in ["test_tracker", "test_teaser", "test_rule_editor", "test_midi_import", "test_terrain", "test_sprites", "test_hitpoints", "test_sounds", "test_static_hive"]:
+		if only.is_empty() or file in only:
+			await load("res://tests/%s.gd" % file).new().run(check, root, func(n): _current = n)
 	print("\n%d checks, %d failures" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
