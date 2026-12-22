@@ -6,16 +6,13 @@ extends Control
 ## Made for recording. Run it from the editor (F6), or make the video with
 ##   godot --path . --resolution 1920x1080 --write-movie showcase.avi --fixed-fps 60 res://showcase/rule_showcase.tscn -- --quit
 ## Options after "--":  --quit  close at the end;  --stills=<folder>  save a
-## picture of every step.
+## picture of every step;  --tall  a 1080 x 1920 layout for phones, with the rule
+## above the game (record it with --resolution 1080x1920).
 
 const DESIGN := "res://showcase/rule_showcase.gwgame"
 const SCRIPT_STEPS := preload("res://showcase/rule_showcase_design.gd").STEPS
 const BOT := preload("res://tools/balance_bot.gd")
 
-const GAME_SCALE := 2
-const GAME_POS := Vector2(44, 56)
-const PANEL := Rect2(572, 56, 664, 640)
-const CARD_FONT := 21
 ## Ticks (60 a second) the game stands still when a rule fires, and how long the
 ## rule stays afterwards, while its effect plays out.
 const FREEZE := 200
@@ -29,11 +26,22 @@ const GOLD := Color("ffd166")
 const CYAN := Color("5fd3f3")
 const GREEN := Color("7ae582")
 
+## Set before the scene enters the tree, or with --tall.
+var tall := false
 var runtime: ShooterRuntime
 var step := 0
 ## Steps that fired, with the tick: [{"step", "tick"}]. Tests read this.
 var fired: Array = []
 var done := false
+
+# The wide layout. _use_tall_layout() has the other one.
+var _canvas := Vector2i(1280, 720)
+var _game_scale := 2
+var _game_pos := Vector2(44, 56)
+var _panel := Rect2(572, 56, 664, 640)
+var _card_at := Vector2(572, 238)
+var _card_font := 21
+var _edit_width := 270
 
 var _definition: Dictionary
 var _fired_rules: Array = []
@@ -60,8 +68,10 @@ var _finish: Control
 
 
 func _ready() -> void:
-	# The layout is made for 1280 x 720 and scales to any window or video size.
-	get_window().content_scale_size = Vector2i(1280, 720)
+	if tall or "--tall" in OS.get_cmdline_user_args():
+		_use_tall_layout()
+	# The layout is made for one size and scales to any window or video size.
+	get_window().content_scale_size = _canvas
 	var errors := PackedStringArray()
 	var result := ArcadeFormat.prepare(GamePackage.read_file(DESIGN, errors))
 	if not errors.is_empty() or not result.ok():
@@ -196,10 +206,10 @@ func _show_step() -> void:
 	_card.music_sections = SongFormat.section_names(runtime.music.song) if runtime.music else []
 	_card.enemy_types = ShooterBlocks.enemy_catalog(_definition)
 	var bigger := Theme.new()
-	bigger.default_font_size = CARD_FONT
+	bigger.default_font_size = _card_font
 	_card.theme = bigger
 	_card.setup(_definition["rules"][step].duplicate(true), ShooterBlocks.library(), step, _definition["waves"])
-	_card.custom_minimum_size.x = PANEL.size.x
+	_card.custom_minimum_size.x = _panel.size.x
 	_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_card_box.add_child(_card)
 	_collect_lines()
@@ -225,7 +235,7 @@ func _collect_lines() -> void:
 		b.focus_mode = Control.FOCUS_NONE
 	for edit in _card.find_children("*", "LineEdit", true, false):
 		if not edit.get_parent() is SpinBox:
-			edit.custom_minimum_size.x = 270
+			edit.custom_minimum_size.x = _edit_width
 
 
 func _light_card() -> void:
@@ -257,6 +267,19 @@ func _save_still() -> void:
 
 # --- Layout ------------------------------------------------------------------------
 
+## Phone apps put their own buttons over the video: tabs at the top, a column at
+## the right and the caption at the bottom. Everything that matters stays clear.
+func _use_tall_layout() -> void:
+	tall = true
+	_canvas = Vector2i(1080, 1920)
+	_game_scale = 3
+	_game_pos = Vector2(120, 660)
+	_panel = Rect2(50, 130, 980, 518)
+	_card_at = Vector2(50, 250)
+	_card_font = 32
+	_edit_width = 420
+
+
 func _build_ui() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR  # smooth text; the game screen stays crisp
@@ -264,32 +287,41 @@ func _build_ui() -> void:
 	bg.color = Color("12142a")
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
-	_label(self, Vector2(44, 14), 20, CYAN).text = "The game"
-	_label(self, Vector2(PANEL.position.x, 14), 20, CYAN).text = "The rule behind it, as it looks in the editor"
+	if not tall:
+		_label(self, Vector2(44, 14), 20, CYAN).text = "The game"
+		_label(self, Vector2(_panel.position.x, 14), 20, CYAN).text = "The rule behind it, as it looks in the editor"
 	var view := TextureRect.new()
 	view.texture = runtime.get_screen_texture()
 	view.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	view.position = GAME_POS
-	view.size = Vector2(ArcadeFormat.FIELD_WIDTH, ArcadeFormat.FIELD_HEIGHT) * GAME_SCALE
+	view.position = _game_pos
+	view.size = Vector2(ArcadeFormat.FIELD_WIDTH, ArcadeFormat.FIELD_HEIGHT) * _game_scale
 	view.stretch_mode = TextureRect.STRETCH_SCALE
 	add_child(view)
-	_step_label = _label(self, PANEL.position, 18, Color(1, 1, 1, 0.55))
-	_title = _label(self, PANEL.position + Vector2(0, 24), 34, Color.WHITE)
-	_text = _label(self, PANEL.position + Vector2(0, 76), 21, Color(1, 1, 1, 0.8))
-	_text.size.x = PANEL.size.x
+	_step_label = _label(self, _panel.position, 18, Color(1, 1, 1, 0.55))
+	_title = _label(self, _panel.position + Vector2(0, 24), 34, Color.WHITE)
+	_text = _label(self, _panel.position + Vector2(0, 76), 21, Color(1, 1, 1, 0.8))
+	_text.size.x = _panel.size.x
 	_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_state = _label(self, PANEL.position + Vector2(0, 152), 18, GOLD)
+	_state = _label(self, _panel.position + Vector2(0, 152), 18, GOLD)
 	_card_box = Control.new()
-	_card_box.position = PANEL.position + Vector2(0, 182)
+	_card_box.position = _card_at
 	add_child(_card_box)
 	var chips := HBoxContainer.new()
-	chips.position = PANEL.position + Vector2(0, PANEL.size.y - 26)
+	chips.position = _panel.position + Vector2(0, _panel.size.y - 26)
 	chips.add_theme_constant_override("separation", 20)
 	add_child(chips)
 	for s in SCRIPT_STEPS:
 		var chip := _label(chips, Vector2.ZERO, 16, Color.WHITE)
 		chip.text = s["short"]
 		_chips.append(chip)
+	if tall:
+		_step_label.add_theme_font_size_override("font_size", 28)
+		_title.position.y = _panel.position.y + 34
+		_title.add_theme_font_size_override("font_size", 54)
+		_state.position = _panel.position + Vector2(230, 0)
+		_state.add_theme_font_size_override("font_size", 28)
+		_text.visible = false  # the title and the rule are enough to read on a phone
+		chips.visible = false
 	_overlay = Control.new()
 	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -301,13 +333,19 @@ func _build_ui() -> void:
 func _build_finish() -> void:
 	_finish = ColorRect.new()
 	_finish.color = Color("12142a")
-	_finish.position = PANEL.position - Vector2(8, 8)
-	_finish.size = PANEL.size + Vector2(16, 16)
+	_finish.position = _panel.position - Vector2(8, 8)
+	_finish.size = _panel.size + Vector2(16, 16)
 	_finish.visible = false
 	add_child(_finish)
 	_label(_finish, Vector2(8, 200), 40, GOLD).text = "Eight rules. No code."
 	var more := _label(_finish, Vector2(8, 264), 24, Color.WHITE)
 	more.text = "Made with GameCrafters: Arcade"
+	if tall:
+		for l: Label in _finish.get_children():
+			l.size.x = _finish.size.x - 16
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			l.add_theme_font_size_override("font_size", 40 if l == more else 76)
+		more.position.y = 310
 
 
 func _label(parent: Node, at: Vector2, font_size: int, color: Color) -> Label:
@@ -321,14 +359,16 @@ func _label(parent: Node, at: Vector2, font_size: int, color: Color) -> Label:
 
 ## A frame around the game, and a line from the event to the rule it starts.
 func _draw_overlay() -> void:
-	var frame := Rect2(GAME_POS, Vector2(ArcadeFormat.FIELD_WIDTH, ArcadeFormat.FIELD_HEIGHT) * GAME_SCALE).grow(2)
+	var frame := Rect2(_game_pos, Vector2(ArcadeFormat.FIELD_WIDTH, ArcadeFormat.FIELD_HEIGHT) * _game_scale).grow(2)
 	_overlay.draw_rect(frame, GOLD if _freeze > 0 else Color(1, 1, 1, 0.2), false, 2.0)
 	if _since_fired < 0 or _freeze == 0:
 		return
 	var card_edge := _card_box.position + Vector2(0, 62)
 	if not _event_pos.is_finite():
 		return
-	var from := GAME_POS + _event_pos * GAME_SCALE
+	if tall:
+		card_edge = _card_box.position + Vector2(_card.size.x / 2, _card.size.y)
+	var from := _game_pos + _event_pos * _game_scale
 	var grow := clampf(_since_fired / 14.0, 0.0, 1.0)
 	_overlay.draw_arc(from, 22.0, 0.0, TAU, 40, GOLD, 2.0, true)
 	var start := from + (card_edge - from).normalized() * 22.0
