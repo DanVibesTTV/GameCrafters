@@ -8,7 +8,7 @@ extends Control
 
 const DESIGNS_DIR := "user://designs"
 ## Unsaved changes, written a moment after each edit, so a closed or reloaded
-## page loses nothing. Gone once the design is saved or discarded.
+## page loses nothing. Empty once the design is saved or discarded.
 const DRAFT_FILE := "user://drafts/arcade.gwgame"
 const DRAFT_DELAY_MS := 1500
 const TOOLS := ["select", "player", "grunt", "zigzag", "diver", "tank", "boss", "steel", "brick", "spikes", "erase"]
@@ -263,11 +263,14 @@ func _set_dirty(value: bool) -> void:
 		_draft_due = Time.get_ticks_msec() + DRAFT_DELAY_MS
 		return
 	_draft_due = 0
-	if not _starting and FileAccess.file_exists(DRAFT_FILE):
-		# Closing a written file is what makes a browser store the folder again.
-		# Without it the removed draft would be back after a reload.
+	if not _starting and has_draft():
+		# Emptied, not removed: a browser stores the folder in the background and
+		# fails when a file vanishes meanwhile.
 		FileAccess.open(DRAFT_FILE, FileAccess.WRITE)
-		DirAccess.remove_absolute(DRAFT_FILE)
+
+
+static func has_draft() -> bool:
+	return FileAccess.file_exists(DRAFT_FILE) and FileAccess.get_size(DRAFT_FILE) > 0
 
 
 func _write_draft() -> void:
@@ -279,7 +282,7 @@ func _write_draft() -> void:
 
 
 func _restore_draft() -> bool:
-	if not FileAccess.file_exists(DRAFT_FILE):
+	if not has_draft():
 		return false
 	var errors := PackedStringArray()
 	var doc := GamePackage.read_file(DRAFT_FILE, errors)

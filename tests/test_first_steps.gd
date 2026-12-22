@@ -68,13 +68,13 @@ func test_examples_open_as_own_copies() -> void:
 func test_draft_survives_a_restart() -> void:
 	var editor := await _editor()
 	editor._new_document("right")
-	check.call(not FileAccess.file_exists(EDITOR.DRAFT_FILE), "no draft without changes")
+	check.call(not EDITOR.has_draft(), "no draft without changes")
 	editor._title_edit.text = "Half done"
 	editor._title_edit.text_changed.emit("Half done")
 	check.call(editor.has_unsaved(), "closing now would lose the change")
 	editor._draft_due = 1
 	await _frames(2)
-	check.call(FileAccess.file_exists(EDITOR.DRAFT_FILE) and not editor.has_unsaved(), "the draft is written")
+	check.call(EDITOR.has_draft() and not editor.has_unsaved(), "the draft is written")
 	var game_id: String = editor.document["manifest"]["game_id"]
 	editor.free()
 
@@ -82,9 +82,9 @@ func test_draft_survives_a_restart() -> void:
 	editor.start_session()
 	check.call(editor.document["manifest"]["title"] == "Half done" and editor.document["manifest"]["game_id"] == game_id, "the next start brings it back")
 	check.call(editor.dirty and editor._sideways() and not editor._welcome.visible, "as unsaved work, without the welcome dialog")
-	check.call(FileAccess.file_exists(EDITOR.DRAFT_FILE), "and the draft stays until it is saved")
+	check.call(EDITOR.has_draft(), "and the draft stays until it is saved")
 	_save(editor)
-	check.call(not FileAccess.file_exists(EDITOR.DRAFT_FILE), "saving removes the draft")
+	check.call(not EDITOR.has_draft(), "saving clears the draft")
 	editor.free()
 
 	editor = await _editor()
@@ -93,9 +93,9 @@ func test_draft_survives_a_restart() -> void:
 	# Changes made just before switching studios are kept too.
 	editor.dirty = true
 	editor.studio_hidden()
-	check.call(FileAccess.file_exists(EDITOR.DRAFT_FILE), "a hidden studio writes its draft first")
+	check.call(EDITOR.has_draft(), "a hidden studio writes its draft first")
 	editor._new_document()
-	check.call(not FileAccess.file_exists(EDITOR.DRAFT_FILE), "discarding removes the draft")
+	check.call(not EDITOR.has_draft(), "discarding clears the draft")
 	editor.queue_free()
 
 
