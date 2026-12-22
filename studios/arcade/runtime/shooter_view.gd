@@ -3,10 +3,15 @@ extends Node2D
 ## Presentation for [ShooterSim]: draws the current state and reacts to the
 ## simulation's events (explosions, floating scores, messages). It never
 ## changes the simulation.
+##
+## The simulation's positions are field positions. Everything drawn goes
+## through [member frame], which turns them for side-scrollers. Effects
+## (particles, floating texts) are kept in screen positions.
 
 var sim: ShooterSim
 ## What the game's ship, enemies and blocks look like.
 var art := GameArt.new()
+var frame := ScrollFrame.new()
 var _stars: Array[Vector3] = []
 ## {pos, vel, life, color}
 var _particles: Array[Dictionary] = []
@@ -39,21 +44,21 @@ func on_event(event: GameEvent) -> void:
 			for i in int(6 + event.data.get("size", 6.0)):
 				var angle := randf() * TAU
 				_particles.append({
-					"pos": event.data["pos"], "vel": Vector2.from_angle(angle) * randf_range(20, 70),
+					"pos": frame.to_screen(event.data["pos"]), "vel": Vector2.from_angle(angle) * randf_range(20, 70),
 					"life": randi_range(12, 30), "color": [Color("ffd166"), Color("ef476f"), Color.WHITE].pick_random(),
 				})
 		&"block_destroyed":
 			for i in 10:
 				_particles.append({
-					"pos": event.data["pos"] + Vector2(randf_range(-6, 6), randf_range(-6, 6)),
+					"pos": frame.to_screen(event.data["pos"]) + Vector2(randf_range(-6, 6), randf_range(-6, 6)),
 					"vel": Vector2(randf_range(-35, 35), randf_range(-30, 45)),
 					"life": randi_range(12, 26), "color": BlockTiles.COLORS["brick"].lightened(randf() * 0.4),
 				})
 		&"score_changed":
 			if event.data.get("amount", 0) != 0:
-				_floaters.append({"pos": event.data.get("pos", Vector2(120, 160)), "text": "%+d" % event.data["amount"], "life": 40})
+				_floaters.append({"pos": frame.to_screen(event.data.get("pos", Vector2(120, 160))), "text": "%+d" % event.data["amount"], "life": 40})
 		&"enemy_healed":
-			_floaters.append({"pos": event.data["pos"] + Vector2(4, -6), "text": "+%d" % event.data["amount"], "life": 30, "color": HEAL_COLOR})
+			_floaters.append({"pos": frame.to_screen(event.data["pos"]) + Vector2(4, -6), "text": "+%d" % event.data["amount"], "life": 30, "color": HEAL_COLOR})
 		&"message":
 			_message = event.data.get("text", "")
 			_message_life = 90
@@ -62,7 +67,7 @@ func on_event(event: GameEvent) -> void:
 		&"shield_lost":
 			for i in 10:
 				_particles.append({
-					"pos": event.data["pos"], "vel": Vector2.from_angle(TAU * i / 10.0) * 40.0,
+					"pos": frame.to_screen(event.data["pos"]), "vel": Vector2.from_angle(TAU * i / 10.0) * 40.0,
 					"life": 14, "color": Color("06d6a0"),
 				})
 		&"game_over":
@@ -103,7 +108,8 @@ func _draw_blocks() -> void:
 				continue
 			var hits: int = maxi(0, int(sim.block_types[b["type"]]["hp"]) - int(b["hp"]))
 			var flash: bool = hits > 0 and sim.tick - int(b["hit"]) < 3
-			draw_texture(art.block_texture(b["type"], hits, sim.tick), Vector2(col * size, y), Color(1.6, 1.6, 1.6) if flash else Color.WHITE)
+			var at := frame.rect_to_screen(Rect2(col * size, y, size, size)).position
+			draw_texture(art.block_texture(b["type"], hits, sim.tick), at, Color(1.6, 1.6, 1.6) if flash else Color.WHITE)
 
 
 ## A small health bar over a damaged enemy, where it tells the player
@@ -112,63 +118,84 @@ func _draw_blocks() -> void:
 func _draw_health(e: Dictionary) -> void:
 	if e["boss"] or e["hp"] >= e["max_hp"] or not (e["healed"] or sim.enemy_types[e["type"]].get("own_hp", false)):
 		return
-	var top: Vector2 = (e["pos"] - Vector2(7, e["margin"] + 4)).floor()
+	var above: float = maxf(ShooterSim.DEFAULT_MARGIN, sim.enemy_types[e["type"]].get("height", 0) / 2.0)
+	var top := (frame.to_screen(e["pos"]) - Vector2(7, above + 4)).floor()
 	draw_rect(Rect2(top, Vector2(14, 2)), Color(0, 0, 0, 0.7))
 	draw_rect(Rect2(top, Vector2(maxf(1.0, roundf(14.0 * e["hp"] / e["max_hp"])), 2)), HEAL_COLOR)
 
 
 func _draw() -> void:
-	draw_rect(Rect2(0, 0, 240, 320), Color("0b0d1f"))
+	var screen := frame.screen_size()
+	draw_rect(Rect2(Vector2.ZERO, screen), Color("0b0d1f"))
 	if sim == null:
 		return
 	for s in _stars:
 		var y := fposmod(s.y + sim.distance * s.z * 1.5, 320.0)
-		draw_rect(Rect2(floorf(s.x), floorf(y), 1, 1), Color(1, 1, 1, s.z * 0.8))
+		draw_rect(frame.rect_to_screen(Rect2(floorf(s.x), floorf(y), 1, 1)), Color(1, 1, 1, s.z * 0.8))
 	_draw_blocks()
 	for b in sim.player_bullets:
-		draw_rect(Rect2(b["pos"].x - 0.5, b["pos"].y - 3, 1, 4), Color("fff3b0"))
+		draw_rect(frame.rect_to_screen(Rect2(b["pos"].x - 0.5, b["pos"].y - 3, 1, 4)), Color("fff3b0"))
 	for pk in sim.pickups:
 		var c: Color = PICKUP_COLORS.get(pk["kind"], Color.WHITE)
 		var blink := 0.6 if (sim.tick / 8) % 2 == 0 else 1.0
-		var r := Rect2(pk["pos"].floor() - Vector2(4, 4), Vector2(9, 9))
+		var r := Rect2(frame.to_screen(pk["pos"]).floor() - Vector2(4, 4), Vector2(9, 9))
 		draw_rect(r, Color(c, 0.35 * blink))
 		draw_rect(r, Color(c, blink), false, 1.0)
 		draw_string(_font, r.position + Vector2(2, 8), PICKUP_LETTERS.get(pk["kind"], "?"), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, c)
 	for e in sim.enemies:
 		var tint := Color(3, 3, 3) if e.get("hit", 0) > 0 and (e.get("hit", 0) % 2 == 1) else Color.WHITE
-		art.draw_enemy(self, e["type"], e["pos"], 1.0, tint, sim.tick)
+		art.draw_enemy(self, e["type"], frame.to_screen(e["pos"]), 1.0, tint, sim.tick)
 		_draw_health(e)
 	for b in sim.enemy_bullets:
-		draw_rect(Rect2(b["pos"] - Vector2(1, 1), Vector2(2, 2)), Color("ff8fab"))
+		draw_rect(Rect2(frame.to_screen(b["pos"]) - Vector2(1, 1), Vector2(2, 2)), Color("ff8fab"))
 	if sim.player_lives > 0 and (sim.player_invulnerable == 0 or (sim.tick / 4) % 2 == 0):
-		art.draw_player(self, sim.player_pos, 1.0, sim.tick)
+		var ship := frame.to_screen(sim.player_pos)
+		art.draw_player(self, ship, 1.0, sim.tick)
 		if sim.shield:
-			draw_arc(sim.player_pos.floor() + Vector2(0.5, 0.5), 7.0, 0, TAU, 16, Color("06d6a0", 0.8), 1.0)
+			draw_arc(ship.floor() + Vector2(0.5, 0.5), 7.0, 0, TAU, 16, Color("06d6a0", 0.8), 1.0)
 	for p in _particles:
 		draw_rect(Rect2(p["pos"].floor(), Vector2.ONE), p["color"])
 	for f in _floaters:
 		draw_string(_font, f["pos"] - Vector2(8, 0), f["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 8, f.get("color", Color("ffd166")))
-	# HUD
-	draw_rect(Rect2(0, 0, 240, 12), Color(0, 0, 0, 0.6))
-	draw_string(_font, Vector2(4, 9), "SCORE %07d" % sim.score, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color.WHITE)
+	_draw_hud(screen)
+	if _flash > 0:
+		draw_rect(Rect2(Vector2.ZERO, screen), Color(1, 1, 1, _flash / 20.0))
+	if _message_life > 0 and not _message.is_empty():
+		draw_string(_font, Vector2(0, screen.y / 2), _message, HORIZONTAL_ALIGNMENT_CENTER, screen.x, 16, Color.WHITE)
+
+
+func _draw_hud(screen: Vector2) -> void:
+	# In a side-scroller the ship can fly along the top edge, so nothing there
+	# may hide the level: no dark bar, and outlined text instead.
+	if not frame.sideways:
+		draw_rect(Rect2(0, 0, screen.x, 12), Color(0, 0, 0, 0.6))
+	_hud_text(Vector2(4, 9), "SCORE %07d" % sim.score, Color.WHITE)
 	if not is_equal_approx(sim.multiplier, 1.0):
-		draw_string(_font, Vector2(84, 9), "x%s" % str(snappedf(sim.multiplier, 0.01)), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("ffd166"))
+		_hud_text(Vector2(84, 9), "x%s" % str(snappedf(sim.multiplier, 0.01)), Color("ffd166"))
 	for i in mini(sim.player_lives, 8):
-		art.draw_life(self, Vector2(232 - i * 10, 6))
+		art.draw_life(self, Vector2(screen.x - 8 - i * 10, 6))
 	var bar_y := 14
 	for e in sim.enemies:
 		if e.get("boss", false) and e.get("arrived", false):
 			var frac := clampf(float(e["hp"]) / maxf(1.0, float(e["max_hp"])), 0.0, 1.0)
-			draw_rect(Rect2(20, bar_y, 200, 4), Color(0, 0, 0, 0.7))
-			draw_rect(Rect2(20, bar_y, 200 * frac, 4), Color("f15bb5") if e["phase"] < 3 else Color("ff5a5a"))
-			draw_rect(Rect2(20, bar_y, 200, 4), Color(1, 1, 1, 0.5), false, 1.0)
+			var bar := Rect2(screen.x / 2 - 100, bar_y, 200, 4)
+			draw_rect(bar, Color(0, 0, 0, 0.7))
+			draw_rect(Rect2(bar.position, Vector2(200 * frac, 4)), Color("f15bb5") if e["phase"] < 3 else Color("ff5a5a"))
+			draw_rect(bar, Color(1, 1, 1, 0.5), false, 1.0)
 			bar_y += 7
+	# How far through the level: up the right edge, or along the bottom.
 	var progress := sim.distance / maxf(sim.level_length, 1.0)
-	draw_rect(Rect2(237, 14, 2, 300), Color(1, 1, 1, 0.15))
-	draw_rect(Rect2(237, 14 + 300 * (1.0 - progress), 2, 2), Color("5fd3f3"))
+	if frame.sideways:
+		draw_rect(Rect2(10, screen.y - 3, 300, 2), Color(1, 1, 1, 0.15))
+		draw_rect(Rect2(10 + 298 * progress, screen.y - 3, 2, 2), Color("5fd3f3"))
+	else:
+		draw_rect(Rect2(237, 14, 2, 300), Color(1, 1, 1, 0.15))
+		draw_rect(Rect2(237, 14 + 300 * (1.0 - progress), 2, 2), Color("5fd3f3"))
 	if sim.weapon != "single":
-		draw_string(_font, Vector2(4, 318), ShooterBlocks.value_label(sim.weapon).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(1, 1, 1, 0.6))
-	if _flash > 0:
-		draw_rect(Rect2(0, 0, 240, 320), Color(1, 1, 1, _flash / 20.0))
-	if _message_life > 0 and not _message.is_empty():
-		draw_string(_font, Vector2(0, 160), _message, HORIZONTAL_ALIGNMENT_CENTER, 240, 16, Color.WHITE)
+		_hud_text(Vector2(4, screen.y - (6 if frame.sideways else 2)), ShooterBlocks.value_label(sim.weapon).to_upper(), Color(1, 1, 1, 0.6))
+
+
+func _hud_text(at: Vector2, text: String, color: Color) -> void:
+	if frame.sideways:
+		draw_string_outline(_font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, 3, Color(0, 0, 0, 0.8))
+	draw_string(_font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, color)

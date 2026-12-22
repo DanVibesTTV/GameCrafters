@@ -9,7 +9,7 @@ extends Control
 const DESIGNS_DIR := "user://designs"
 const TOOLS := ["select", "player", "grunt", "zigzag", "diver", "tank", "boss", "steel", "brick", "spikes", "erase"]
 const TOOL_TIPS := {
-	"steel": "Stops the ship and shots. The ship is crushed if a block pins it to the bottom of the screen. Drag to paint.",
+	"steel": "Stops the ship and shots. The ship is crushed if a block pins it to the edge of the screen behind it. Drag to paint.",
 	"brick": "Like steel, but the player's weapons break it. Drag to paint.",
 	"spikes": "Like steel, but touching it costs a life. Drag to paint.",
 }
@@ -21,10 +21,16 @@ var dirty := false
 var _title_label: Label
 var _status: Label
 var _canvas: LevelCanvas
+## Scrolls the level map. Beside it while the level runs up, under it in a side-scroller.
 var _canvas_scroll: VScrollBar
+var _canvas_scroll_sideways: HScrollBar
+var _tool_buttons := {}
+var _new_dialog: AcceptDialog
+var _scroll_label: Label
 var _center: Control
-var _editor_area: HBoxContainer
-var _playtest_area: VBoxContainer
+var _editor_area: BoxContainer
+var _playtest_area: BoxContainer
+var _playtest_side: BoxContainer
 var _playtest_screen: TextureRect
 var _playtest_info: Label
 var _playtest_log: ItemList
@@ -67,8 +73,9 @@ func _ready() -> void:
 
 # --- Document -------------------------------------------------------------------
 
-func _new_document() -> void:
-	document = ArcadeFormat.new_document()
+## [param scroll] is the direction the new game flies in (ScrollFrame.SCROLLS).
+func _new_document(scroll: String = ScrollFrame.UP) -> void:
+	document = ArcadeFormat.new_document("Untitled shooter", scroll)
 	var def: Dictionary = document["definition"]
 	# A small starter level so a new design is playable at once.
 	for i in 5:
@@ -87,7 +94,7 @@ func _new_document() -> void:
 	def["rules"].append({"event": ShooterBlocks.EVENT_WAVE_DESTROYED,
 		"condition": {"block": "wave_is", "params": {"wave": "wave-1"}},
 		"actions": [{"block": "drop_powerup", "params": {"kind": "spread"}}]})
-	# Swoopers come in one by one, curve off to the right and shoot straight down.
+	# Swoopers come in one by one, curve off to one side and shoot straight ahead.
 	var swoop := ShooterBlocks.default_wave("wave-2", "Swoopers")
 	swoop.merge({"path": "swoop_right", "fire": "down", "gap": 0.4}, true)
 	def["waves"].append(swoop)
@@ -117,6 +124,7 @@ func _new_document() -> void:
 
 func _load_into_ui(status: String) -> void:
 	_stop_playtest()
+	_apply_scroll_direction()
 	_canvas.set_definition(document["definition"], document.get("assets", {}))
 	_use_select_tool()
 	var def: Dictionary = document["definition"]
@@ -138,6 +146,35 @@ func _load_into_ui(status: String) -> void:
 	_set_status(status)
 
 
+func _sideways() -> bool:
+	return ScrollFrame.is_sideways(document["definition"])
+
+
+## Lays the level map out for the game's scroll direction.
+func _apply_scroll_direction() -> void:
+	var sideways := _sideways()
+	_editor_area.vertical = sideways
+	_canvas_scroll.visible = not sideways
+	_canvas_scroll_sideways.visible = sideways
+	# A wide game screen gets the full width, with the playtest log under it.
+	_playtest_area.vertical = sideways
+	_playtest_side.vertical = not sideways
+	_playtest_info.add_theme_font_size_override("font_size", 12 if sideways else 16)
+	_scroll_label.text = "Sideways" if sideways else "Up"
+	for t in _tool_buttons:
+		if PixelSprites.SPRITES.has(t):
+			_tool_buttons[t].icon = PixelSprites.make_texture(t, 3, sideways)
+
+
+## Moves the scroll bars to the part of the level that is showing.
+func _sync_scroll() -> void:
+	var length := _canvas.max_view_bottom()
+	_canvas_scroll.max_value = length
+	_canvas_scroll.set_value_no_signal(length - _canvas.view_bottom)
+	_canvas_scroll_sideways.max_value = length
+	_canvas_scroll_sideways.set_value_no_signal(_canvas.view_bottom)
+
+
 func _on_changed(mark_dirty: bool = true) -> void:
 	if mark_dirty:
 		dirty = true
@@ -146,8 +183,7 @@ func _on_changed(mark_dirty: bool = true) -> void:
 	_enemy_count.text = "%d enemies, %d blocks placed" % [document["definition"]["enemies"].size(), document["definition"]["blocks"].size()]
 	_rebuild_waves()
 	_rebuild_sections()
-	_canvas_scroll.max_value = _canvas.max_view_bottom()
-	_canvas_scroll.set_value_no_signal(_canvas.max_view_bottom() - _canvas.view_bottom)
+	_sync_scroll()
 	_canvas.queue_redraw()
 	_validate()
 
@@ -646,7 +682,7 @@ func _wave_settings(wave: Dictionary) -> Control:
 		pick.tooltip_text = tip
 		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		for v in values:
-			pick.add_item(ShooterBlocks.value_label(v))
+			pick.add_item(ShooterBlocks.value_label(v, _sideways()))
 		pick.select(maxi(0, values.find(wave.get(key, values[0]))))
 		pick.item_selected.connect(func(i):
 			wave[key] = values[i]
@@ -715,6 +751,7 @@ func _rebuild_rules() -> void:
 		row.music_sections = MusicPanel.section_names(document)
 		row.sounds = sounds
 		row.enemy_types = _canvas.art.enemy_types
+		row.sideways = _sideways()
 		row.setup(rules[i], ShooterBlocks.library(), i, document["definition"]["waves"])
 		row.changed.connect(_on_changed)
 		row.remove_requested.connect(func():
@@ -820,7 +857,7 @@ func _build_ui() -> void:
 	_center = MarginContainer.new()
 	_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_child(_center)
-	_editor_area = HBoxContainer.new()
+	_editor_area = BoxContainer.new()
 	_center.add_child(_editor_area)
 	_canvas = LevelCanvas.new()
 	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -834,9 +871,15 @@ func _build_ui() -> void:
 	_canvas_scroll.value_changed.connect(func(v):
 		_canvas.view_bottom = _canvas.max_view_bottom() - v
 		_canvas.queue_redraw())
-	_canvas.gui_input.connect(func(_e): _canvas_scroll.set_value_no_signal(_canvas.max_view_bottom() - _canvas.view_bottom))
-	_canvas.changed_view.connect(func(): _canvas_scroll.set_value_no_signal(_canvas.max_view_bottom() - _canvas.view_bottom))
 	_editor_area.add_child(_canvas_scroll)
+	_canvas_scroll_sideways = HScrollBar.new()
+	_canvas_scroll_sideways.step = 4
+	_canvas_scroll_sideways.value_changed.connect(func(v):
+		_canvas.view_bottom = v
+		_canvas.queue_redraw())
+	_editor_area.add_child(_canvas_scroll_sideways)
+	_canvas.gui_input.connect(func(_e): _sync_scroll())
+	_canvas.changed_view.connect(_sync_scroll)
 	_center.add_child(_build_playtest_area())
 	body.add_child(_margin(_build_right_panel(), 8))
 	var status_bar := PanelContainer.new()
@@ -855,7 +898,7 @@ func _build_top_bar() -> Control:
 	_title_label.add_theme_font_size_override("font_size", 18)
 	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(_title_label)
-	row.add_child(_button("New", func(): _ask_discard(_new_document), "Start a new design"))
+	row.add_child(_button("New", func(): _ask_discard(_show_new_dialog), "Start a new design, scrolling up or sideways"))
 	row.add_child(_button("Open…", _show_open_dialog, "Open a saved design"))
 	row.add_child(_button("Save", _save, "Save this design (Ctrl+S)"))
 	row.add_child(VSeparator.new())
@@ -892,6 +935,7 @@ func _build_left_panel() -> Control:
 		b.pressed.connect(func():
 			_canvas.tool = t
 			_sprite_panel.clear_tool())
+		_tool_buttons[t] = b
 		if t == "select":
 			_select_button = b
 		panel.add_child(b)
@@ -944,6 +988,15 @@ func _build_left_panel() -> Control:
 	_settings["fire_cooldown"] = _spin_setting(panel, "Fire delay (ticks)", 2, 30, 1, func(v): document["definition"]["player"]["fire_cooldown"] = int(v))
 	_settings["level_length"] = _spin_setting(panel, "Level length", 320, 20000, 80, func(v): document["definition"]["field"]["level_length"] = int(v))
 	_settings["scroll_speed"] = _spin_setting(panel, "Scroll speed", 5, 200, 5, func(v): document["definition"]["field"]["scroll_speed"] = int(v))
+	var scroll_row := HBoxContainer.new()
+	scroll_row.tooltip_text = "Which way the game flies. You pick it when you start a new design."
+	var scroll_name := Label.new()
+	scroll_name.text = "Scrolls"
+	scroll_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll_row.add_child(scroll_name)
+	_scroll_label = Label.new()
+	scroll_row.add_child(_scroll_label)
+	panel.add_child(scroll_row)
 	var weapon_row := HBoxContainer.new()
 	var weapon_label := Label.new()
 	weapon_label.text = "Start weapon"
@@ -1007,37 +1060,88 @@ func _build_right_panel() -> Control:
 
 
 func _build_playtest_area() -> Control:
-	_playtest_area = VBoxContainer.new()
+	_playtest_area = BoxContainer.new()
 	_playtest_area.visible = false
-	var row := HBoxContainer.new()
-	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_playtest_area.add_child(row)
 	_playtest_screen = TextureRect.new()
 	_playtest_screen.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_playtest_screen.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_playtest_screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_playtest_screen.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_playtest_screen.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	row.add_child(_playtest_screen)
+	_playtest_area.add_child(_playtest_screen)
+	_playtest_side = BoxContainer.new()
+	_playtest_side.vertical = true
+	_playtest_area.add_child(_playtest_side)
 	var side := VBoxContainer.new()
 	side.custom_minimum_size.x = 230
-	row.add_child(side)
+	_playtest_side.add_child(side)
 	side.add_child(_heading("Playtest"))
 	_playtest_info = Label.new()
 	side.add_child(_playtest_info)
 	var restart := _button("Restart with latest edits", _restart_playtest, "Reload the design and play again (R)")
 	restart.focus_mode = Control.FOCUS_NONE
 	side.add_child(restart)
-	side.add_child(_heading("Events and rules"))
+	var log_box := VBoxContainer.new()
+	log_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	log_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_playtest_side.add_child(log_box)
+	log_box.add_child(_heading("Events and rules"))
 	_playtest_log = ItemList.new()
 	_playtest_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_playtest_log.focus_mode = Control.FOCUS_NONE
 	_playtest_log.add_theme_font_size_override("font_size", 12)
-	side.add_child(_playtest_log)
+	log_box.add_child(_playtest_log)
 	return _playtest_area
 
 
+## Asks for the scroll direction, then starts the new design.
+func _show_new_dialog() -> void:
+	_new_dialog.popup_centered()
+
+
+func _build_new_dialog() -> void:
+	_new_dialog = AcceptDialog.new()
+	_new_dialog.title = "New design"
+	_new_dialog.ok_button_text = "Cancel"
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	_new_dialog.add_child(box)
+	var ask := Label.new()
+	ask.text = "Which way does your game scroll?"
+	ask.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(ask)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	box.add_child(row)
+	for choice in [[ScrollFrame.UP, "Up", "The ship flies up the screen, and enemies come from the top."],
+			[ScrollFrame.RIGHT, "Sideways", "The ship flies to the right, and enemies come from the right."]]:
+		var b := _button(choice[1], func():
+			_new_dialog.hide()
+			_new_document(choice[0]), choice[2])
+		b.icon = _direction_picture(choice[0] == ScrollFrame.RIGHT)
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.custom_minimum_size = Vector2(200, 210)
+		row.add_child(b)
+	add_child(_new_dialog)
+
+
+## A tiny picture of a game screen: the ship at its start and three enemies ahead.
+static func _direction_picture(sideways: bool) -> ImageTexture:
+	const SCALE := 2
+	var frame := ScrollFrame.new({"field": {"scroll": ScrollFrame.RIGHT if sideways else ScrollFrame.UP}})
+	var img := Image.create(160, 160, false, Image.FORMAT_RGBA8)
+	var size := Vector2i(frame.screen_size() / 2)
+	var corner := (img.get_size() - size) / 2
+	img.fill_rect(Rect2i(corner, size), Color("0b0d1f"))
+	for item in [["player", Vector2(120, 270)], ["grunt", Vector2(50, 90)], ["zigzag", Vector2(120, 50)], ["grunt", Vector2(190, 90)]]:
+		var sprite := PixelSprites.make_image(item[0], SCALE, sideways)
+		img.blit_rect(sprite, Rect2i(Vector2i.ZERO, sprite.get_size()), corner + Vector2i(frame.to_screen(item[1]) / 2) - sprite.get_size() / 2)
+	return ImageTexture.create_from_image(img)
+
+
 func _build_dialogs() -> void:
+	_build_new_dialog()
 	_open_dialog = AcceptDialog.new()
 	_open_dialog.title = "Open design"
 	_open_dialog.ok_button_text = "Open"

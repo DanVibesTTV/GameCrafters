@@ -79,19 +79,26 @@ static func size_of(id: String) -> Vector2:
 
 
 ## Draws sprite [param id] centred on [param center] at integer [param scale].
-static func draw(canvas: CanvasItem, id: String, center: Vector2, scale: float = 1.0, tint: Color = Color.WHITE) -> void:
+## [param sideways] turns it by 90 degrees, so what points up points right.
+static func draw(canvas: CanvasItem, id: String, center: Vector2, scale: float = 1.0, tint: Color = Color.WHITE, sideways := false) -> void:
 	var rows: Array = SPRITES.get(id, PLAYER)
 	var color: Color = COLORS.get(id, Color.WHITE) * tint
-	var origin := (center - size_of(id) * scale / 2.0).floor()
+	var size := size_of(id)
+	var origin := (center - (Vector2(size.y, size.x) if sideways else size) * scale / 2.0).floor()
 	for y in rows.size():
 		var row: String = rows[y]
 		for x in row.length():
 			if row[x] == "#":
-				canvas.draw_rect(Rect2(origin + Vector2(x, y) * scale, Vector2(scale, scale)), color)
+				var at := Vector2(rows.size() - 1 - y, x) if sideways else Vector2(x, y)
+				canvas.draw_rect(Rect2(origin + at * scale, Vector2(scale, scale)), color)
 
 
 ## Bakes sprite [param id] into a texture, for editor buttons and lists.
-static func make_texture(id: String, scale: int = 3) -> ImageTexture:
+static func make_texture(id: String, scale: int = 3, sideways := false) -> ImageTexture:
+	return ImageTexture.create_from_image(make_image(id, scale, sideways))
+
+
+static func make_image(id: String, scale: int = 3, sideways := false) -> Image:
 	var rows: Array = SPRITES.get(id, PLAYER)
 	var size := size_of(id)
 	var img := Image.create(int(size.x) * scale, int(size.y) * scale, false, Image.FORMAT_RGBA8)
@@ -101,4 +108,6 @@ static func make_texture(id: String, scale: int = 3) -> ImageTexture:
 		for x in row.length():
 			if row[x] == "#":
 				img.fill_rect(Rect2i(x * scale, y * scale, scale, scale), color)
-	return ImageTexture.create_from_image(img)
+	if sideways:
+		img.rotate_90(CLOCKWISE)
+	return img

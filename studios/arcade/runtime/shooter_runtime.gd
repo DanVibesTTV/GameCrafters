@@ -17,6 +17,8 @@ var sim: ShooterSim
 var program: Dictionary = {}
 var viewport: SubViewport
 var view: ShooterView
+## Turns the screen and the controls for side-scrollers.
+var frame := ScrollFrame.new()
 ## Plays the game's song (pre-rendered at load). Null when the game has no music.
 var music: MusicPlayer
 ## Plays the game's sound effects (rendered at load). Null when it has none.
@@ -40,13 +42,15 @@ func _on_load(game_definition: Dictionary) -> PackedStringArray:
 		return compiled.errors
 	program = compiled.program
 	viewport = SubViewport.new()
-	viewport.size = Vector2i(ArcadeFormat.FIELD_WIDTH, ArcadeFormat.FIELD_HEIGHT)
+	frame = ScrollFrame.new(game_definition)
+	viewport.size = Vector2i(frame.screen_size())
 	viewport.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
 	viewport.snap_2d_transforms_to_pixel = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	add_child(viewport)
 	view = ShooterView.new()
 	view.art = GameArt.new(game_definition, assets)
+	view.frame = frame
 	viewport.add_child(view)
 	_load_music(game_definition.get("music", {}))
 	_load_sounds()
@@ -149,8 +153,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 ## One fixed simulation tick. Public so tests and replays can drive it.
+## [param controls] are screen directions: x to the right, y down.
 func step_once(controls: Dictionary) -> void:
-	sim.step(controls)
+	sim.step(frame.to_field_controls(controls))
 	_flush_events()
 	if sounds:
 		sounds.after_tick(sim)

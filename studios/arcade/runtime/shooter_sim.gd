@@ -7,6 +7,9 @@ extends RefCounted
 ## Coordinates are field pixels (240 x 320, y grows downward). Enemies are
 ## placed along the level by "at" (distance from the start, in pixels). An
 ## enemy enters at the top of the screen when the scroll reaches it.
+##
+## A side-scroller runs exactly the same way in here. Only the screen and the
+## controls are turned (see [ScrollFrame]), so "up" always means forwards.
 
 const TICK_RATE := 60
 const DT := 1.0 / TICK_RATE
@@ -366,7 +369,7 @@ func _send_wave(wave_id: String) -> void:
 
 
 func _margin(type: String) -> float:
-	return maxf(DEFAULT_MARGIN, float(enemy_types.get(type, {}).get("height", 0)) / 2.0)
+	return maxf(DEFAULT_MARGIN, float(enemy_types.get(type, {}).get("length", 0)) / 2.0)
 
 
 func _spawn(type: String, x: float, y: float = -DEFAULT_MARGIN, wave: String = "", waiting := false) -> void:

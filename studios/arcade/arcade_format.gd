@@ -34,13 +34,17 @@ extends RefCounted
 ##      and "Stop the background sound". Sounds are in the package's assets.
 ##  12  Music that keeps the beat: "Play music section" has a "switch" setting
 ##      (right away, or at the next beat, bar or end of the pattern).
+##  13  Scroll direction: "field.scroll" is "up", or "right" for a side-scroller.
+##      Everything else keeps its meaning in both: "x" runs across the flight
+##      path and "at" along it. [ScrollFrame] turns the field for the screen.
+##      Own enemy types can have a "width" (of their art) next to "height".
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
 ## old migration once it has shipped.
 
 const GENRE := "arcade.shooter"
-const CURRENT_VERSION := 12
+const CURRENT_VERSION := 13
 const MAX_WAVES := 64
 const MAX_BLOCKS := 4000
 const MAX_SECTIONS := 64
@@ -51,21 +55,22 @@ const FIELD_HEIGHT := 320
 
 
 static func migrations() -> Dictionary:
-	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10, 10: _migrate_v10_to_v11, 11: _migrate_v11_to_v12}
+	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10, 10: _migrate_v10_to_v11, 11: _migrate_v11_to_v12, 12: _migrate_v12_to_v13}
 
 
-static func new_document(title: String = "Untitled shooter") -> Dictionary:
+## [param scroll]: ScrollFrame.UP, or ScrollFrame.RIGHT for a side-scroller.
+static func new_document(title: String = "Untitled shooter", scroll: String = ScrollFrame.UP) -> Dictionary:
 	return {
 		"format_version": CURRENT_VERSION,
 		"manifest": GamePackage.new_manifest(GENRE, title),
-		"definition": default_definition(),
+		"definition": default_definition(scroll),
 	}
 
 
-static func default_definition() -> Dictionary:
+static func default_definition(scroll: String = ScrollFrame.UP) -> Dictionary:
 	return {
 		"seed": 1,
-		"field": {"width": FIELD_WIDTH, "height": FIELD_HEIGHT, "level_length": 1600, "scroll_speed": 30},
+		"field": {"width": FIELD_WIDTH, "height": FIELD_HEIGHT, "level_length": 1600, "scroll_speed": 30, "scroll": scroll},
 		"player": {"x": 120, "y": 290, "lives": 3, "speed": 100, "fire_cooldown": 8, "weapon": "single", "sprite": ""},
 		"enemy_types": [],
 		"block_types": [],
@@ -280,7 +285,8 @@ static func check_own_types(definition: Dictionary) -> PackedStringArray:
 			seen[t["id"]] = true
 			if not kind[1].has(t["base"]):
 				errors.append("\"%s\" behaves like an unknown %s type." % [t["name"], kind[2]])
-			if kind[2] == "enemy" and not (_in_range(t.get("radius"), 1, MAX_HIT_RADIUS) and _in_range(t.get("height"), 1, SpriteFormat.MAX_SIZE)):
+			if kind[2] == "enemy" and not (_in_range(t.get("radius"), 1, MAX_HIT_RADIUS) and _in_range(t.get("height"), 1, SpriteFormat.MAX_SIZE) \
+					and _in_range(t.get("width", 1), 1, SpriteFormat.MAX_SIZE)):
 				errors.append("\"%s\" needs a hit size between 1 and %d." % [t["name"], MAX_HIT_RADIUS])
 	var hitpoints = definition.get("enemy_hp")
 	if typeof(hitpoints) != TYPE_DICTIONARY:
@@ -307,6 +313,9 @@ static func validate_definition(definition) -> PackedStringArray:
 		if not definition.has(key):
 			errors.append("The game definition is missing \"%s\"." % key)
 	if not errors.is_empty():
+		return errors
+	if typeof(definition["field"]) != TYPE_DICTIONARY or not definition["field"].get("scroll") in ScrollFrame.SCROLLS:
+		errors.append("The game's scroll direction is unknown.")
 		return errors
 	errors.append_array(check_own_types(definition))
 	if not errors.is_empty():
@@ -558,6 +567,15 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 
 
 # --- Migrations ---------------------------------------------------------------
+
+## v13 adds the scroll direction. Older games all scroll up.
+static func _migrate_v12_to_v13(doc: Dictionary) -> Dictionary:
+	var def: Dictionary = doc.get("definition", {})
+	var field = def.get("field")
+	if typeof(field) == TYPE_DICTIONARY and not field.has("scroll"):
+		field["scroll"] = ScrollFrame.UP
+	return doc
+
 
 ## v12 adds "switch" to "Play music section". Older games change their music at
 ## the next bar now. Sections that play once (win and lose tunes) still cut in.

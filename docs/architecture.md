@@ -110,6 +110,14 @@ Waves also got `shot_speed` (percent of `ENEMY_BULLET_SPEED`). The v5 to v6 migr
 
 The migrations to v7 and v8 add empty block and section lists and the default wave settings, so older designs play exactly as before.
 
+## Scroll direction (format 13)
+
+`definition.field.scroll` is `"up"` or `"right"` (a side-scroller). Both are stored and simulated the same way: `x` runs across the flight path (0 to 240), `at` runs along it, and the ship flies towards y = 0 of a 240 × 320 field. `ShooterSim` and the rules do not know the direction, so a design plays exactly the same in both, and replays match.
+
+`ScrollFrame` does the turning, by 90 degrees clockwise. `ShooterRuntime` uses it for the size of the screen (320 × 240) and to turn the controls into field directions, and `ShooterView` for everything it draws. `LevelCanvas` lays its map out in the same direction. Labels that name a side ("Swoop left") have a second name in `ShooterBlocks.SIDEWAYS_LABELS`.
+
+`GameArt` turns the built-in ships, but shows the game's own sprites as they were drawn. That is why own enemy types have a `width` next to `height`: the simulation needs the size along the flight path to bring big enemies in from fully off screen. Types without a `width` use their `height`.
+
 ## Sprites (format 9)
 
 A sprite (`SpriteFormat`) is only a picture. Its role is set in the game that uses it:
