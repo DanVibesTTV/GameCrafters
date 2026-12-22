@@ -52,6 +52,7 @@ var _confirm: ConfirmationDialog
 var _file_dialog: FileDialog
 var _runtime: ShooterRuntime
 var _music_panel: MusicPanel
+var _sound_panel: SoundPanel
 var _sprite_panel: SpritePanel
 var _select_button: Button
 var _hitpoints_grid: GridContainer
@@ -108,6 +109,7 @@ func _new_document() -> void:
 		var type := "brick" if col >= 5 and col <= 9 else ("spikes" if col in [4, 10] else "steel")
 		def["blocks"].append({"type": type, "x": col * ShooterBlocks.BLOCK_SIZE, "at": 1312, "section": "section-1"})
 	MusicPanel.apply_default(document)
+	SoundPanel.apply_default(document)
 	_load_into_ui("New design")
 	dirty = false
 	_refresh_title()
@@ -127,6 +129,8 @@ func _load_into_ui(status: String) -> void:
 	_weapon_pick.select(maxi(0, ShooterBlocks.WEAPONS.find(def["player"].get("weapon", "single"))))
 	_music_panel.set_document(document)
 	_sprite_panel.set_document(document)
+	_sound_panel.enemy_types = _canvas.art.enemy_types
+	_sound_panel.set_document(document)
 	_rebuild_hitpoints()
 	_rebuild_rules()
 	_on_selection([], [])
@@ -137,6 +141,7 @@ func _load_into_ui(status: String) -> void:
 func _on_changed(mark_dirty: bool = true) -> void:
 	if mark_dirty:
 		dirty = true
+	SoundPanel.sync_assets(document)
 	_refresh_title()
 	_enemy_count.text = "%d enemies, %d blocks placed" % [document["definition"]["enemies"].size(), document["definition"]["blocks"].size()]
 	_rebuild_waves()
@@ -257,6 +262,7 @@ static func _is_editable(doc: Dictionary) -> bool:
 	return typeof(def.get("field")) == TYPE_DICTIONARY and typeof(def.get("player")) == TYPE_DICTIONARY \
 		and typeof(def.get("enemies")) == TYPE_ARRAY and typeof(def.get("rules")) == TYPE_ARRAY \
 		and ArcadeFormat.check_own_types(def).is_empty() \
+		and ArcadeFormat.check_sound_settings(def.get("sounds"), ShooterBlocks.enemy_catalog(def)).is_empty() \
 		and typeof(def.get("blocks")) == TYPE_ARRAY and def["blocks"].all(_is_block.bind(ShooterBlocks.block_catalog(def))) \
 		and typeof(def.get("sections")) == TYPE_ARRAY and def["sections"].all(_is_section)
 
@@ -377,6 +383,7 @@ func _start_playtest() -> void:
 	_runtime.finished.connect(_on_playtest_finished)
 	_runtime.assets = result.document.get("assets", {})
 	_music_panel.stop_preview()
+	_sound_panel.stop_preview()
 	var errors := _runtime.load_game(result.document["definition"].duplicate(true), GameSession.new(document["manifest"]["game_id"], true))
 	if not errors.is_empty():
 		_set_status("Could not start: %s" % " ".join(errors))
@@ -424,7 +431,7 @@ func _process(_delta: float) -> void:
 
 func _on_playtest_event(event: GameEvent) -> void:
 	match event.type:
-		&"player_fired", &"enemy_damaged", &"explosion", &"score_changed", &"every_second", &"enemy_second":
+		&"player_fired", &"enemy_damaged", &"explosion", &"score_changed", &"every_second", &"enemy_second", &"enemy_fired", &"block_hit":
 			return
 	var data := event.data.duplicate()
 	if data.has("enemy_type"):
@@ -701,10 +708,12 @@ func _rebuild_rules() -> void:
 	for c in _rules_box.get_children():
 		c.queue_free()
 	var rules: Array = document["definition"]["rules"]
+	var sounds := SoundPanel.choices(document)
 	for i in rules.size():
 		var row := RuleRow.new()
 		row.block_sections = document["definition"]["sections"]
 		row.music_sections = MusicPanel.section_names(document)
+		row.sounds = sounds
 		row.enemy_types = _canvas.art.enemy_types
 		row.setup(rules[i], ShooterBlocks.library(), i, document["definition"]["waves"])
 		row.changed.connect(_on_changed)
@@ -727,6 +736,8 @@ func _add_rule() -> void:
 ## The game's own types or a sprite changed: the map, rules and problems follow.
 func _on_types_changed() -> void:
 	_canvas.art = GameArt.new(document["definition"], document.get("assets", {}))
+	_sound_panel.enemy_types = _canvas.art.enemy_types
+	_sound_panel.refresh()
 	_rebuild_hitpoints()
 	_rebuild_rules()
 	_on_changed()
@@ -953,6 +964,10 @@ func _build_left_panel() -> Control:
 		_rebuild_rules()
 		_on_changed())
 	panel.add_child(_music_panel)
+	panel.add_child(HSeparator.new())
+	_sound_panel = SoundPanel.new()
+	_sound_panel.changed.connect(_on_changed)
+	panel.add_child(_sound_panel)
 	var hint := Label.new()
 	hint.text = "Left click: place, select, drag\nShift+click: add to selection\nDrag with a block tool: paint blocks\nDrag on empty space: box select\nCtrl+A: select all\nRight click: erase\nMouse wheel: scroll level\nDelete: remove selected"
 	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
@@ -1048,13 +1063,17 @@ func studio_shown() -> void:
 	_music_panel.refresh()  # songs saved in TrackerStudio show up at once
 	_sprite_panel.refresh()  # and so do sprites saved in PixelStudio
 	var updated := _sprite_panel.update_from_library()
+	updated.append_array(_sound_panel.update_from_library())
+	_sound_panel.refresh()
+	_rebuild_rules()  # sound blocks list the saved sounds
 	if not updated.is_empty():
-		_set_status("Updated to your latest drawing: %s." % ", ".join(updated))
+		_set_status("Updated to your latest version: %s." % ", ".join(updated))
 
 
 func studio_hidden() -> void:
 	_stop_playtest()
 	_music_panel.stop_preview()
+	_sound_panel.stop_preview()
 
 
 func _unhandled_key_input(event: InputEvent) -> void:

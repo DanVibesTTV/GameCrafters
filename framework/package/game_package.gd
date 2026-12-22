@@ -8,13 +8,15 @@ extends RefCounted
 ##   manifest.json    - format version, game id, genre, versions, features, player modes
 ##   definition.json  - the genre's game definition
 ##   assets/<kind>/<id>.json - shared assets the game uses: its TrackerStudio
-##                      song (assets/songs/<song_id>.json) and its PixelStudio
+##                      song (assets/songs/<song_id>.json) and sound effects
+##                      (assets/sounds/<sound_id>.json), and its PixelStudio
 ##                      sprites (assets/sprites/<sprite_id>.json). Each asset
 ##                      carries its own format version.
 ##
 ## The document used in memory is:
 ##   { "format_version": int, "manifest": {...}, "definition": {...},
-##     "assets": { "songs": { song_id: song }, "sprites": { sprite_id: sprite } } }   ("assets" is optional)
+##     "assets": { "songs": { song_id: song }, "sprites": { sprite_id: sprite },
+##                 "sounds": { sound_id: sound } } }   ("assets" is optional)
 
 const EXTENSION := "gwgame"
 const FORMAT_ID := "gamecrafters.game"
@@ -22,7 +24,7 @@ const MANIFEST_FILE := "manifest.json"
 const DEFINITION_FILE := "definition.json"
 const ASSETS_DIR := "assets/"
 ## Kinds of assets, and the field inside each asset that holds its id.
-const ASSET_KINDS := {"songs": "song_id", "sprites": "sprite_id"}
+const ASSET_KINDS := {"songs": "song_id", "sprites": "sprite_id", "sounds": "sound_id"}
 
 ## Manifest keys every package must have, with their expected type.
 const MANIFEST_SCHEMA := {

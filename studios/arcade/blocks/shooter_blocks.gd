@@ -56,6 +56,24 @@ const VALUE_LABELS := {
 	"shield": "Shield", "life": "Extra life", "bomb": "Bomb",
 }
 
+## Moments of the game that can have a sound effect ("sounds.moments", format
+## 11): id -> label. [ShooterSounds] maps the simulation's events to these.
+const SOUND_MOMENTS := {
+	"shot_single": "Single shot", "shot_double": "Double shot", "shot_spread": "Spread shot", "shot_rapid": "Rapid fire",
+	"enemy_shot": "Enemy shoots", "enemy_hit": "Shot hits enemy", "enemy_destroyed": "Enemy explodes", "boss_destroyed": "Boss explodes",
+	"block_hit": "Shot hits block", "block_destroyed": "Block breaks",
+	"player_hit": "Ship gets hit", "shield_lost": "Shield takes hit", "powerup": "Power-up collected", "bomb": "Bomb goes off",
+	"enemy_healed": "Enemy is healed", "win": "Game won", "lose": "Game lost",
+}
+## The sounds a new design starts with.
+const DEFAULT_SOUNDS := {
+	"shot_single": "builtin-pulse-shot", "shot_double": "builtin-twin-shot", "shot_spread": "builtin-spread-shot", "shot_rapid": "builtin-rapid-shot",
+	"enemy_shot": "builtin-enemy-shot", "enemy_hit": "builtin-hit", "enemy_destroyed": "builtin-explosion", "boss_destroyed": "builtin-big-explosion",
+	"block_hit": "builtin-clank", "block_destroyed": "builtin-brick-break",
+	"player_hit": "builtin-ship-hit", "shield_lost": "builtin-shield-down", "powerup": "builtin-power-up", "bomb": "builtin-bomb",
+	"enemy_healed": "builtin-heal", "lose": "builtin-game-over",
+}
+
 const EVENT_GAME_START := "game_start"
 const EVENT_ENEMY_DESTROYED := "enemy_destroyed"
 const EVENT_ENEMY_SECOND := "enemy_second"
@@ -205,5 +223,10 @@ static func library() -> BlockLibrary:
 	lib.add_action("play_music_section", "Play music section", {"section": {"type": "section", "default": "boss"}})
 	lib.add_action("stop_music", "Stop the music")
 	lib.add_action("set_music_speed", "Set music speed (%)", {"percent": {"type": "int", "min": 50, "max": 200, "default": 125}})
+	# Sound effects. "sound" and "loop_sound" params name a sound in the game's
+	# assets; ArcadeFormat checks that it exists and that it plays once or loops.
+	lib.add_action("play_sound", "Play sound", {"sound": {"type": "sound", "default": "builtin-alarm"}})
+	lib.add_action("set_background_sound", "Set background sound", {"sound": {"type": "loop_sound", "default": "builtin-space-wind"}})
+	lib.add_action("stop_background_sound", "Stop the background sound")
 	_library = lib
 	return lib

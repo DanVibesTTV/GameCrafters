@@ -19,6 +19,8 @@ var viewport: SubViewport
 var view: ShooterView
 ## Plays the game's song (pre-rendered at load). Null when the game has no music.
 var music: MusicPlayer
+## Plays the game's sound effects (rendered at load). Null when it has none.
+var sounds: ShooterSounds
 
 
 func get_genre() -> String:
@@ -47,6 +49,7 @@ func _on_load(game_definition: Dictionary) -> PackedStringArray:
 	view.art = GameArt.new(game_definition, assets)
 	viewport.add_child(view)
 	_load_music(game_definition.get("music", {}))
+	_load_sounds()
 	return PackedStringArray()
 
 
@@ -64,6 +67,15 @@ func _load_music(settings: Dictionary) -> void:
 		music = null
 
 
+func _load_sounds() -> void:
+	if ArcadeFormat.sound_uses(definition).is_empty():
+		return
+	sounds = ShooterSounds.new()
+	add_child(sounds)
+	for error in sounds.setup(definition, assets.get("sounds", {})):
+		push_warning(error)
+
+
 ## The song sections this game can start: its start section and those its rules play.
 func _music_sections_used(start: String) -> Array:
 	var used := [start]
@@ -79,6 +91,8 @@ func _on_initialize() -> PackedStringArray:
 		# Rules on "Game starts" may pick another section before the music starts.
 		music.reset()
 		music.start_section = String(definition.get("music", {}).get("start_section", music.start_section))
+	if sounds:
+		sounds.reset()
 	sim = ShooterSim.new()
 	sim.setup(definition, program)
 	sim.interpreter.rule_fired.connect(func(e, i): rule_fired.emit(e, i))
@@ -92,17 +106,24 @@ func _on_initialize() -> PackedStringArray:
 func _on_start() -> void:
 	if music:
 		music.start()
+	if sounds:
+		sounds.start()
 
 
 func _on_pause(paused: bool) -> void:
 	if music:
 		music.set_paused(paused)
+	if sounds:
+		sounds.player.set_paused(paused)
 
 
 func _on_unload() -> void:
 	if music:
 		music.queue_free()
 	music = null
+	if sounds:
+		sounds.queue_free()
+	sounds = null
 	if viewport:
 		viewport.queue_free()
 	viewport = null
@@ -129,6 +150,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func step_once(controls: Dictionary) -> void:
 	sim.step(controls)
 	_flush_events()
+	if sounds:
+		sounds.after_tick(sim)
 	if view:
 		view.advance_effects()
 	if sim.is_over() and lifecycle.is_in(GameLifecycle.State.RUNNING):
@@ -139,6 +162,8 @@ func _flush_events() -> void:
 	for ev in sim.events:
 		if music and ev.type == &"music":
 			music.handle_event(ev.data)
+		if sounds:
+			sounds.on_event(ev)
 		if view:
 			view.on_event(ev)
 		_emit_event(ev)

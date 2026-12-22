@@ -11,16 +11,18 @@ framework/            shared by every studio, no genre code
   logic/              BlockLibrary, BlockCompiler (graph -> IR), BlockInterpreter (IR VM)
   input/              ArcadeControls (shared control actions)
   audio/              SongFormat, TrackerSynth, LiveTrackerPlayer (editor), SongRenderer +
-                      MusicPlayer (games), BuiltinSongs, SongLibrary
+                      MusicPlayer (games), BuiltinSongs, SongLibrary; SoundFormat, SoundRenderer,
+                      SoundPlayer (games), SoundPreview (editors), BuiltinSounds, SoundLibrary
   sprites/            SpriteFormat, SpriteLibrary, SpritePalettes, SpriteSet (draws a game's sprites)
 studios/arcade/       the arcade studio (space shooter for now)
   arcade_format.gd    definition schema, validation, migrations
   blocks/             shooter block set (events, conditions, actions, enemy catalog)
   runtime/            ShooterSim (logic), ShooterView (presentation), GameArt (built-in art
-                      or the game's sprites), ShooterRuntime
-  editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SpritePanel
+                      or the game's sprites), ShooterSounds, ShooterRuntime
+  editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SoundPanel, SpritePanel
 studios/tracker/      TrackerStudio
-  editor/             TrackerEditor, PatternGrid
+  editor/             TrackerStudio (Songs and Sounds pages), TrackerEditor, PatternGrid,
+                      SoundEditor, SoundView
 studios/pixel/        PixelStudio
   editor/             PixelEditor, PixelCanvas
 app/main.tscn         browser app entry point (StudioHost: one tab per studio)
@@ -53,11 +55,11 @@ enemy_destroyed:
 ## Versioned format
 
 ```
-{ "format_version": 10,
+{ "format_version": 11,
   "manifest": { "format": "gamecrafters.game", "game_id", "title", "genre": "arcade.shooter",
                 "game_version", "min_runtime_version", "required_features", "player_modes" },
   "definition": { "seed", "field", "player", "enemies", "waves", "blocks", "sections", "rules",
-                  "enemy_types", "block_types", "enemy_hp" } }
+                  "enemy_types", "block_types", "enemy_hp", "music", "sounds" } }
 ```
 
 Each enemy can name a wave by id (`"wave": "wave-1"`). A wave is "destroyed" when all of its enemies are gone and none escaped. It "escapes" when its last enemy is gone and at least one escaped. Validation reports enemies and rule blocks that point to a wave that no longer exists.
@@ -131,6 +133,23 @@ The sim counts the seconds each enemy has been on screen and sends "Each second 
 
 Events about a living enemy carry its `enemy_id`. "Add hitpoints" uses it for "This enemy" and "Others near it" (64 pixels). Healing stops at the hitpoints the enemy started with, and a boss stays in the phase it has reached. `ArcadeFormat.hints` points out a heal target that the rule's event cannot provide.
 
+## Sound effects (format 11)
+
+A sound (`SoundFormat`) is a wave, a loop switch and 17 numbers: pitch slide, jump, wobble, swell, noise, brightness and fades. `SoundRenderer` turns it into an AudioStreamWAV, once, when a game loads. A loop repeats without a seam: wobble and swell fit a whole number of times, the pitch is nudged so the wave ends where it began, and the filter runs through the loop once before the pass that is kept.
+
+`definition.sounds` holds sound ids; the sounds themselves are in the package under `assets/sounds/<id>.json`:
+
+| Key | Plays |
+|---|---|
+| `moments` | `ShooterBlocks.SOUND_MOMENTS` id -> a sound that plays once |
+| `background` | a loop, all the time |
+| `ship` | a loop, while the player steers |
+| `enemies` | enemy type id -> a loop, while one of that type is on screen |
+
+The sim stays silent and deterministic: it only sends events (`enemy_fired` and `block_hit` are new, and `explosion` names the enemy). `ShooterSounds` maps them to moments and switches the loops, and the sound blocks send `sound` events. `SoundPlayer` limits a sound to 3 voices of 12 and skips one that starts again within 3 ticks. `ArcadeFormat.prepare` refuses a loop where a one-shot belongs, because it would never end.
+
+`SoundPanel.sync_assets` copies the sounds a design names into its assets and drops the rest, after every edit.
+
 ## Teasers
 
 A teaser is a design file plus a scene that sets `app/teaser/teaser_player.gd`'s `design_path`. Each teaser has an export preset with its own feature tag (for Comet Crown, `teaser_comet_crown`), which picks the main scene (`run/main_scene.<tag>`), the page title (`config/name.<tag>`) and turns off canvas stretching so the player can scale by whole numbers. The preset's `include_filter` adds the `.gwgame` to the pack, because the exporter only packs Godot resources by default.
@@ -139,4 +158,4 @@ The rule showcase (`showcase/`) hosts the same `ShooterRuntime`, but steps it it
 
 ## Not built yet
 
-These come later on the roadmap: pinball and board-game studios, more package assets (sound effects, thumbnail), the asset browser, multiple block sets per arcade genre (beat 'em ups), and standalone per-genre export templates. Café integration comes later too.
+These come later on the roadmap: pinball and board-game studios, more package assets (a thumbnail), the asset browser, multiple block sets per arcade genre (beat 'em ups), and standalone per-genre export templates. Café integration comes later too.

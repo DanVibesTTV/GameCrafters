@@ -46,6 +46,8 @@ var field := Vector2(240, 320)
 
 var player_pos := Vector2.ZERO
 var player_speed := 100.0
+## True while the player steers the ship.
+var player_moving := false
 var player_lives := 3
 var player_invulnerable := 0
 var fire_cooldown := 8
@@ -206,6 +208,7 @@ func _move_player(controls: Dictionary) -> void:
 	var dir := Vector2(float(controls.get("x", 0.0)), float(controls.get("y", 0.0)))
 	if dir.length() > 1.0:
 		dir = dir.normalized()
+	player_moving = dir != Vector2.ZERO
 	var target := player_pos + dir * player_speed * DT
 	target.x = clampf(target.x, 6, field.x - 6)
 	target.y = clampf(target.y, 20, field.y - 6)
@@ -524,6 +527,8 @@ func _fire_pattern(pattern: String, origin: Vector2, speed: float, spin: float =
 				angles.append(aim + TAU * k / n)
 		"spiral": angles = [spin, spin + PI]
 		_: angles = [aim]
+	if enemy_bullets.size() < MAX_BULLETS:
+		_event(&"enemy_fired", {"pos": origin, "pattern": pattern})
 	for a in angles:
 		if enemy_bullets.size() >= MAX_BULLETS:
 			return
@@ -540,6 +545,7 @@ func _move_bullets() -> void:
 		if not bounds.has_point(pb["pos"]):
 			player_bullets.remove_at(i)
 		elif blocks.has(_cell_at(pb["pos"])):
+			_event(&"block_hit", {"pos": pb["pos"]})
 			_damage_block(_cell_at(pb["pos"]), 1)
 			player_bullets.remove_at(i)
 		i -= 1
@@ -691,7 +697,7 @@ func _collide() -> void:
 		var e: Dictionary = enemies[ei]
 		if e["hp"] <= 0:
 			enemies.remove_at(ei)
-			_event(&"explosion", {"pos": e["pos"], "size": e["radius"]})
+			_event(&"explosion", {"pos": e["pos"], "size": e["radius"], "enemy_type": e["type"], "boss": e["boss"]})
 			_dispatch(ShooterBlocks.EVENT_ENEMY_DESTROYED, {"enemy_type": e["type"], "wave": e["wave"], "pos": e["pos"]})
 			_resolve_wave(e, false)
 		elif player_invulnerable == 0 and e["pos"].distance_to(player_pos) <= e["radius"] + PLAYER_RADIUS:
@@ -701,7 +707,7 @@ func _collide() -> void:
 				ei -= 1
 				continue
 			enemies.remove_at(ei)
-			_event(&"explosion", {"pos": e["pos"], "size": e["radius"]})
+			_event(&"explosion", {"pos": e["pos"], "size": e["radius"], "enemy_type": e["type"], "boss": e["boss"]})
 			_resolve_wave(e, false)  # rammed: gone, and it did not escape
 			_hit_player()
 		ei -= 1
@@ -889,4 +895,8 @@ func _actions() -> Dictionary:
 		"play_music_section": func(p, _ctx): _event(&"music", {"op": "section", "section": String(p["section"])}),
 		"stop_music": func(_p, _ctx): _event(&"music", {"op": "stop"}),
 		"set_music_speed": func(p, _ctx): _event(&"music", {"op": "speed", "percent": int(p["percent"])}),
+		# Sound blocks too: ShooterSounds acts on them.
+		"play_sound": func(p, _ctx): _event(&"sound", {"op": "play", "sound": String(p["sound"])}),
+		"set_background_sound": func(p, _ctx): _event(&"sound", {"op": "background", "sound": String(p["sound"])}),
+		"stop_background_sound": func(_p, _ctx): _event(&"sound", {"op": "background", "sound": ""}),
 	}
