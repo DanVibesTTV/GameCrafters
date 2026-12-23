@@ -1,16 +1,8 @@
-; Engine configuration file.
-; It's best edited using the editor UI and not directly,
-; since the parameters that go here are not all obvious.
-;
-; Format:
-;   [section] ; section goes between []
-;   param=value ; assign values to parameters
-
 config_version=5
 
 [application]
 
-config/name="GameCrafters: Arcade crt-intro"
+config/name="GameCrafters: Arcade"
 config/description="Build arcade games from blocks, in the browser."
 config/version="0.1.1"
 run/main_scene="res://app/main.tscn"
