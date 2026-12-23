@@ -1,0 +1,100 @@
+[gd_scene format=3 uid="uid://btfehmyho78ga"]
+
+[ext_resource type="Script" uid="uid://erpvoaaupye2" path="res://app/intro/intro.gd" id="1_a60aa"]
+[ext_resource type="FontFile" uid="uid://qy4mnjujglf4" path="res://app/intro/VT323-Regular.ttf" id="2_bh0gx"]
+[ext_resource type="Shader" uid="uid://i2x5uhl0tsxx" path="res://app/intro/intro.gdshader" id="3_422lb"]
+
+[sub_resource type="FontFile" id="FontFile_o750f"]
+resource_name = "VT323-Regular"
+cache/0/variation_coordinates = {}
+cache/0/face_index = 0
+cache/0/embolden = 0.0
+cache/0/transform = Transform2D(1, 0, 0, 1, 0, 0)
+cache/0/spacing_top = 0
+cache/0/spacing_bottom = 0
+cache/0/spacing_space = 0
+cache/0/spacing_glyph = 0
+cache/0/baseline_offset = 0.0
+cache/0/16/0/ascent = 0.0
+cache/0/16/0/descent = 0.0
+cache/0/16/0/underline_position = 0.0
+cache/0/16/0/underline_thickness = 0.0
+cache/0/16/0/scale = 1.0
+
+[sub_resource type="FontFile" id="FontFile_wk8rg"]
+cache/0/variation_coordinates = {}
+cache/0/face_index = 0
+cache/0/embolden = 0.0
+cache/0/transform = Transform2D(1, 0, 0, 1, 0, 0)
+cache/0/spacing_top = 0
+cache/0/spacing_bottom = 0
+cache/0/spacing_space = 0
+cache/0/spacing_glyph = 0
+cache/0/baseline_offset = 0.0
+cache/0/16/0/ascent = 0.0
+cache/0/16/0/descent = 0.0
+cache/0/16/0/underline_position = 0.0
+cache/0/16/0/underline_thickness = 0.0
+cache/0/16/0/scale = 1.0
+
+[sub_resource type="FontVariation" id="FontVariation_qe3b2"]
+fallbacks = Array[Font]([SubResource("FontFile_wk8rg")])
+base_font = SubResource("FontFile_o750f")
+
+[sub_resource type="LabelSettings" id="LabelSettings_kj65c"]
+font = ExtResource("2_bh0gx")
+font_size = 50
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_cpgsi"]
+shader = ExtResource("3_422lb")
+
+[node name="intro" type="Control" unique_id=1008082620]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_a60aa")
+
+[node name="Background" type="ColorRect" parent="." unique_id=1028889162]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.11328125, 0.11328125, 0.11328125, 1)
+
+[node name="Title" type="Label" parent="." unique_id=1089133128]
+layout_mode = 0
+offset_left = 1.0
+offset_top = 1.0
+offset_right = 1278.0
+offset_bottom = 104.0
+theme_override_fonts/font = SubResource("FontVariation_qe3b2")
+text = "GameCrafters:Arcade
+by DanVibes"
+label_settings = SubResource("LabelSettings_kj65c")
+horizontal_alignment = 1
+
+[node name="Code" type="Label" parent="." unique_id=1485278892]
+layout_mode = 0
+offset_left = 459.0
+offset_top = 118.0
+offset_right = 832.0
+offset_bottom = 245.0
+text = "extends Game
+
+func _ready():
+    load_studio(\"GameCrafters: Arcade\")
+    open_menu()"
+
+[node name="CRT" type="ColorRect" parent="." unique_id=495928327]
+material = SubResource("ShaderMaterial_cpgsi")
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
