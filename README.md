@@ -33,6 +33,7 @@ This repository starts with the first roadmap step, **GameCrafters: Arcade**. It
 
 - **Shared sprites** (`framework/sprites/`): `sprite_format.gd` is the versioned sprite asset (format 2): 1 to 4 frames of up to 64 × 64 pixels, optional states with frames of their own, with a name, tags and a version number that goes up with every save. `sprite_library.gd` holds the player's saved sprites, `sprite_palettes.gd` the 16-color palettes, and `sprite_set.gd` draws a game's sprites.
 - **PixelStudio** (`studios/pixel/`): draw sprites pixel by pixel with a pencil, eraser, fill and color picker. Pick any color from the wheel, or switch on a 16-color palette, and the wheel picks the closest palette color. A frame strip holds up to 4 frames with a live preview. It also has mirror drawing, a faint previous frame, undo, save, open, copy, export and import (`.gwsprite` files).
+- **Piano roll**: the tabs **Tracker** and **Piano roll** above a TrackerStudio pattern show the same song in two ways. Both edit the same cells, so nothing is converted and both sound the same. Draw notes with the mouse, drag them to move them, drag their right end for the length, and right click to delete. Select several notes to move, transpose, copy or paste them together. Every channel has its own colour. A strip below the notes holds the effects, with sliders for their numbers.
 - **Help windows**: "Help" in TrackerStudio explains how to read a pattern and what each effect does with its numbers. Sliders change the numbers, a curve shows the pitch or volume tick by tick, and "Hear it" plays the result at the open song's tempo. With the cursor on an effect, Help opens at that effect with its values. The Sounds page has its own help, and "?" in PixelStudio shows which way to draw sprites for each kind of game.
 - **Sprite states** (optional): a sprite can have extra frames for moving forward, back, left and right, and for turning. Games show them by themselves, for the ship and for enemies. A state that is missing shows the idle frames. In Wave Survival an own ship or enemy can also turn to where it aims or goes, in eight directions.
 - **Your own sprites in arcade games** (format 9): "My sprites" in the Arcade editor gives a saved sprite a role: an enemy, a block type or the player ship. An own enemy or block has its own name and acts like a built-in type you pick, so rules can say "Enemy is Slime". An enemy's hit size comes from its drawing and can be changed. The sprites are copied into the `.gwgame` package (`assets/sprites/<id>.json`). When you save a sprite again in PixelStudio, the open design picks up the new version.
@@ -133,7 +134,14 @@ Click the pattern grid first. Each cell shows note, instrument and effect, for e
 | Move | Arrows, Tab, Page Up/Down, Home/End |
 | Octave up or down | Ctrl+Up / Ctrl+Down |
 | Play or stop the pattern | Space |
-| Mute a channel | Click its header |
+| Mute a channel | Click its header (piano roll: M) |
+| Piano roll: draw, move, resize a note | Click, drag the note, drag its right end |
+| Piano roll: select several notes | Shift+click, or Shift+drag a rectangle (Ctrl+Shift: all channels), Ctrl+A |
+| Piano roll: copy, cut, paste at the blue column | Ctrl+C, Ctrl+X, Ctrl+V |
+| Piano roll: go to another channel's note | Ctrl+click |
+| Piano roll: delete a note | Right click, or Delete |
+| Piano roll: move in time, change the pitch | Left/Right, Up/Down (Shift: an octave) |
+| Piano roll: scroll | Wheel, Shift+wheel |
 | Undo, redo, save | Ctrl+Z, Ctrl+Y, Ctrl+S |
 
 ## PixelStudio controls

@@ -35,6 +35,7 @@ studios/pinball/      Pinball Studio
   editor/             PinballEditor, TableCanvas, PartPanel
 studios/tracker/      TrackerStudio
   editor/             TrackerStudio (Songs and Sounds pages), TrackerEditor, PatternGrid,
+                      PianoRoll and NoteBar (the same pattern as notes, edited through PatternNotes),
                       SoundEditor, SoundView, SongHelp, SoundHelp, EffectDemo, EffectCurve
 studios/pixel/        PixelStudio
   editor/             PixelEditor, PixelCanvas, PixelHelp, FacingGuide
@@ -98,6 +99,7 @@ Shooter blocks added in format 4: event "Power-up collected"; conditions "Power-
 Songs are shared assets with their own format version (`SongFormat`). A song has instruments, patterns (rows × channels of `[note, instrument, effect, param]` cells) and named sections. Patterns can differ in length (song format 2): a pattern is as long as its list of rows, and 16 rows are one bar. Each section plays a list of patterns and then goes on to its `next` section.
 
 - **In TrackerStudio** the `LiveTrackerPlayer` feeds `TrackerSynth.render_stereo()` into an AudioStreamGenerator every frame, so edits are heard at the next row. Web builds need `playback_type = STREAM` and a short pre-roll.
+- **Tracker and piano roll** are two views of one pattern. `PianoRoll` keeps no song, cursor or notes of its own: it uses `PatternGrid`'s cursor and reads and writes the cells through `PatternNotes`, which treats a channel as notes with a start and an end. Note lengths are the tracker's note offs. Never store piano roll data in the song; anything it needs must be visible in the cells. `tests/test_piano_roll.gd` makes one tune in both views and compares the cells and the rendered bytes.
 - **In games** nothing is synthesized while playing. When the runtime loads, `SongRenderer` renders each section, together with the sections after it, into one AudioStreamWAV. Only the sections the game can start (its start section and those named in rules) are rendered on their own. The loop point sits where the chain comes back to a section it already played. The renders are cached, so a playtest restart is instant.
 - **Switching on the beat (arcade format 12).** "Play music section" has a `switch`: `now`, `beat`, `bar` or `pattern`. `SongRenderer.next_boundary` finds the next such point in the song. `MusicPlayer` then joins what is left of the old section up to that point and the new section into one stream, and plays that from the current position. The new section therefore starts exactly on the beat, whatever the frame rate is. On the web the position comes from the clock, because browsers report it late.
 - **Rules** never touch audio. Music blocks make the sim emit a `music` event, and the runtime passes it to its `MusicPlayer`. The sim stays pure logic and deterministic.

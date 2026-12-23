@@ -2,7 +2,7 @@ class_name TrackerEditor
 extends Control
 ## GameCrafters: TrackerStudio. A tracker-style editor for 8-bit music.
 ##
-## Write patterns in the grid, build instruments from code-generated waveforms
+## Write patterns in the grid or in the piano roll (two views of the same cells), build instruments from code-generated waveforms
 ## (pulse/square, saw, triangle, sine, noise drums), and arrange patterns into
 ## named sections such as intro, loop and boss. Playback is live synthesis, so
 ## every edit is heard right away. Saved songs show up in every studio's music
@@ -10,6 +10,12 @@ extends Control
 
 const STUDIO_NAME := "GameCrafters: TrackerStudio"
 const MAX_UNDO := 100
+const VIEWS := ["Tracker", "Piano roll"]
+## The short list of keys for each view.
+const KEYS := [
+	"Z–M, Q–P: notes · 1: note off\n0–F: instrument / effect digits\nEffects: 0xy arp · 1xx/2xx slide\n4xy vibrato · Cxx volume (40 = full)\nDel: clear · Ctrl+Up/Down: octave\nSpace: play / stop · click header: mute\nMore under Help at the top",
+	"Click: draw a note · drag: move it\nDrag its right end: length\nRight click or Del: delete\nShift+click or Shift+drag: select several\nCtrl+C, X, V: copy, cut, paste\nArrows: move, pitch · Z–M, Q–P: type\nSpace: play / stop · M: mute\nMore under Help at the top",
+]
 ## The lengths a pattern can be switched to, in rows: 2 bars and 4 bars.
 const PATTERN_LENGTHS := [2 * SongFormat.ROWS_PER_BAR, 4 * SongFormat.ROWS_PER_BAR]
 
@@ -18,6 +24,10 @@ var dirty := false
 
 var _player: LiveTrackerPlayer
 var _grid: PatternGrid
+var _roll: PianoRoll
+var _note_bar: NoteBar
+var _views: TabBar
+var _keys: Label
 var _title_label: Label
 var _status: Label
 var _title_edit: LineEdit
@@ -110,7 +120,7 @@ func _changed(rebuild_lists: bool = false) -> void:
 		_rebuild_patterns()
 		_rebuild_instruments()
 		_rebuild_sections()
-	_grid.queue_redraw()
+	_grid.refresh()
 	_validate()
 
 
@@ -182,7 +192,7 @@ func _toggle_pattern() -> void:
 func _stop() -> void:
 	_player.synth.stop()
 	_grid.play_row = -1
-	_grid.queue_redraw()
+	_grid.refresh()
 	_set_status("Stopped.")
 
 
@@ -193,7 +203,7 @@ func _process(_delta: float) -> void:
 	var row := synth.row if synth.playing and synth.pattern_index == _grid.pattern_index else -1
 	if row != _grid.play_row:
 		_grid.play_row = row
-		_grid.queue_redraw()
+		_grid.refresh()
 	if synth.playing:
 		var where := "section \"%s\", order %d" % [synth.current_section_name(), synth.order_pos] if synth.section >= 0 else "pattern loop"
 		_position_label.text = "Playing %s · pattern %s · row %02X" % [where, SongFormat.hex2(synth.pattern_index), synth.row]
@@ -791,7 +801,7 @@ func _build_ui() -> void:
 	_grid.play_toggled.connect(_toggle_pattern)
 	_grid.mute_toggled.connect(_toggle_mute)
 	_grid.cursor_moved.connect(func(): _octave.set_value_no_signal(_grid.octave))
-	body.add_child(_margin(_grid, 8))
+	body.add_child(_margin(_build_views(), 8))
 	body.add_child(_margin(_build_right_panel(), 8))
 	var status_bar := PanelContainer.new()
 	var status_row := HBoxContainer.new()
@@ -806,12 +816,54 @@ func _build_ui() -> void:
 	_build_dialogs()
 
 
+## The tracker grid and the piano roll, one visible at a time. The roll works on
+## the grid's pattern and cursor, so switching changes nothing in the song.
+func _build_views() -> Control:
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_views = TabBar.new()
+	_views.focus_mode = Control.FOCUS_NONE
+	for v in VIEWS:
+		_views.add_tab(v)
+	box.add_child(_views)
+	box.add_child(_grid)
+	_roll = PianoRoll.new(_grid)
+	_roll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_roll.visible = false
+	_roll.message.connect(_set_status)
+	_roll.instrument_picked.connect(func(i):
+		_inst_list.select(i)
+		_select_instrument(i))
+	box.add_child(_roll)
+	_note_bar = NoteBar.new(_roll)
+	_note_bar.visible = false
+	box.add_child(_note_bar)
+	_views.tab_changed.connect(_show_view)
+	return box
+
+
+func _show_view(index: int) -> void:
+	var roll := index == 1
+	_grid.visible = not roll
+	_roll.visible = roll
+	_note_bar.visible = roll
+	_keys.text = KEYS[index]
+	if roll:
+		_roll.open()
+		_note_bar.refresh()
+		_roll.grab_focus()
+	else:
+		_grid.grab_focus()
+	if _views.current_tab != index:
+		_views.current_tab = index
+
+
 func _toggle_mute(c: int) -> void:
 	var m := _player.synth.muted
 	m[c] = 0 if m[c] else 1
 	_player.synth.muted = m
 	_grid.muted = m
-	_grid.queue_redraw()
+	_grid.refresh()
 
 
 func _build_top_bar() -> Control:
@@ -848,9 +900,9 @@ func _build_transport_bar() -> Control:
 	var bar := PanelContainer.new()
 	var row := HBoxContainer.new()
 	bar.add_child(_margin(row, 4))
-	row.add_child(_button("Play pattern", _play_pattern, "Loop the pattern you are editing (Space in the grid)"))
+	row.add_child(_button("Play pattern", _play_pattern, "Loop the pattern you are editing (Space)"))
 	row.add_child(_button("Play song", func(): _play_section(0), "Play from the first section"))
-	row.add_child(_button("Stop", _stop, "Stop (Space in the grid)"))
+	row.add_child(_button("Stop", _stop, "Stop (Space)"))
 	row.add_child(VSeparator.new())
 	_bpm = _spin(row, "Tempo (BPM)", SongFormat.MIN_BPM, SongFormat.MAX_BPM, 1, func(v):
 		_snapshot()
@@ -975,11 +1027,11 @@ func _build_right_panel() -> Control:
 	_problems.autowrap_mode = TextServer.AUTOWRAP_WORD
 	_problems.custom_minimum_size.y = 40
 	panel.add_child(_problems)
-	var keys := Label.new()
-	keys.text = "Z–M, Q–P: notes · 1: note off\n0–F: instrument / effect digits\nEffects: 0xy arp · 1xx/2xx slide\n4xy vibrato · Cxx volume (40 = full)\nDel: clear · Ctrl+Up/Down: octave\nSpace: play / stop · click header: mute\nMore under Help at the top"
-	keys.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
-	keys.add_theme_font_size_override("font_size", 12)
-	panel.add_child(keys)
+	_keys = Label.new()
+	_keys.text = KEYS[0]
+	_keys.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
+	_keys.add_theme_font_size_override("font_size", 12)
+	panel.add_child(_keys)
 	return panel
 
 
