@@ -3,13 +3,19 @@ extends RefCounted
 ## The saved format of pinball tables: schema, validation and upgrades.
 ##
 ## Document: { "format_version", "manifest" (genre "pinball.table"), "definition", "assets" }
-## Definition (version 1):
+##    1  the first version
+##    2  "table.shell" and "table.plunger", and the part "ramp"
+##    3  flippers can be turned, slings turned and sized, and holes have "aim"
+##
+## Definition:
 ##   seed         random seed, so rules with a chance repeat
-##   table        { "theme": PinballArt.THEMES, "gravity": percent of a normal table's slope }
+##   table        { "theme": PinballArt.THEMES, "gravity": percent of a normal table's slope,
+##                  "shell": { "points": [[x, y], ...], "round": corner radius, "color": "theme" or a part color },
+##                  "plunger": { "x", "y": where a ball waits, "top": where its lane ends } }. See PinballCabinet.
 ##   balls        balls per game
 ##   ball_save    seconds after a launch in which a lost ball comes back (0 = off)
 ##   parts        [{ "id", "type", "name", "x", "y", settings..., "group"?, "sprite"? }]
-##                Walls have "points": [[x, y], ...] in place of x and y. See PinballParts.
+##                Walls and ramps have "points": [[x, y], ...] in place of x and y. See PinballParts.
 ##   groups       [{ "id", "name" }]; a group is complete when all its lamps are lit
 ##   rules        block graphs, see BlockCompiler and PinballBlocks
 ##   music        { "song", "start_section" }
@@ -18,9 +24,11 @@ extends RefCounted
 ## Pinball counts its format versions apart from the arcade's.
 
 const GENRE := "pinball.table"
-const CURRENT_VERSION := 1
+const CURRENT_VERSION := 3
 const MAX_PARTS := 300
 const MAX_POINTS := 40
+## Every ramp needs a collision layer of its own.
+const MAX_RAMPS := 12
 const MAX_GROUPS := 32
 const MAX_NAME := 24
 ## Parts may reach this far over the edge, for walls that meet the cabinet.
@@ -29,16 +37,44 @@ const MARGIN := 20
 
 ## Source version -> function, one per step. Add one with every format change.
 static func migrations() -> Dictionary:
-	return {}
+	return {1: _v1_to_v2, 2: _v2_to_v3}
+
+
+## Every table had this shell and plunger before they could be changed.
+static func _v1_to_v2(document: Dictionary) -> Dictionary:
+	var definition = document.get("definition")
+	if typeof(definition) == TYPE_DICTIONARY and typeof(definition.get("table")) == TYPE_DICTIONARY:
+		definition["table"].merge(_standard_machine())
+	return document
+
+
+## Older parts keep the angle and size they always had.
+static func _v2_to_v3(document: Dictionary) -> Dictionary:
+	var added := {"flipper": {"angle": 0}, "sling": {"angle": 0, "size": 100},
+		"hole": {"aim": "one_way", "spread": 45, "variable": "counter", "turn": 45}}
+	var definition = document.get("definition")
+	if typeof(definition) == TYPE_DICTIONARY and typeof(definition.get("parts")) == TYPE_ARRAY:
+		for part in definition["parts"]:
+			if typeof(part) == TYPE_DICTIONARY and typeof(part.get("type")) == TYPE_STRING:
+				part.merge(added.get(part["type"], {}))
+	return document
+
+
+static func _standard_machine() -> Dictionary:
+	var shell := PinballCabinet.preset(PinballCabinet.SHELLS, "round")
+	shell["color"] = "theme"
+	return {"shell": shell, "plunger": PinballCabinet.preset(PinballCabinet.PLUNGERS, "right")}
 
 
 static func new_document(title: String = "Untitled table") -> Dictionary:
+	var table := {"theme": PinballArt.THEMES.keys()[0], "gravity": 100}
+	table.merge(_standard_machine())
 	return {
 		"format_version": CURRENT_VERSION,
 		"manifest": GamePackage.new_manifest(GENRE, title),
 		"definition": {
 			"seed": 1,
-			"table": {"theme": PinballArt.THEMES.keys()[0], "gravity": 100},
+			"table": table,
 			"balls": 3,
 			"ball_save": 8,
 			"parts": [],
@@ -68,6 +104,7 @@ static func prepare(document: Dictionary) -> FormatMigrator.Result:
 	result.errors.append_array(check_shape(definition))
 	if not result.ok():
 		return result
+	result.errors.append_array(_check_build(definition))
 	result.errors.append_array(_check_rules(definition))
 	if result.ok():
 		result.errors.append_array(AssetChecks.check_music(result.document, PinballBlocks.library()))
@@ -92,6 +129,7 @@ static func check_shape(definition) -> PackedStringArray:
 		errors.append("The table's colors are unknown.")
 	if not _in_range(definition["table"].get("gravity"), 50, 200):
 		errors.append("The table's slope must be between 50% and 200%.")
+	errors.append_array(_check_machine(definition["table"]))
 	if not _in_range(definition.get("balls"), 1, 9):
 		errors.append("A game needs 1 to 9 balls.")
 	if not _in_range(definition.get("ball_save"), 0, 60):
@@ -127,13 +165,43 @@ static func check_shape(definition) -> PackedStringArray:
 	return errors
 
 
+static func _check_machine(table: Dictionary) -> PackedStringArray:
+	var errors := PackedStringArray()
+	var shell = table.get("shell")
+	var points = shell.get("points") if typeof(shell) == TYPE_DICTIONARY else null
+	if typeof(points) != TYPE_ARRAY or points.size() < PinballCabinet.MIN_POINTS or points.size() > PinballCabinet.MAX_POINTS \
+			or not points.all(func(p): return typeof(p) == TYPE_ARRAY and p.size() == 2 and _in_range(p[0], 0, PinballParts.SIZE.x) and _in_range(p[1], 0, PinballParts.SIZE.y)) \
+			or not _in_range(shell.get("round"), 0, PinballCabinet.MAX_ROUND) \
+			or not (typeof(shell.get("color")) == TYPE_STRING and (shell["color"] == "theme" or PinballParts.COLORS.has(shell["color"]))):
+		errors.append("The table's shell is broken.")
+	var plunger = table.get("plunger")
+	if typeof(plunger) != TYPE_DICTIONARY or not ["x", "y", "top"].all(func(k): return _in_range(plunger.get(k), 0, PinballParts.SIZE.x if k == "x" else PinballParts.SIZE.y)):
+		errors.append("The table's plunger is broken.")
+	return errors
+
+
+## Problems of shapes that the editor can show and the player can fix there.
+static func _check_build(definition: Dictionary) -> PackedStringArray:
+	var errors := PackedStringArray()
+	var problem := PinballCabinet.problem(definition["table"])
+	if problem != "":
+		errors.append(problem)
+	var ramps: Array = definition["parts"].filter(func(p): return p["type"] == "ramp")
+	if ramps.size() > MAX_RAMPS:
+		errors.append("A table can have up to %d ramps." % MAX_RAMPS)
+	for ramp in ramps:
+		if RampPath.new(ramp).length < RampPath.MIN_LENGTH:
+			errors.append("\"%s\" is too short for a ramp." % ramp["name"])
+	return errors
+
+
 ## What is wrong with one part, or "".
 static func check_part(part, groups: Dictionary) -> String:
 	if typeof(part) != TYPE_DICTIONARY or typeof(part.get("id")) != TYPE_STRING or typeof(part.get("name")) != TYPE_STRING:
 		return "is broken."
 	if typeof(part.get("type")) != TYPE_STRING or not PinballParts.TYPES.has(part["type"]):
 		return "is a kind of part this version doesn't know."
-	if part["type"] == "wall":
+	if PinballParts.is_line(part["type"]):
 		var points = part.get("points")
 		if typeof(points) != TYPE_ARRAY or points.size() < 2 or points.size() > MAX_POINTS:
 			return "needs 2 to %d points." % MAX_POINTS
@@ -190,10 +258,23 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 	for side in ["left", "right"]:
 		if not definition["parts"].any(func(p): return p["type"] == "flipper" and p["side"] == side):
 			out.append("There is no %s flipper." % side)
+	var cabinet := PinballCabinet.new(definition["table"])
+	for p in definition["parts"]:
+		if not PinballParts.is_line(p["type"]) and not cabinet.contains(PinballParts.position(p)):
+			out.append("\"%s\" is outside the shell." % p["name"])
+		elif p["type"] == "ramp" and not cabinet.contains(RampPath.new(p).line[-1]):
+			out.append("\"%s\" ends outside the shell, so balls that take it are lost." % p["name"])
 	for g in definition["groups"]:
 		if not definition["parts"].any(func(p): return p.get("group", "") == g["id"] and PinballParts.has_lamp(p["type"])):
 			out.append("Group \"%s\" has nothing that can be lit, so it is never complete." % g["name"])
+	var changed := {}
+	for r in definition["rules"]:
+		for a in r.get("actions", []):
+			if a.get("block", "") in ["set_var", "add_var"]:
+				changed[a["params"]["var"]] = true
 	for p in definition["parts"]:
+		if p["type"] == "hole" and p["aim"] == "variable" and not changed.has(p["variable"]):
+			out.append("\"%s\" throws by the variable \"%s\", but no rule changes it." % [p["name"], p["variable"]])
 		if p["type"] == "picture" and p.get("sprite", "") == "":
 			out.append("\"%s\" has no sprite yet." % p["name"])
 	return out

@@ -19,11 +19,22 @@ const IDLE := {"lit": false, "flash": 0.0, "swing": 0.0}
 
 var theme: Dictionary
 var sprites: SpriteSet
+var cabinet: PinballCabinet
+## The shell's color, or the theme's.
+var _shell_color: Color
+## Shapes of ramps, by what they depend on.
+var _ramp_shapes := {}
 
 
 func _init(definition: Dictionary, assets: Dictionary = {}) -> void:
 	theme = THEMES[definition["table"]["theme"]]
 	sprites = SpriteSet.new(assets)
+	set_table(definition["table"])
+
+
+func set_table(table: Dictionary) -> void:
+	cabinet = PinballCabinet.new(table)
+	_shell_color = PinballParts.COLORS.get(table["shell"]["color"], theme["wall"])
 
 
 # --- The table ------------------------------------------------------------------------
@@ -32,45 +43,44 @@ func _init(definition: Dictionary, assets: Dictionary = {}) -> void:
 func draw_floor(c: CanvasItem) -> void:
 	var size := PinballParts.SIZE
 	c.draw_rect(Rect2(Vector2.ZERO, size), theme["floor"])
-	var from := Vector2(PinballParts.CENTER_X, 470)
+	var from := Vector2(cabinet.center_x, 470)
 	for i in 16:
 		var a := PI + PI * i / 16.0
 		c.draw_colored_polygon(PackedVector2Array([from, from + Vector2.from_angle(a) * 700, from + Vector2.from_angle(a + PI / 32.0) * 700]), theme["rays"])
 	for r in [118.0, 92.0]:
 		c.draw_circle(from + Vector2(0, -210), r, theme["rays"] if r > 100.0 else theme["floor"])
 	c.draw_arc(from + Vector2(0, -210), 105.0, 0, TAU, 48, Color(theme["trim"], 0.25), 2.0)
-	# Everything outside the cabinet's walls, and the lane.
-	var corner := PackedVector2Array([Vector2.ZERO])
-	for i in 17:
-		corner.append(PinballParts.ARCH_CENTER + Vector2.from_angle(PI + PI / 2.0 * i / 16.0) * PinballParts.ARCH_RADIUS)
-	corner.append(Vector2(PinballParts.ARCH_CENTER.x, 0))
-	c.draw_colored_polygon(corner, OUTLINE)
-	for i in corner.size():
-		corner[i].x = size.x - corner[i].x
-	c.draw_colored_polygon(corner, OUTLINE)
-	c.draw_rect(Rect2(0, PinballParts.ARCH_CENTER.y, 4, size.y), OUTLINE)
-	c.draw_rect(Rect2(size.x - 4, PinballParts.ARCH_CENTER.y, 4, size.y), OUTLINE)
-	var lane := Rect2(PinballParts.LANE_X, PinballParts.LANE_TOP, size.x - 4 - PinballParts.LANE_X, size.y)
-	c.draw_rect(lane, theme["deep"])
-	for y in range(200, 500, 24):
-		var tip := Vector2(PinballParts.LAUNCH.x, y)
+	c.draw_rect(Rect2(0, size.y - 14, size.x, 14), Color(OUTLINE, 0.7))
+	_draw_lane(c)
+	# Everything outside the shell.
+	var all := PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0), size, Vector2(0, size.y)])
+	for outside in Geometry2D.clip_polygons(all, cabinet.shell):
+		if not Geometry2D.is_polygon_clockwise(outside) and not Geometry2D.triangulate_polygon(outside).is_empty():
+			c.draw_colored_polygon(outside, OUTLINE)
+
+
+func _draw_lane(c: CanvasItem) -> void:
+	var outer := cabinet.outer_x - cabinet.inward * (PinballCabinet.NEAR if cabinet.shell_is_wall else 0.0)
+	var bottom := minf(cabinet.lane_bottom, PinballParts.SIZE.y)
+	c.draw_rect(Rect2(minf(cabinet.inner_x, outer), cabinet.lane_top, absf(outer - cabinet.inner_x), bottom - cabinet.lane_top), theme["deep"])
+	for y in range(int(cabinet.lane_top) + 35, int(cabinet.launch.y) - 20, 24):
+		var tip := Vector2(cabinet.launch.x, y)
 		c.draw_polyline(PackedVector2Array([tip + Vector2(-4, 4), tip, tip + Vector2(4, 4)]), Color(theme["trim"], 0.4), 2.0)
-	c.draw_rect(Rect2(4, size.y - 14, PinballParts.LANE_X - 4, 14), Color(OUTLINE, 0.7))
 
 
 func draw_cabinet(c: CanvasItem) -> void:
-	for line in PinballParts.cabinet():
-		_draw_wall(c, line)
+	for line in cabinet.walls():
+		_draw_wall(c, line, _shell_color)
 
 
-func _draw_wall(c: CanvasItem, line: PackedVector2Array) -> void:
+func _draw_wall(c: CanvasItem, line: PackedVector2Array, color: Color) -> void:
 	c.draw_set_transform(SHADOW_BY)
 	_thick(c, line, PinballParts.WALL, SHADOW)
 	c.draw_set_transform(Vector2.ZERO)
 	_thick(c, line, PinballParts.WALL + 2.0, OUTLINE)
-	_thick(c, line, PinballParts.WALL, theme["wall"])
+	_thick(c, line, PinballParts.WALL, color)
 	c.draw_set_transform(Vector2(-0.5, -1))
-	c.draw_polyline(line, theme["shine"], 1.0)
+	c.draw_polyline(line, theme["shine"] if color == theme["wall"] else color.lerp(Color.WHITE, 0.65), 1.0)
 	c.draw_set_transform(Vector2.ZERO)
 
 
@@ -86,7 +96,7 @@ static func _thick(c: CanvasItem, line: PackedVector2Array, width: float, color:
 
 ## True for parts that never change while playing.
 static func is_fixed(part: Dictionary) -> bool:
-	return part["type"] in ["wall", "post", "picture"]
+	return part["type"] in ["wall", "post", "picture", "ramp"]
 
 
 ## True for parts painted on the table, under the walls and the ball.
@@ -95,7 +105,7 @@ static func is_flat(part: Dictionary) -> bool:
 
 
 ## [param state]: "lit", "flash" (1 right after a hit, fading to 0) and "swing"
-## (flippers). [param tick]: 60 a second, for animated sprites.
+## (flippers), and "angle" for a hole that has turned. [param tick]: 60 a second, for animated sprites.
 func draw_part(c: CanvasItem, part: Dictionary, state: Dictionary = IDLE, tick: int = 0) -> void:
 	var at := PinballParts.position(part)
 	var lit: bool = state["lit"]
@@ -106,13 +116,14 @@ func draw_part(c: CanvasItem, part: Dictionary, state: Dictionary = IDLE, tick: 
 		_draw_sprite(c, part, at, sprite, lit, flash, color, tick)
 		return
 	match part["type"]:
-		"wall": _draw_wall(c, PinballParts.wall_line(part))
+		"wall": _draw_wall(c, PinballParts.wall_line(part), theme["wall"])
+		"ramp": _draw_ramp(c, part, color, flash)
 		"flipper": _draw_flipper(c, part, at, state["swing"])
 		"bumper": _draw_bumper(c, part, at, color, flash)
 		"sling": _draw_sling(c, part, color, flash)
 		"target": _draw_target(c, part, color, lit, flash)
 		"rollover": _draw_rollover(c, at, color, lit)
-		"hole": _draw_hole(c, part, at, color, flash)
+		"hole": _draw_hole(c, part, at, color, flash, state.get("angle", float(part["angle"])))
 		"post":
 			c.draw_circle(at + SHADOW_BY, part["radius"], SHADOW)
 			c.draw_circle(at, float(part["radius"]) + 1.0, OUTLINE)
@@ -141,6 +152,45 @@ func _draw_sprite(c: CanvasItem, part: Dictionary, at: Vector2, sprite: String, 
 static func _glow(c: CanvasItem, at: Vector2, radius: float, color: Color) -> void:
 	for i in 3:
 		c.draw_circle(at, radius * (1.0 - i * 0.22), Color(color, 0.16))
+
+
+## A see-through ramp between two rails, with arrows where it climbs.
+func _draw_ramp(c: CanvasItem, part: Dictionary, color: Color, flash: float) -> void:
+	var key := str([part["points"], part["curve"], part["width"]])
+	if not _ramp_shapes.has(key):
+		var made := RampPath.new(part)
+		_ramp_shapes[key] = [made, made.rails(), made.foot()]
+	var path: RampPath = _ramp_shapes[key][0]
+	if path.line.size() < 2:
+		return
+	var width := path.half * 2.0
+	c.draw_set_transform(SHADOW_BY * 2.0)
+	c.draw_polyline(path.line, Color(0, 0, 0, 0.2), width)
+	c.draw_set_transform(Vector2.ZERO)
+	c.draw_colored_polygon(_ramp_shapes[key][2], Color(color.darkened(0.55), 0.55))
+	c.draw_polyline(path.line, Color(color, 0.2 + 0.3 * flash), width)
+	var s := 8.0
+	while s < path.climb_length:
+		_draw_chevron(c, path, s, 6.0, Color(color.lerp(Color.WHITE, 0.5), 0.9))
+		s += 12.0
+	s = path.climb_length + 40.0
+	while s < path.length:
+		_draw_chevron(c, path, s, 4.0, Color(color.lerp(Color.WHITE, 0.4), 0.5))
+		s += 48.0
+	for rail in _ramp_shapes[key][1]:
+		c.draw_polyline(rail, OUTLINE, 5.0)
+		c.draw_polyline(rail, color.lerp(Color.WHITE, flash), 3.0)
+	for rail in _ramp_shapes[key][1]:
+		c.draw_set_transform(Vector2(-0.5, -1))
+		c.draw_polyline(rail, color.lerp(Color.WHITE, 0.6), 1.0)
+		c.draw_set_transform(Vector2.ZERO)
+
+
+static func _draw_chevron(c: CanvasItem, path: RampPath, progress: float, reach: float, color: Color) -> void:
+	var along := path.direction(progress)
+	var tip := path.point(progress) + along * reach * 0.5
+	var side := along.orthogonal() * reach
+	c.draw_polyline(PackedVector2Array([tip - along * reach + side, tip, tip - along * reach - side]), color, 2.0)
 
 
 func _draw_flipper(c: CanvasItem, part: Dictionary, at: Vector2, swing: float) -> void:
@@ -219,13 +269,16 @@ func _draw_rollover(c: CanvasItem, at: Vector2, color: Color, lit: bool) -> void
 	c.draw_rect(Rect2(at - Vector2(1, 5), Vector2(2, 10)), Color("f2f4ff") if lit else Color("9aa0b8"))
 
 
-func _draw_hole(c: CanvasItem, part: Dictionary, at: Vector2, color: Color, flash: float) -> void:
+func _draw_hole(c: CanvasItem, part: Dictionary, at: Vector2, color: Color, flash: float, angle: float) -> void:
 	if flash > 0.0:
 		_glow(c, at, 14.0 + 10.0 * flash, color)
 	c.draw_circle(at, PinballParts.HOLE_RADIUS + 1.0, theme["wall"])
 	c.draw_circle(at, PinballParts.HOLE_RADIUS - 1.0, Color("05060f"))
 	c.draw_arc(at, PinballParts.HOLE_RADIUS + 3.0, 0, TAU, 24, color, 2.0)
-	var out := Vector2.from_angle(deg_to_rad(part["angle"]))
+	if part["aim"] == "random":
+		var spread := deg_to_rad(part["spread"])
+		c.draw_arc(at, 18.0, deg_to_rad(angle) - spread, deg_to_rad(angle) + spread, 24, Color(color, 0.6), 2.0)
+	var out := Vector2.from_angle(deg_to_rad(angle))
 	c.draw_colored_polygon(PackedVector2Array([at + out * 21.0, at + out * 15.0 + out.orthogonal() * 4.0, at + out * 15.0 - out.orthogonal() * 4.0]), color)
 
 
@@ -263,10 +316,10 @@ static func draw_ball_shadow(c: CanvasItem, at: Vector2) -> void:
 ## The one-way gate at the end of the lane. It hangs on the arch and swings up
 ## while a ball passes ([param open]).
 func draw_gate(c: CanvasItem, open := false) -> void:
-	var hinge: Vector2 = PinballParts.GATE[1]
-	var tip: Vector2 = PinballParts.GATE[0] + Vector2(3, -3)
+	var hinge := cabinet.gate[1]
+	var tip := cabinet.gate[0].move_toward(hinge, 4.0)
 	if open:
-		tip = hinge + (tip - hinge).rotated(deg_to_rad(75))
+		tip = hinge + (tip - hinge).rotated(deg_to_rad(-75.0 * cabinet.inward))
 	c.draw_line(hinge, tip, OUTLINE, 5.0)
 	c.draw_line(hinge, tip, theme["trim"], 3.0)
 	c.draw_circle(hinge, 3.0, theme["shine"])
@@ -274,9 +327,10 @@ func draw_gate(c: CanvasItem, open := false) -> void:
 
 ## The plunger in its lane, pulled back by [param charge].
 func draw_plunger(c: CanvasItem, charge: float) -> void:
-	var top := PinballParts.PLUNGER_Y + charge * 14.0
-	var x := PinballParts.LAUNCH.x
-	c.draw_rect(Rect2(x - 2, top, 4, PinballParts.SIZE.y - top), theme["wall"])
-	for y in range(int(top) + 6, int(PinballParts.SIZE.y), 5):
+	var top := cabinet.plunger_y + charge * 14.0
+	var x := cabinet.launch.x
+	var bottom := minf(cabinet.lane_bottom, PinballParts.SIZE.y)
+	c.draw_rect(Rect2(x - 2, top, 4, bottom - top), theme["wall"])
+	for y in range(int(top) + 6, int(bottom), 5):
 		c.draw_line(Vector2(x - 5, y), Vector2(x + 5, y + 2), theme["shine"])
 	c.draw_rect(Rect2(x - 7, top - 2, 14, 5), theme["trim"])

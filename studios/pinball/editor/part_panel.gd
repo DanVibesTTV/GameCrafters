@@ -34,7 +34,8 @@ func show_parts(doc: Dictionary, parts: Array) -> void:
 	if types.size() == 1:
 		var specs := PinballParts.settings(types.keys()[0])
 		for s in specs:
-			_setting_row(s, specs[s])
+			if PinballParts.matters(_parts[0], specs[s]):
+				_setting_row(s, specs[s])
 		_note(PinballParts.TYPES[types.keys()[0]]["tip"])
 	if types.keys().all(PinballParts.has_lamp):
 		_group_row()
@@ -75,7 +76,20 @@ func _setting_row(key: String, spec: Dictionary) -> void:
 			var labels: Array = spec["values"].map(func(v): return String(v).capitalize())
 			_pick_row(spec["label"], labels, spec["values"].find(value), func(i):
 				_set_all(key, spec["values"][i])
+				# Other settings may matter now.
+				show_parts.call_deferred(document, _parts)
 				changed.emit(false))
+		"string":
+			var edit := LineEdit.new()
+			edit.text = value
+			edit.max_length = PinballFormat.MAX_NAME
+			edit.custom_minimum_size.x = 120
+			edit.tooltip_text = "Rules change it with \"Set variable\" and \"Add to variable\". It starts at 0."
+			edit.text_changed.connect(func(t):
+				if t.strip_edges() != "":
+					_set_all(key, t)
+					changed.emit(false))
+			_row(spec["label"], edit)
 		_:
 			var spin := SpinBox.new()
 			spin.min_value = spec["min"]

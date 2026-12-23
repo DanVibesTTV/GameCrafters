@@ -15,7 +15,8 @@ const SELECTED := Color("5fd3f3")
 
 var definition: Dictionary
 var art: PinballArt
-## "select", "erase", or a kind of part (PinballParts.TYPES).
+## "select", "erase", "machine" (the shell and the plunger), or a kind of part
+## (PinballParts.TYPES).
 var tool := "select": set = _set_tool
 ## Settings a placed part starts with, for example the side of a flipper.
 var tool_settings := {}
@@ -24,12 +25,16 @@ var selection: Array = []
 
 var _snap := true
 var _hover := Vector2(-100, -100)
-## Points of the wall being drawn.
+## Points of the wall or ramp being drawn.
 var _wall: Array = []
 var _drag_from := Vector2.INF
 var _drag_moved := Vector2.ZERO
-## Point of the selected wall that is being dragged, or -1.
+## Point of the selected wall or ramp that is being dragged, or -1.
 var _drag_point := -1
+## What the machine tool drags: a point of the shell (its index), "plunger", "top", or null.
+var _grip = null
+## The selected part is being turned by its grip.
+var _turning := false
 var _box_from := Vector2.INF
 ## Cuts off what reaches over the table's edge.
 var _frame := Control.new()
@@ -80,6 +85,7 @@ func select(ids: Array) -> void:
 func _set_tool(value: String) -> void:
 	tool = value
 	_wall.clear()
+	_grip = null
 	queue_redraw()
 
 
@@ -101,7 +107,7 @@ func finish_wall() -> void:
 	while _wall.size() >= 2 and _wall[-1].distance_to(_wall[-2]) < 2.0:
 		_wall.pop_back()
 	if _wall.size() >= 2 and definition["parts"].size() < PinballFormat.MAX_PARTS:
-		var part := PinballParts.make_wall(free_id("part", definition["parts"]), _free_name("wall"), _wall)
+		var part := PinballParts.make_line(tool, free_id("part", definition["parts"]), _free_name(tool), _wall)
 		definition["parts"].append(part)
 		select([part["id"]])
 		changed.emit(true)
@@ -164,7 +170,7 @@ func _free_name(type: String) -> String:
 
 ## Moves a part back that was dragged over the edge.
 static func _keep_on_table(part: Dictionary) -> void:
-	if part["type"] == "wall":
+	if PinballParts.is_line(part["type"]):
 		for p in part["points"]:
 			p[0] = clampi(int(p[0]), 0, int(PinballParts.SIZE.x))
 			p[1] = clampi(int(p[1]), 0, int(PinballParts.SIZE.y))
@@ -192,7 +198,7 @@ func _snapped(at: Vector2) -> Vector2:
 	return at.snapped(Vector2(GRID, GRID)) if _snap else at.round()
 
 
-## The part under the mouse. Smaller and upper parts win over walls and pictures.
+## The part under the mouse. Smaller and upper parts win over walls, ramps and pictures.
 func pick(at: Vector2) -> String:
 	var best := ""
 	var best_rank := INF
@@ -203,7 +209,7 @@ func pick(at: Vector2) -> String:
 			distance = 0.0 if Rect2(PinballParts.position(part) - half, half * 2.0).has_point(at) else distance
 		if distance > PICK_RANGE:
 			continue
-		var rank := distance + (100.0 if part["type"] == "picture" else 0.0)
+		var rank: float = distance + {"picture": 100.0, "ramp": 50.0}.get(part["type"], 0.0)
 		if rank < best_rank or (rank == best_rank and best != ""):
 			best = part["id"]
 			best_rank = rank
@@ -219,6 +225,8 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
 		if not _wall.is_empty():
 			finish_wall()
+		elif tool == "machine":
+			_remove_shell_point()
 		else:
 			var id := pick(_hover)
 			if id != "":
@@ -233,13 +241,19 @@ func _gui_input(event: InputEvent) -> void:
 			_release(event)
 		accept_event()
 	elif event is InputEventMouseMotion:
-		if _drag_from != Vector2.INF:
+		if _grip != null:
+			_drag_machine()
+		elif _drag_from != Vector2.INF:
 			_drag()
 		queue_redraw()
 
 
 func _press(event: InputEventMouseButton) -> void:
-	if tool == "wall":
+	if tool == "machine":
+		_grip = _grip_under_mouse()
+		_drag_moved = Vector2.ZERO
+		return
+	if PinballParts.is_line(tool):
 		if event.double_click and not _wall.is_empty():
 			finish_wall()
 		elif _wall.size() < PinballFormat.MAX_POINTS:
@@ -255,7 +269,8 @@ func _press(event: InputEventMouseButton) -> void:
 		place(tool, _snapped(_hover))
 		return
 	_drag_point = _point_under_mouse()
-	if _drag_point < 0:
+	_turning = selection.size() == 1 and PinballParts.turn_grip(part_by_id(selection[0])).distance_to(_hover) < 7.0
+	if _drag_point < 0 and not _turning:
 		var id := pick(_hover)
 		if id == "":
 			_box_from = _hover
@@ -271,15 +286,106 @@ func _press(event: InputEventMouseButton) -> void:
 	_drag_moved = Vector2.ZERO
 
 
-## The point of the one selected wall that is under the mouse, or -1.
+## The point of the one selected wall or ramp that is under the mouse, or -1.
 func _point_under_mouse() -> int:
-	if selection.size() != 1 or part_by_id(selection[0])["type"] != "wall":
+	if selection.size() != 1 or not PinballParts.is_line(part_by_id(selection[0])["type"]):
 		return -1
 	var points: Array = part_by_id(selection[0])["points"]
 	return points.find_custom(func(p): return Vector2(p[0], p[1]).distance_to(_hover) < 6.0)
 
 
+# --- The machine: shell and plunger -------------------------------------------------------------
+
+## What the machine tool would drag here. A click on the shell's line between
+## two points makes a new point there.
+func _grip_under_mouse():
+	var cabinet := art.cabinet
+	if Vector2(cabinet.launch.x, cabinet.lane_top).distance_to(_hover) < 9.0:
+		return "top"
+	if Rect2(cabinet.launch - Vector2(13, 14), Vector2(26, 44)).has_point(_hover):
+		return "plunger"
+	var points: Array = definition["table"]["shell"]["points"]
+	for i in points.size():
+		if _shell_point(i).distance_to(_hover) < 8.0:
+			return i
+	if points.size() < PinballCabinet.MAX_POINTS:
+		for i in points.size() - 1:
+			if PinballParts.to_line(PackedVector2Array([_shell_point(i), _shell_point(i + 1)]), _hover) < 6.0:
+				points.insert(i + 1, [roundi(_hover.x), roundi(_hover.y)])
+				return i + 1
+	return null
+
+
+## Where a point of the shell is shown. The ends are drawn a bit up, to be easy to grab.
+func _shell_point(i: int) -> Vector2:
+	var p: Array = definition["table"]["shell"]["points"][i]
+	return Vector2(p[0], minf(p[1], PinballParts.SIZE.y - 6.0))
+
+
+func _drag_machine() -> void:
+	var table: Dictionary = definition["table"]
+	var before := str(table)
+	var room := Rect2(Vector2.ZERO, PinballParts.SIZE).grow(-PinballCabinet.EDGE)
+	var to := _snapped(_hover)
+	var plunger: Dictionary = table["plunger"]
+	match typeof(_grip):
+		TYPE_INT:
+			var points: Array = table["shell"]["points"]
+			to = to.clamp(room.position, room.end)
+			points[_grip][0] = int(to.x)
+			if _grip > 0 and _grip < points.size() - 1:
+				points[_grip][1] = int(to.y)
+		TYPE_STRING when _grip == "plunger":
+			to.y = clampf(to.y, 80.0, PinballCabinet.PLUNGERS["right"]["y"])
+			if _snap:
+				to = art.cabinet.snapped_to_shell(to)
+			plunger["x"] = int(to.x)
+			plunger["y"] = int(to.y)
+			plunger["top"] = mini(int(plunger["top"]), int(plunger["y"]) - PinballCabinet.MIN_LANE)
+		TYPE_STRING:
+			plunger["top"] = clampi(int(to.y), PinballCabinet.MIN_LANE, int(plunger["y"]) - PinballCabinet.MIN_LANE)
+	if str(table) == before:
+		return
+	_drag_moved = Vector2.ONE
+	art.set_table(table)
+	changed.emit(false)
+
+
+func _remove_shell_point() -> void:
+	var points: Array = definition["table"]["shell"]["points"]
+	for i in range(1, points.size() - 1):
+		if _shell_point(i).distance_to(_hover) < 8.0 and points.size() > PinballCabinet.MIN_POINTS:
+			points.remove_at(i)
+			changed.emit(true)
+			return
+
+
+func _draw_machine_grips(c: CanvasItem) -> void:
+	var line := PackedVector2Array()
+	for i in definition["table"]["shell"]["points"].size():
+		line.append(_shell_point(i))
+	c.draw_polyline(line, Color(SELECTED, 0.6), 1.0)
+	for p in line:
+		c.draw_rect(Rect2(p - Vector2(5, 5), Vector2(10, 10)), PinballArt.OUTLINE)
+		c.draw_rect(Rect2(p - Vector2(4, 4), Vector2(8, 8)), SELECTED)
+	var cabinet := art.cabinet
+	c.draw_rect(Rect2(cabinet.launch - Vector2(13, 14), Vector2(26, 44)), SELECTED, false, 2.0)
+	var top := Vector2(cabinet.launch.x, cabinet.lane_top)
+	c.draw_circle(top, 6.0, PinballArt.OUTLINE)
+	c.draw_circle(top, 5.0, SELECTED)
+
+
 func _drag() -> void:
+	if _turning:
+		var part := part_by_id(selection[0])
+		var at := PinballParts.position(part)
+		var by := rad_to_deg((PinballParts.turn_grip(part) - at).angle_to(_hover - at))
+		by = snappedf(float(part["angle"]) + by, 5.0 if _snap else 1.0) - float(part["angle"])
+		if roundi(by) != 0:
+			PinballParts.turn(part, roundi(by))
+			_drag_moved = Vector2.ONE
+			changed.emit(false)
+		return
 	if _drag_point >= 0:
 		var to := _snapped(_hover)
 		var point: Array = part_by_id(selection[0])["points"][_drag_point]
@@ -302,6 +408,11 @@ func _drag() -> void:
 
 
 func _release(event: InputEventMouseButton) -> void:
+	if _grip != null:
+		_grip = null
+		if _drag_moved != Vector2.ZERO:
+			changed.emit(true)
+		return
 	if _box_from != Vector2.INF:
 		var box := Rect2(_box_from, Vector2.ZERO).expand(_hover)
 		_box_from = Vector2.INF
@@ -378,17 +489,22 @@ func _draw_table(c: CanvasItem) -> void:
 		if PinballArt.is_flat(part) and part["type"] != "picture":
 			art.draw_part(c, part)
 	for part in parts:
-		if PinballArt.is_fixed(part) and part["type"] != "picture":
+		if part["type"] in ["wall", "post"]:
 			art.draw_part(c, part)
 	art.draw_cabinet(c)
 	art.draw_plunger(c, 0.0)
 	art.draw_gate(c)
-	art.draw_ball(c, PinballParts.LAUNCH)
+	art.draw_ball(c, art.cabinet.launch)
 	for part in parts:
 		if not PinballArt.is_flat(part) and not PinballArt.is_fixed(part):
 			art.draw_part(c, part)
+	for part in parts:
+		if part["type"] == "ramp":
+			art.draw_part(c, part)
 	for part in selected_parts():
 		_draw_selected(c, part)
+	if tool == "machine":
+		_draw_machine_grips(c)
 	_draw_tool(c)
 	if _box_from != Vector2.INF:
 		c.draw_rect(Rect2(_box_from, Vector2.ZERO).expand(_hover), SELECTED, false, 1.0)
@@ -396,9 +512,14 @@ func _draw_table(c: CanvasItem) -> void:
 
 func _draw_selected(c: CanvasItem, part: Dictionary) -> void:
 	c.draw_rect(PinballParts.bounds(part).grow(4.0), SELECTED, false, 1.0)
-	if part["type"] == "wall" and selection.size() == 1:
+	if PinballParts.is_line(part["type"]) and selection.size() == 1:
 		for p in part["points"]:
 			c.draw_rect(Rect2(Vector2(p[0], p[1]) - Vector2(3, 3), Vector2(6, 6)), SELECTED)
+	var grip := PinballParts.turn_grip(part)
+	if selection.size() == 1 and grip != Vector2.INF:
+		c.draw_line(PinballParts.position(part), grip, Color(SELECTED, 0.5), 1.0)
+		c.draw_circle(grip, 5.0, PinballArt.OUTLINE)
+		c.draw_circle(grip, 4.0, SELECTED)
 	# Everything in the same group.
 	if part.get("group", "") != "":
 		for other in definition["parts"]:
@@ -408,10 +529,14 @@ func _draw_selected(c: CanvasItem, part: Dictionary) -> void:
 
 func _draw_tool(c: CanvasItem) -> void:
 	var at := _snapped(_hover)
-	if tool == "wall":
+	if PinballParts.is_line(tool):
 		var line := PackedVector2Array(_wall)
 		line.append(at)
-		if line.size() > 1:
+		if line.size() > 1 and tool == "ramp":
+			var ghost := PinballParts.make_line(tool, "", "", Array(line))
+			if RampPath.new(ghost).length > 1.0:
+				art.draw_part(c, ghost)
+		elif line.size() > 1:
 			c.draw_polyline(line, SELECTED, PinballParts.WALL)
 		if _hover.x > -50:
 			c.draw_circle(at, 3.0, SELECTED)

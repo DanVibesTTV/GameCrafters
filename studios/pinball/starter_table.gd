@@ -7,7 +7,7 @@ const CLASSIC_TITLE := "Starlight"
 
 ## Kind -> how the "New" dialog describes it.
 const KINDS := {
-	"classic": ["Classic table", "A finished table called Starlight, with bumpers, targets, a hole and multiball. Change whatever you like."],
+	"classic": ["Classic table", "A finished table called Starlight, with bumpers, targets, a ramp, a hole and multiball. Change whatever you like."],
 	"empty": ["Empty table", "Flippers, slingshots and the walls around them. Everything above is up to you."],
 }
 
@@ -24,6 +24,7 @@ static func new_document(kind: String) -> Dictionary:
 		_rule(def, PinballBlocks.EVENT_TARGET, [_score(500)])
 		_rule(def, PinballBlocks.EVENT_ROLLOVER, [_score(500)])
 		_rule(def, PinballBlocks.EVENT_HOLE, [_score(2500)])
+		_rule(def, PinballBlocks.EVENT_RAMP, [_score(3000)])
 	def["sounds"]["moments"] = PinballBlocks.DEFAULT_SOUNDS.duplicate()
 	var song := BuiltinSongs.neon_run()
 	def["music"] = {"song": song["song_id"], "start_section": "intro"}
@@ -45,6 +46,7 @@ static func _add_lower_part(def: Dictionary) -> void:
 static func _add_upper_part(def: Dictionary) -> void:
 	def["groups"] = [{"id": "group-1", "name": "Top lanes"}, {"id": "group-2", "name": "Drop targets"},
 		{"id": "group-3", "name": "Right targets"}, {"id": "group-4", "name": "Stars"}]
+	_ramp(def, "Left ramp", [Vector2(112, 292), Vector2(92, 235), Vector2(58, 198), Vector2(28, 212), Vector2(21, 260), Vector2(22, 335), Vector2(39, 384)])
 	_wall(def, "Left side", [Vector2(4, 212), Vector2(32, 250), Vector2(32, 348), Vector2(4, 366)])
 	for i in 4:
 		_wall(def, "Lane guide %d" % (i + 1), [Vector2(87 + i * 40, 76), Vector2(87 + i * 40, 102)])
@@ -66,6 +68,7 @@ static func _add_upper_part(def: Dictionary) -> void:
 
 	_rule(def, PinballBlocks.EVENT_TARGET, [_score(500)])
 	_rule(def, PinballBlocks.EVENT_ROLLOVER, [_score(500)])
+	_rule(def, PinballBlocks.EVENT_RAMP, [_score(3000), _message("Ramp")])
 	_rule(def, PinballBlocks.EVENT_HOLE, [_score(2500), _do("light_next", {"group": "group-4"})])
 	_rule(def, PinballBlocks.EVENT_GROUP, [_score(5000), _do("add_multiplier", {"value": 1.0}), _message("Bonus up"),
 		_do("reset_group", {"group": "group-1"})], _group("group-1"))
@@ -90,6 +93,10 @@ static func _add(def: Dictionary, type: String, name: String, at: Vector2, setti
 
 static func _wall(def: Dictionary, name: String, points: Array) -> void:
 	def["parts"].append(PinballParts.make_wall("part-%d" % (def["parts"].size() + 1), name, points))
+
+
+static func _ramp(def: Dictionary, name: String, points: Array) -> void:
+	def["parts"].append(PinballParts.make_line("ramp", "part-%d" % (def["parts"].size() + 1), name, points))
 
 
 static func _id(def: Dictionary, name: String) -> String:
