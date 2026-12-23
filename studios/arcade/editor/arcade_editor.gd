@@ -41,6 +41,7 @@ var _playtest_log: ItemList
 var _playtest_button: Button
 var _save_button: Button
 var _rules_box: VBoxContainer
+var _rules_scroll: ScrollContainer
 var _problems: Label
 var _settings := {}
 var _title_edit: LineEdit
@@ -949,12 +950,43 @@ func _rebuild_rules() -> void:
 		row.enemy_types = _canvas.art.enemy_types
 		row.sideways = _sideways()
 		row.setup(rules[i], ShooterBlocks.library_for(document["definition"]), i, document["definition"]["waves"])
+		row.set_place(i, rules.size())
 		row.changed.connect(_on_changed)
+		row.move_requested.connect(func(by): _move_rule(row, by))
 		row.remove_requested.connect(func():
-			rules.remove_at(i)
+			rules.remove_at(row.index)
 			_rebuild_rules.call_deferred()
 			_on_changed())
 		_rules_box.add_child(row)
+
+
+## Swaps a rule with the one above (-1) or below (1). Only rules with the same
+## event run one after the other, so the status says whether the game can change.
+func _move_rule(row: RuleRow, by: int) -> void:
+	var rules: Array = document["definition"]["rules"]
+	var from := row.index
+	var to := from + by
+	if to < 0 or to >= rules.size():
+		return
+	var other: RuleRow = _rules_box.get_child(row.get_index() + by)
+	rules[from] = other.rule
+	rules[to] = row.rule
+	# The list scrolls along, so the arrow stays under the mouse for the next click.
+	var shift := other.position.y - row.position.y
+	if by > 0:
+		shift = other.size.y + _rules_box.get_theme_constant("separation")
+	_rules_box.move_child(row, other.get_index())
+	row.set_place(to, rules.size())
+	other.set_place(from, rules.size())
+	row.flash()
+	_rules_scroll.scroll_vertical += roundi(shift)
+	_on_changed()
+	if row.rule.get("event") == other.rule.get("event"):
+		var event: String = row.library.events.get(row.rule.get("event"), {}).get("label", "the same event")
+		_set_status("Rule %d now runs %s rule %d. Both start with \"%s\", so this can change the game." % [
+			to + 1, "before" if by < 0 else "after", from + 1, event])
+	else:
+		_set_status("Moved to rule %d. The game plays the same." % (to + 1))
 
 
 func _add_rule() -> void:
@@ -1321,10 +1353,12 @@ func _build_right_panel() -> Control:
 	panel.custom_minimum_size.x = 380
 	panel.add_child(_heading("Rules"))
 	var hint := Label.new()
-	hint.text = "Scoring and game rules, built from blocks."
+	hint.text = "Rules with the same \"When\" run from top to bottom. Otherwise the order changes nothing."
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
 	panel.add_child(hint)
 	var scroll := ScrollContainer.new()
+	_rules_scroll = scroll
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_rules_box = VBoxContainer.new()
@@ -1475,9 +1509,12 @@ func start_guide() -> void:
 		{"text": "Rules make your game work. Rule 1 gives points for a Grunt. Change how many!",
 			"enter": func():
 				_use_select_tool()
-				before["rule"] = JSON.stringify(def["rules"].slice(0, 1)),
-			"target": func(): return _first_rule_row(),
-			"done": func(): return JSON.stringify(def["rules"].slice(0, 1)) != before["rule"]},
+				before["rules"] = def["rules"].size()
+				before["row"] = _first_rule_row().rule
+				before["rule"] = JSON.stringify(before["row"]),
+			"target": func(): return _rule_row_of(before["row"]),
+			# Moving the rule is not enough, removing it is.
+			"done": func(): return JSON.stringify(before["row"]) != before["rule"] or def["rules"].size() < before["rules"]},
 		{"text": "Playtest again to meet your enemies and see the new score. Press \"Stop playtest\" when you're done.",
 			"enter": func(): before["played"] = false,
 			"target": func(): return _playtest_button,
@@ -1493,6 +1530,14 @@ func start_guide() -> void:
 func _first_rule_row() -> Control:
 	for row in _rules_box.get_children():
 		if not row.is_queued_for_deletion():
+			return row
+	return null
+
+
+## The row showing exactly this rule, wherever it was moved to.
+func _rule_row_of(rule: Dictionary) -> Control:
+	for row in _rules_box.get_children():
+		if not row.is_queued_for_deletion() and is_same(row.rule, rule):
 			return row
 	return null
 

@@ -8,9 +8,13 @@ extends PanelContainer
 
 signal changed
 signal remove_requested
+## An arrow was pressed: -1 moves the rule up the list, 1 down.
+signal move_requested(by: int)
 
 const GROUPS := ["all", "any", "not"]
 const INDENT := 18
+const BACKGROUND := Color("1f2240")
+const MOVED_BACKGROUND := Color("4a4f8f")
 
 var rule: Dictionary
 var library: BlockLibrary
@@ -28,6 +32,13 @@ var enemy_types: Dictionary = ShooterBlocks.ENEMY_TYPES
 ## True in a side-scroller, where directions have other names. Set before setup().
 var sideways := false
 
+static var _arrow_icons := {}
+
+var _style: StyleBoxFlat
+var _flash_tween: Tween
+var _title: Label
+var _up: Button
+var _down: Button
 var _body: VBoxContainer
 var _content: VBoxContainer
 var _event_ids: Array = []
@@ -39,6 +50,26 @@ func setup(p_rule: Dictionary, p_library: BlockLibrary, p_index: int, p_waves: A
 	library = p_library
 	index = p_index
 	_build()
+
+
+## Tells the row where its rule is in the list, and shows the arrows. A row
+## shown on its own (the rule showcase) has none.
+func set_place(p_index: int, count: int) -> void:
+	index = p_index
+	_title.text = "Rule %d" % (index + 1)
+	_up.visible = true
+	_up.disabled = index == 0
+	_down.visible = true
+	_down.disabled = index == count - 1
+
+
+## Lights the row up for a moment, so the eye can follow a rule that moved.
+func flash() -> void:
+	if _flash_tween:
+		_flash_tween.kill()
+	_style.bg_color = MOVED_BACKGROUND
+	_flash_tween = create_tween()
+	_flash_tween.tween_property(_style, "bg_color", BACKGROUND, 0.6)
 
 
 ## True when every block in the rule is one this editor can show.
@@ -69,20 +100,24 @@ static func _condition_known(node, lib: BlockLibrary, depth: int) -> bool:
 
 
 func _build() -> void:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("1f2240")
-	style.set_corner_radius_all(4)
-	style.set_content_margin_all(6)
-	add_theme_stylebox_override("panel", style)
+	_style = StyleBoxFlat.new()
+	_style.bg_color = BACKGROUND
+	_style.set_corner_radius_all(4)
+	_style.set_content_margin_all(6)
+	add_theme_stylebox_override("panel", _style)
 	_body = VBoxContainer.new()
 	add_child(_body)
 	var header := HBoxContainer.new()
 	_body.add_child(header)
-	var title := Label.new()
-	title.text = "Rule %d" % (index + 1)
-	title.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(title)
+	_title = Label.new()
+	_title.text = "Rule %d" % (index + 1)
+	_title.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(_title)
+	_up = _arrow_button(-1, "Move this rule up")
+	header.add_child(_up)
+	_down = _arrow_button(1, "Move this rule down")
+	header.add_child(_down)
 	var remove := Button.new()
 	remove.text = "Remove"
 	remove.flat = true
@@ -314,6 +349,28 @@ func _small_button(text: String, tip: String) -> Button:
 	b.tooltip_text = tip
 	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	return b
+
+
+func _arrow_button(by: int, tip: String) -> Button:
+	var b := Button.new()
+	b.icon = _arrow_icon(by)
+	b.flat = true
+	b.visible = false
+	b.tooltip_text = tip
+	b.custom_minimum_size.x = 28
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.pressed.connect(func(): move_requested.emit(by))
+	return b
+
+
+## A small pixel triangle. The font has no arrows, and browsers offer no other font.
+static func _arrow_icon(by: int) -> Texture2D:
+	if not _arrow_icons.has(by):
+		var img := Image.create_empty(11, 6, false, Image.FORMAT_RGBA8)
+		for y in 6:
+			img.fill_rect(Rect2i(5 - y, y if by < 0 else 5 - y, y * 2 + 1, 1), Color.WHITE)
+		_arrow_icons[by] = ImageTexture.create_from_image(img)
+	return _arrow_icons[by]
 
 
 static func _defaults(spec: Dictionary, p_waves: Array = [], p_sections: Array = []) -> Dictionary:

@@ -151,6 +151,10 @@ func test_guided_start_from_first_to_last_step() -> void:
 	check.call(guide.step == 4 and canvas.tool == "select", "enemies placed")
 	var row: RuleRow = editor._first_rule_row()
 	check.call(row.rule["condition"]["params"]["type"] == "grunt" and row.rule["actions"][0]["block"] == "add_score", "rule 1 is what the text says")
+	row.move_requested.emit(1)
+	await _frames(2)
+	check.call(guide.step == 4 and editor._rule_row_of(row.rule) == row, "moving the rule is not changing it")
+	row.move_requested.emit(-1)
 	row.rule["actions"][0]["params"]["amount"] = 999
 	row.changed.emit()
 	await _frames(2)
