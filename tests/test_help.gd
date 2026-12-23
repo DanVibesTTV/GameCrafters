@@ -82,6 +82,21 @@ func test_volume_text_matches_the_synth() -> void:
 	_says("volume", 0, "only a new note")
 
 
+func test_volume_after_a_pitch_effect_returns_to_the_note() -> void:
+	for effect in [["arp", 0x47], ["vibrato", 0x44], ["slide_up", 0x08]]:
+		var song := EffectDemo.example_song(effect[0], effect[1], 125, 6)
+		var cells: Array = song["patterns"][0]["cells"]
+		cells[1][0] = [0, 0, "volume", 0x20]
+		cells[2][0] = SongFormat.empty_cell()
+		cells[3][0] = SongFormat.empty_cell()
+		var synth := TrackerSynth.new(song)
+		synth.play_pattern(0)
+		for i in 6:
+			synth.skip_tick()
+		_near(synth.channel_pitch(0), 62.5 if effect[0] == "slide_up" else 60.0, "Cxx after %s" % effect[0])
+		_near(synth.channel_level(0), 0.5, "and the volume changes")
+
+
 func test_song_help_opens_at_the_effect_under_the_cursor() -> void:
 	var ed := TrackerEditor.new()
 	root.add_child(ed)

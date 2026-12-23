@@ -366,6 +366,7 @@ func _process_row() -> void:
 				_vol_scale[c] = clampf(_param[c] / 64.0, 0.0, 1.0)
 				if _target[c] > 0.0 or note > 0:
 					_target[c] = _inst_vol[c] * _vol_scale[c]
+				_set_pitch(c, _base_note[c])  # an arpeggio or vibrato before this row is over
 			"":
 				_set_pitch(c, _base_note[c])
 			_:

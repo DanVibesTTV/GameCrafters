@@ -62,7 +62,7 @@ func _init(get_song: Callable) -> void:
 		[table([
 			["xx", "how loud, from 00 (silent) to 40 (as loud as the instrument is set). 20 is half."],
 		]),
-		"It [b]stays[/b] until the next note, which starts at full volume again unless it has its own Cxx. Lower values on the rows after a note make it fade out by hand, and the same melody on a second channel, a few rows later and quieter, makes an echo.\n\nWith an instrument that fades, Cxx starts the fade again from the new volume.\n\nOne thing to watch: on the row right after an arpeggio or vibrato, Cxx without a new note keeps the pitch where that effect left it."])
+		"It [b]stays[/b] until the next note, which starts at full volume again unless it has its own Cxx. Lower values on the rows after a note make it fade out by hand, and the same melody on a second channel, a few rows later and quieter, makes an echo.\n\nWith an instrument that fades, Cxx starts the fade again from the new volume."])
 	add_topic("Instruments, sections", [
 		"[b]Instruments[/b] (left side)\n" + table([
 			["Square, pulse", "Clear and bright, good for melodies. Pulse 25% and 12% are thinner."],
