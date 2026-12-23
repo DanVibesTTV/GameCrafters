@@ -73,6 +73,8 @@ You need Godot 4.8 (standard build, not .NET).
 - **Balance check:** `godot --headless --path . --script res://tools/balance_bot.gd -- res://teasers/comet_crown/comet_crown.gwgame 8 human` plays a design with a dodging bot (modes: `perfect`, `human` with 200 ms reactions, `god`) and reports wins, hits and boss timing. On both teasers the human bot wins about 3 runs in 8. The bot steers around terrain blocks and shoots its way through bricks.
 - **Rebuild a teaser from its authoring script:** `godot --headless --path . --script res://tools/build_teasers.gd -- static_hive` (or `comet_crown`, `rule_showcase`; without a name, all of them). This overwrites the `.gwgame`, so edits made in the editor are lost; after the first version the `.gwgame` is the source of truth.
 
+- **Pinball physics test:** `experiments/pinball_physics/` compares Godot 2D physics with Jolt in 3D on one small table. It is a throwaway project of its own; its README has the results.
+
 CI runs the tests and uploads the browser build and the Comet Crown (`comet-crown-itch-web`) and Static Hive (`static-hive-itch-web`) teasers as workflow artifacts on every pull request.
 
 ## Editor controls
