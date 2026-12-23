@@ -49,11 +49,11 @@ func _move(roll: PianoRoll, pos: Vector2) -> void:
 	roll._gui_input(e)
 
 
-func _drag(roll: PianoRoll, path: Array, button: MouseButton = MOUSE_BUTTON_LEFT) -> void:
-	_mouse(roll, path[0], true, button)
+func _drag(roll: PianoRoll, path: Array, button: MouseButton = MOUSE_BUTTON_LEFT, shift: bool = false) -> void:
+	_mouse(roll, path[0], true, button, shift)
 	for p in path.slice(1):
 		_move(roll, p)
-	_mouse(roll, path[-1], false, button)
+	_mouse(roll, path[-1], false, button, shift)
 
 
 func _key(view: Control, code: Key, unicode: String = "") -> void:
@@ -61,6 +61,14 @@ func _key(view: Control, code: Key, unicode: String = "") -> void:
 	e.pressed = true
 	e.physical_keycode = code
 	e.unicode = unicode.unicode_at(0) if unicode != "" else 0
+	view._gui_input(e)
+
+
+func _ctrl(view: Control, code: Key) -> void:
+	var e := InputEventKey.new()
+	e.pressed = true
+	e.keycode = code
+	e.ctrl_pressed = true
 	view._gui_input(e)
 
 
@@ -202,7 +210,7 @@ func test_both_views_make_the_same_song() -> void:
 	_drag(roll, [_point(roll, 8, 67), _point(roll, 9, 67), _point(roll, 11, 67)])
 	roll.select_channel(1)
 	a._select_instrument(3)
-	_mouse(roll, _point(roll, 0, 60), true, MOUSE_BUTTON_LEFT, true)  # on top of channel 1's note
+	_mouse(roll, _point(roll, 0, 60), true)  # on top of channel 1's note
 	_mouse(roll, _point(roll, 0, 60), false)
 	roll.select_channel(0)
 	_drag(roll, [_point(roll, 9, 67), _point(roll, 9, 67)])
@@ -326,3 +334,141 @@ func test_roll_keys() -> void:
 
 func test_every_effect_can_be_picked() -> void:
 	check.call(NoteBar.EFFECTS.keys() == SongFormat.EFFECTS.keys(), "the bar lists the song format's effects")
+
+
+# --- Long notes, other channels, several notes ----------------------------------------
+
+func test_the_view_stays_while_stretching_a_long_note() -> void:
+	var ed := await _editor()
+	var roll := ed._roll
+	ed._set_pattern_length(64)
+	check.call(roll._bar_h.visible, "4 bars get a scrollbar")
+	_drag(roll, [_point(roll, 0, 60), _point(roll, 20, 60)])
+	roll._scroll_to(roll._top, 10 * roll._row_w())
+	var left := roll._left
+	var end := Vector2(roll._x(21) - 2, roll._y(60) + 5)
+	_mouse(roll, end, true)
+	check.call(roll._left == left, "grabbing the end does not scroll")
+	_move(roll, end + Vector2(3 * roll._row_w(), 0))
+	_mouse(roll, end, false)
+	ed._grid.refresh()
+	check.call(roll._left == left, "nor does letting go")
+	check.call(roll.notes().at(0)["end"] == 24, "stretched (%d)" % roll.notes().at(0)["end"])
+	# Past the edge the view scrolls along, up to the end of the pattern.
+	end = Vector2(roll._x(24) - 2, roll._y(60) + 5)
+	_mouse(roll, end, true)
+	_move(roll, Vector2(roll.size.x + 40, end.y))
+	for i in 60:
+		roll._process(0.05)
+	_mouse(roll, end, false)
+	check.call(roll.notes().at(0)["end"] == 64 and roll._left > left, "stretched to the last row")
+	# Playing does not pull the view back once someone has scrolled away.
+	roll._scroll_to(roll._top, 0.0)
+	ed._grid.play_row = 50
+	ed._grid.refresh()
+	check.call(roll._row_in_view(50), "the view goes to where the music starts")
+	roll._scroll_to(roll._top, 0.0)
+	ed._grid.play_row = 51
+	ed._grid.refresh()
+	check.call(roll._left == 0.0, "but not after scrolling away")
+	ed.free()
+
+
+func test_drawing_over_another_channel() -> void:
+	var ed := await _editor()
+	var roll := ed._roll
+	_drag(roll, [_point(roll, 0, 60), _point(roll, 0, 60)])
+	roll.select_channel(1)
+	_drag(roll, [_point(roll, 0, 60), _point(roll, 0, 60)])
+	var cells := ed._grid.cells()
+	check.call(cells[0][0][0] == 60 and cells[0][1][0] == 60 and ed._grid.cursor_ch == 1, "the same note on both channels")
+	_drag(roll, [_point(roll, 0, 60), _point(roll, 1, 60), _point(roll, 2, 60)], MOUSE_BUTTON_RIGHT)
+	check.call(cells[0][0][0] == 60 and cells[0][1][0] == 0, "one right drag deletes on one channel")
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = true
+	e.ctrl_pressed = true
+	e.position = _point(roll, 0, 60)
+	roll._gui_input(e)
+	_mouse(roll, e.position, false)
+	check.call(ed._grid.cursor_ch == 0, "Ctrl+click goes to the note's channel")
+	ed.free()
+
+
+func test_picking_and_moving_several_notes() -> void:
+	var ed := await _editor()
+	var roll := ed._roll
+	for n in [[0, 60], [4, 62], [8, 64]]:
+		_drag(roll, [_point(roll, n[0], n[1]), _point(roll, n[0], n[1])])
+	_drag(roll, [_point(roll, 0, 65), _point(roll, 5, 59)], MOUSE_BUTTON_LEFT, true)
+	check.call(roll.picked() == [Vector2i(0, 0), Vector2i(0, 4)], "a rectangle picks two: %s" % str(roll.picked()))
+	var steps := ed._undo.size()
+	_drag(roll, [_point(roll, 4, 62), _point(roll, 6, 64), _point(roll, 17, 65)])
+	check.call(_line(ed._grid.cells(), 0, 22) == ". . . . . . . . E4 . . . = D#4 . . . F4 . . . =", "moved together: %s" % _line(ed._grid.cells(), 0, 22))
+	check.call(ed._undo.size() == steps + 1 and roll.picked().size() == 2, "one undo step, still picked")
+	_key(roll, KEY_UP)
+	_key(roll, KEY_LEFT)
+	check.call(_line(ed._grid.cells(), 0, 21) == ". . . . . . . . E4 . . . E4 . . . F#4 . . . =", "arrow keys move them too: %s" % _line(ed._grid.cells(), 0, 21))
+	_drag(roll, [_point(roll, 8, 64), _point(roll, 8, 64)], MOUSE_BUTTON_LEFT, true)
+	check.call(roll.picked().size() == 3, "Shift+click adds one")
+	_drag(roll, [_point(roll, 12, 64), _point(roll, 12, 64)], MOUSE_BUTTON_LEFT, true)
+	check.call(roll.picked() == [Vector2i(0, 8), Vector2i(0, 16)], "and takes one out")
+	ed._note_bar._set_effect(4)
+	check.call(ed._grid.cells()[8][0][2] == "vibrato" and ed._grid.cells()[12][0][2] == "" and ed._grid.cells()[16][0][2] == "vibrato", "an effect goes to all of them")
+	_drag(roll, [_point(roll, 28, 66), _point(roll, 28, 66)])
+	check.call(roll.picked().is_empty() and ed._grid.cells()[28][0][0] == 0, "a click beside them lets go")
+	_ctrl(roll, KEY_A)
+	_key(roll, KEY_DELETE)
+	check.call(roll.notes().all().is_empty() and roll.notes().loose_stops().is_empty(), "delete all")
+	ed.free()
+
+
+func test_copy_and_paste() -> void:
+	var ed := await _editor()
+	var roll := ed._roll
+	for n in [[0, 60], [4, 62]]:
+		_drag(roll, [_point(roll, n[0], n[1]), _point(roll, n[0], n[1])])
+	roll.notes().set_effect(4, 5, "vibrato", 0x44)
+	_ctrl(roll, KEY_A)
+	_key(roll, KEY_SHIFT)
+	_key(roll, KEY_CTRL)  # the key itself comes before Ctrl+C
+	_key(roll, KEY_SPACE)
+	_key(roll, KEY_SPACE)
+	check.call(roll.picked().size() == 2, "Shift, Ctrl and Space keep the selection")
+	_ctrl(roll, KEY_C)
+	roll._go_to(8, 0)
+	_ctrl(roll, KEY_V)
+	_ctrl(roll, KEY_V)
+	check.call(_line(ed._grid.cells(), 0, 25) == "C4 . . . D4 . . . C4 . . . D4 . . . C4 . . . D4 . . . =", "pasted twice in a row: %s" % _line(ed._grid.cells(), 0, 25))
+	check.call(ed._grid.cells()[20][0][2] == "vibrato" and ed._grid.cells()[8][0][2] == "", "with effects")
+	ed._undo_step(ed._undo, ed._redo, "undo")
+	check.call(ed._grid.cells()[16][0][0] <= 0, "each paste is one undo step")
+	roll.select_channel(2)
+	ed._add_pattern(false)
+	roll._go_to(28, 2)
+	_ctrl(roll, KEY_V)
+	check.call(ed._grid.cells()[28][2][0] == 60 and roll.picked().size() == 1, "into another pattern and channel; what does not fit is left out")
+	ed._select_pattern(0)
+	roll._go_to(0, 0)
+	_ctrl(roll, KEY_X)
+	check.call(ed._grid.cells()[0][0][0] == 0 and ed._grid.cells()[4][0][0] == 62, "cut takes the selected note")
+	check.call(SongFormat.validate(ed.song).is_empty(), "song stays valid")
+	ed.free()
+
+
+func test_moving_across_channels_keeps_each_in_its_own() -> void:
+	var ed := await _editor()
+	var roll := ed._roll
+	var cells := ed._grid.cells()
+	cells[0][0] = [60, 0, "", 0]
+	cells[2][0] = [62, 0, "", 0]
+	cells[4][0][0] = -1
+	cells[0][3] = [36, 3, "", 0]
+	roll.pick([Vector2i(0, 0), Vector2i(0, 2), Vector2i(3, 0)])
+	_ctrl(roll, KEY_C)
+	roll._nudge(Vector2i(1, 0))
+	check.call(_line(cells, 0, 6) == ". C4 . D4 . =" and _line(cells, 3, 6) == ". C2 . . . .", "neighbours keep their lengths: %s / %s" % [_line(cells, 0, 6), _line(cells, 3, 6)])
+	roll._go_to(8, 1)
+	_ctrl(roll, KEY_V)
+	check.call(cells[8][0][0] == 60 and cells[8][3][0] == 36 and cells[8][1][0] == 0, "several channels are pasted back into their own")
+	ed.free()
