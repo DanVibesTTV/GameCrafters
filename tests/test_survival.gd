@@ -546,7 +546,7 @@ func test_backgrounds() -> void:
 		def["background"] = wrong
 		check.call(not ArcadeFormat.validate_definition(def).is_empty(), "%s is refused" % str(wrong))
 	def["background"] = {"sprite": "gone"}
-	check.call(not ArcadeFormat._check_sprites({"definition": def}).is_empty(), "a missing background sprite is reported")
+	check.call(not AssetChecks.check_sprites({"definition": def}, ArcadeFormat.sprite_uses(def), "").is_empty(), "a missing background sprite is reported")
 
 
 func test_background_in_editor() -> void:

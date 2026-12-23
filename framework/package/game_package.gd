@@ -61,6 +61,13 @@ static func validate_manifest(manifest: Dictionary) -> PackedStringArray:
 	return errors
 
 
+## The genre a document says it is, or "".
+static func genre_of(document: Dictionary) -> String:
+	var manifest = document.get("manifest")
+	var genre = manifest.get("genre") if typeof(manifest) == TYPE_DICTIONARY else null
+	return genre if typeof(genre) == TYPE_STRING else ""
+
+
 ## The same game as a design of its own: saving it never touches the original.
 static func make_copy(document: Dictionary, title: String) -> Dictionary:
 	var copy := document.duplicate(true)

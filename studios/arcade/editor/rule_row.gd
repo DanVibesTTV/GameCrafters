@@ -31,6 +31,11 @@ var sounds: Array = []
 var enemy_types: Dictionary = ShooterBlocks.ENEMY_TYPES
 ## True in a side-scroller, where directions have other names. Set before setup().
 var sideways := false
+## What a studio's own parameter types can name: type -> [{"id", "label"}], for
+## example the parts of a pinball table. Set before setup().
+var choices := {}
+## Turns an enum value into its label. The arcade's labels by default.
+var value_label := Callable()
 
 static var _arrow_icons := {}
 
@@ -306,8 +311,21 @@ func _action_ui(actions: Array, i: int) -> void:
 func _new_block(id: String, spec: Dictionary) -> Dictionary:
 	var block := {"block": id}
 	if not spec.get("params", {}).is_empty():
-		block["params"] = _defaults(spec, waves, block_sections)
+		block["params"] = _new_params(spec)
 	return block
+
+
+func _new_params(spec: Dictionary) -> Dictionary:
+	var out := _defaults(spec, waves, block_sections)
+	for name in out:
+		var type = spec["params"][name].get("type")
+		if choices.has(type):
+			out[name] = choices[type][0]["id"] if not choices[type].is_empty() else ""
+	return out
+
+
+func _label_of(value) -> String:
+	return value_label.call(value) if value_label.is_valid() else ShooterBlocks.value_label(value, sideways)
 
 
 # --- Layout helpers ----------------------------------------------------------------
@@ -396,7 +414,7 @@ func _build_params(container: Control, spec: Dictionary, block: Dictionary) -> v
 		block.erase("params")
 		return
 	if not block.has("params"):
-		block["params"] = _defaults(spec, waves, block_sections)
+		block["params"] = _new_params(spec)
 	var values: Dictionary = block["params"]
 	for name in params:
 		var p: Dictionary = params[name]
@@ -405,11 +423,14 @@ func _build_params(container: Control, spec: Dictionary, block: Dictionary) -> v
 			# "x" runs across the flight path, which is down the screen in a side-scroller.
 			l.text = "Y" if name == "x" and sideways else String(name).capitalize()
 			container.add_child(l)
+		if choices.has(p.get("type")):
+			container.add_child(_choice_pick(choices[p["type"]], values, name))
+			continue
 		match p.get("type"):
 			"enum":
 				var pick := OptionButton.new()
 				for v in p["values"]:
-					pick.add_item(ShooterBlocks.value_label(v, sideways))
+					pick.add_item(_label_of(v))
 				pick.select(maxi(0, p["values"].find(values.get(name))))
 				pick.item_selected.connect(func(i): values[name] = p["values"][i]; changed.emit())
 				container.add_child(pick)
@@ -472,3 +493,17 @@ func _build_params(container: Control, spec: Dictionary, block: Dictionary) -> v
 				edit.max_length = 32
 				edit.text_changed.connect(func(t): values[name] = t; changed.emit())
 				container.add_child(edit)
+
+
+func _choice_pick(list: Array, values: Dictionary, name: String) -> OptionButton:
+	var pick := OptionButton.new()
+	for c in list:
+		pick.add_item(c["label"])
+	if list.is_empty():
+		pick.add_item("None yet")
+		pick.disabled = true
+	else:
+		# Something deleted shows as no choice; the problems panel says why.
+		pick.select(list.find_custom(func(c): return c["id"] == values.get(name)))
+	pick.item_selected.connect(func(i): values[name] = list[i]["id"]; changed.emit())
+	return pick

@@ -1,0 +1,198 @@
+class_name PinballRuntime
+extends GameRuntime
+## Plays a pinball table without the editor, through the same [GameRuntime]
+## interface as the arcade games. Renders into its own SubViewport with a physics
+## space of its own; the host shows [method get_screen_texture].
+
+signal rule_fired(event_id: String, rule_index: int)
+signal rule_error(message: String)
+
+## A score display on top, and the table under it.
+const DISPLAY_HEIGHT := 40
+const SCREEN := Vector2i(320, 600)
+
+## Controls source. Tests and tools swap it.
+var controls_provider: Callable = read_controls
+var sim: PinballSim
+var program: Dictionary = {}
+var viewport: SubViewport
+var view: PinballView
+var music: MusicPlayer
+var sounds: PinballSounds
+var _active := false
+## Tables running now, and the project's own physics speed, put back after the last one.
+static var _running := 0
+static var _host_rate := 60
+static var _host_max_steps := 8
+
+
+static func read_controls() -> Dictionary:
+	return {
+		"left": Input.is_action_pressed("arcade_left"),
+		"right": Input.is_action_pressed("arcade_right"),
+		"launch": Input.is_action_pressed("arcade_fire") or Input.is_action_pressed("arcade_down"),
+	}
+
+
+func get_genre() -> String:
+	return PinballFormat.GENRE
+
+
+func get_screen_texture() -> ViewportTexture:
+	return viewport.get_texture() if viewport else null
+
+
+func _on_load(game_definition: Dictionary) -> PackedStringArray:
+	var errors := PinballFormat.check_shape(game_definition)
+	if not errors.is_empty():
+		return errors
+	var compiled := BlockCompiler.new(PinballBlocks.library()).compile(game_definition["rules"])
+	if not compiled.ok():
+		return compiled.errors
+	program = compiled.program
+	viewport = SubViewport.new()
+	viewport.size = SCREEN
+	viewport.world_2d = World2D.new()
+	viewport.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	viewport.snap_2d_transforms_to_pixel = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(viewport)
+	viewport.canvas_transform = Transform2D(0.0, Vector2(0, DISPLAY_HEIGHT))
+	view = PinballView.new()
+	view.setup(game_definition, assets)
+	viewport.add_child(view)
+	_load_music(game_definition["music"])
+	if not PinballFormat.sound_uses(game_definition).is_empty():
+		sounds = PinballSounds.new()
+		add_child(sounds)
+		if music:
+			music.volume_db = SoundPlayer.VOLUME_DB
+		for error in sounds.setup(game_definition, assets.get("sounds", {})):
+			push_warning(error)
+	return PackedStringArray()
+
+
+func _load_music(settings: Dictionary) -> void:
+	var song = assets.get("songs", {}).get(settings["song"])
+	if typeof(song) != TYPE_DICTIONARY:
+		return
+	var used := [settings["start_section"]]
+	for r in definition["rules"]:
+		for a in r["actions"]:
+			if a["block"] == "play_music_section" and not a["params"]["section"] in used:
+				used.append(a["params"]["section"])
+	music = MusicPlayer.new()
+	add_child(music)
+	var errors := music.load_song(song, settings["start_section"], used)
+	if not errors.is_empty():
+		push_warning("Music not loaded: %s" % " ".join(errors))
+		music.queue_free()
+		music = null
+
+
+func _on_initialize() -> PackedStringArray:
+	if music:
+		music.reset()
+		music.start_section = definition["music"]["start_section"]
+	if sounds:
+		sounds.player.reset()
+	if sim:
+		sim.free()
+	sim = PinballSim.new()
+	sim.setup(definition, program)
+	sim.interpreter.rule_fired.connect(func(e, i): rule_fired.emit(e, i))
+	sim.interpreter.runtime_error.connect(func(m): rule_error.emit(m))
+	viewport.add_child(sim)
+	view.restart(sim)
+	_set_active(false)
+	return PackedStringArray()
+
+
+func _on_start() -> void:
+	_set_active(true)
+	if music:
+		music.start()
+	if sounds:
+		sounds.start()
+
+
+func _on_pause(paused: bool) -> void:
+	_set_active(not paused)
+	if music:
+		music.set_paused(paused)
+	if sounds:
+		sounds.player.set_paused(paused)
+
+
+func _on_unload() -> void:
+	if viewport:
+		_set_active(false)
+		viewport.queue_free()
+	if music:
+		music.queue_free()
+	if sounds:
+		sounds.queue_free()
+	viewport = null
+	view = null
+	sim = null
+	music = null
+	sounds = null
+
+
+## Starts or stops the table's physics, and gives the engine the tick rate a
+## fast ball needs while it runs.
+func _set_active(on: bool) -> void:
+	PhysicsServer2D.space_set_active(viewport.world_2d.space, on)
+	if on == _active:
+		return
+	_active = on
+	if on:
+		if _running == 0:
+			_host_rate = Engine.physics_ticks_per_second
+			_host_max_steps = Engine.max_physics_steps_per_frame
+			Engine.physics_ticks_per_second = PinballSim.TICK_RATE
+			# Slow screens still get 15 pictures a second at full game speed.
+			Engine.max_physics_steps_per_frame = PinballSim.TICK_RATE / 15
+		_running += 1
+		return
+	_running -= 1
+	if _running == 0:
+		Engine.physics_ticks_per_second = _host_rate
+		Engine.max_physics_steps_per_frame = _host_max_steps
+
+
+func _exit_tree() -> void:
+	if viewport:
+		_set_active(false)
+
+
+func _physics_process(_delta: float) -> void:
+	if not lifecycle.is_in(GameLifecycle.State.RUNNING):
+		return
+	sim.step(controls_provider.call())
+	_flush_events()
+	if sounds:
+		sounds.after_tick(sim.tick)
+	if sim.is_over():
+		_set_active(false)
+		_finish(sim.results())
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("arcade_pause"):
+		if lifecycle.is_in(GameLifecycle.State.RUNNING):
+			pause()
+		elif lifecycle.is_in(GameLifecycle.State.PAUSED):
+			resume()
+		get_viewport().set_input_as_handled()
+
+
+func _flush_events() -> void:
+	for ev in sim.events:
+		if music and ev.type == &"music":
+			music.handle_event(ev.data)
+		if sounds:
+			sounds.on_event(ev)
+		view.on_event(ev)
+		_emit_event(ev)
+	sim.events.clear()

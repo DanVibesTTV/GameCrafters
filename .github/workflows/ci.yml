@@ -53,6 +53,17 @@ jobs:
           name: gamecrafters-arcade-web
           path: build/web
 
+      - name: "Export GameCrafters: Pinball"
+        run: |
+          mkdir -p build/pinball
+          godot --headless --path . --export-release "Web (Pinball)" build/pinball/index.html
+
+      - name: "Upload GameCrafters: Pinball"
+        uses: actions/upload-artifact@v4
+        with:
+          name: gamecrafters-pinball-web
+          path: build/pinball
+
       - name: Export Comet Crown teaser
         run: |
           mkdir -p build/comet_crown

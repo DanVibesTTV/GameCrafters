@@ -407,14 +407,21 @@ func test_tracker_editor_types_notes() -> void:
 func test_app_switches_studios() -> void:
 	var host: Control = load("res://app/studio_host.gd").new()
 	root.add_child(host)
-	check.call(host._studios.size() == 3 and host._studios[0].visible, "arcade shows first")
+	check.call(host._studios.size() == 4 and host._studios[0].visible, "arcade shows first")
 	host.show_studio(1)
 	check.call(host._studios[1].visible and not host._studios[0].visible, "TrackerStudio shows")
 	check.call(host._studios[0].process_mode == Node.PROCESS_MODE_DISABLED, "hidden studio stops processing")
 	host.show_studio(2)
 	check.call(host._studios[2] is PixelEditor and host._studios[2].visible, "PixelStudio shows")
+	host.show_studio(3)
+	check.call(host._studios[3].get_script().resource_path.ends_with("pinball_editor.gd") and host._studios[3].visible, "Pinball Studio shows")
 	var arcade = host._studios[0]
 	check.call(ArcadeFormat.prepare(arcade.document).ok(), "new arcade design with music is valid: %s" % ", ".join(ArcadeFormat.prepare(arcade.document).errors))
+	host.free()
+	host = load("res://app/studio_host.gd").new()
+	host.pinball_locked = true
+	root.add_child(host)
+	check.call(host._tabs.is_tab_disabled(3) and host._tabs.get_tab_tooltip(3) == "Upcoming feature", "the arcade build shows Pinball as upcoming")
 	host.free()
 
 

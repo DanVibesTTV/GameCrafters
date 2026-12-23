@@ -7,14 +7,16 @@ framework/            shared by every studio, no genre code
   lifecycle/          GameLifecycle (common states and allowed transitions)
   runtime/            GameRuntime (interface), GameSession, GameEvent
   format/             FormatMigrator (versioned documents and upgrade chain)
-  package/            GamePackage (.gwgame zip: manifest + definition)
+  package/            GamePackage (.gwgame zip: manifest + definition), AssetChecks (songs, sprites,
+                      sounds and names that a definition uses)
   logic/              BlockLibrary, BlockCompiler (graph -> IR), BlockInterpreter (IR VM)
   input/              ArcadeControls (shared control actions)
   audio/              SongFormat, TrackerSynth, LiveTrackerPlayer (editor), SongRenderer +
                       MusicPlayer (games), BuiltinSongs, SongLibrary; SoundFormat, SoundRenderer,
                       SoundPlayer (games), SoundPreview (editors), BuiltinSounds, SoundLibrary
   ui/                 HelpWindow (topics on the left, text and things to try on the right)
-  storage/            WebStorage (what the browser build has to know about saving)
+  storage/            WebStorage (what the browser build has to know about saving), DesignStore
+                      (save, open, drafts, import and export for a game studio; Pinball uses it)
   sprites/            SpriteFormat, SpriteLibrary, SpritePalettes, SpriteSet (draws a game's sprites)
 studios/arcade/       the arcade studio (scrolling shooters and Wave Survival)
   arcade_format.gd    definition schema, validation, migrations
@@ -24,6 +26,13 @@ studios/arcade/       the arcade studio (scrolling shooters and Wave Survival)
   editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SoundPanel, SpritePanel,
                       ArenaWavesPanel and StarterArena (Wave Survival),
                       WelcomeDialog, GuidedStart
+studios/pinball/      Pinball Studio
+  pinball_format.gd   definition schema and validation, with format versions of its own
+  pinball_parts.gd    every kind of part: its settings, default values and shape
+  starter_table.gd    "Starlight", the classic benchmark table, and the empty table
+  blocks/             pinball block set
+  runtime/            PinballSim (physics and logic), PinballView, PinballArt, PinballSounds, PinballRuntime
+  editor/             PinballEditor, TableCanvas, PartPanel
 studios/tracker/      TrackerStudio
   editor/             TrackerStudio (Songs and Sounds pages), TrackerEditor, PatternGrid,
                       PianoRoll and NoteBar (the same pattern as notes, edited through PatternNotes),
@@ -210,3 +219,22 @@ The rule showcase (`showcase/`) hosts the same `ShooterRuntime`, but steps it it
 ## Not built yet
 
 These come later on the roadmap: pinball and board-game studios, more package assets (a thumbnail), the asset browser, multiple block sets per arcade genre (beat 'em ups), and standalone per-genre export templates. Café integration comes later too.
+
+## Pinball (genre `pinball.table`, format 1)
+
+Pinball has its own studio and its own format versions. It shares the lifecycle, rules, packages, sprites, songs and sounds with the arcade games. The rule rows and the sound panel come from the arcade editor.
+
+A table is 320 × 560 pixels, with a 40-pixel score display above it. `definition.parts` is a flat list. Every part has an `id`, a `type`, a `name` and the settings that `PinballParts` lists for its type. Walls have `points`, everything else has `x` and `y`. `definition.groups` names sets of parts that light up together, such as top lanes or drop targets.
+
+- **Physics:** `PinballSim` uses Godot's 2D physics at 240 ticks per second, with ray-cast continuous collision on the balls. These are the settings the test in `experiments/pinball_physics` recommended. Every table has a physics space of its own. While a table runs, the runtime raises the project's physics rate, and puts it back after the last one.
+- **Repeatability:** a table does not play out identically on different builds, so scores can't be checked by replaying the inputs.
+- **Gate:** the launcher lane ends in a one-way gate on a collision layer of its own. A ball only collides with it once it has passed it, so balls can leave the lane but never fall back in.
+- **Ramps:** the table and the balls are on collision layers of their own, so that ramps can later get another layer. There are no ramps yet.
+- **Drawing:** `PinballView` only reads the sim and its events. The editor draws parts with the same `PinballArt`, so a table looks the same while it is built.
+- **Stuck balls:** a ball that has hardly moved for three seconds gets a push.
+- **Starlight** is the benchmark table. It is made only of parts and rules that the editor offers. `tools/pinball_bot.gd` plays it by itself and reports scores, game length and which parts were hit.
+- **Opening files:** each studio refuses the other's designs with a message, by the genre in the manifest.
+
+Until Pinball is released, web builds without the feature tag `pinball` grey out the tab and show "Upcoming feature" on hover (`pinball_locked` in `app/studio_host.gd`). Running the project from Godot has it open.
+
+The preset "Web (Pinball)" builds the same app with the feature tag `pinball`, which opens it on the Pinball tab. It saves into a browser database of its own, `gamecrafters-pinball`. Like the arcade editor's, it must never be renamed once players have saved tables in it.

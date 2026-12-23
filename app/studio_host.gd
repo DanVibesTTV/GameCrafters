@@ -1,6 +1,6 @@
 extends Control
 ## The browser app: GameCrafters studios side by side, one visible at a time.
-## Arcade is where games are built; PixelStudio draws the
+## Arcade and Pinball are where games are built; PixelStudio draws the
 ## sprites and TrackerStudio makes the songs and sounds they use.
 ## Hidden studios stop processing, so their keys and audio stay quiet.
 
@@ -8,11 +8,20 @@ const STUDIOS := [
 	["Arcade", "res://studios/arcade/editor/arcade_editor.gd"],
 	["TrackerStudio", "res://studios/tracker/editor/tracker_studio.gd"],
 	["PixelStudio", "res://studios/pixel/editor/pixel_editor.gd"],
+	["Pinball", "res://studios/pinball/editor/pinball_editor.gd"],
 ]
 
+## Where Pinball is in STUDIOS.
+const PINBALL := 3
+
+## Greys out the Pinball tab. GameCrafters: Arcade on the web shows it as an
+## upcoming feature until Pinball is released; the pinball build and the
+## project run from Godot have it open. Tests set it before the app starts.
+var pinball_locked := OS.has_feature("web") and not OS.has_feature("pinball")
 var _tabs: TabBar
 var _studios: Array[Control] = []
 var _current := -1
+var _started: Array[int] = []
 
 
 func _ready() -> void:
@@ -39,9 +48,12 @@ func _ready() -> void:
 		studio.process_mode = Node.PROCESS_MODE_DISABLED
 		area.add_child(studio)
 		_studios.append(studio)
+	if pinball_locked:
+		_tabs.set_tab_disabled(PINBALL, true)
+		_tabs.set_tab_tooltip(PINBALL, "Upcoming feature")
 	_tabs.tab_changed.connect(show_studio)
-	show_studio(0)
-	_studios[0].start_session()
+	# The build of GameCrafters: Pinball opens on its own studio.
+	show_studio(PINBALL if OS.has_feature("pinball") else 0)
 	var problem := WebStorage.problem()
 	if problem != "":
 		var notice := AcceptDialog.new()
@@ -74,5 +86,9 @@ func show_studio(index: int) -> void:
 	studio.visible = true
 	if studio.has_method("studio_shown"):
 		studio.studio_shown()
+	# Game studios bring back the player's last design when they are first seen.
+	if not index in _started and studio.has_method("start_session"):
+		_started.append(index)
+		studio.start_session()
 	if _tabs.current_tab != index:
 		_tabs.current_tab = index

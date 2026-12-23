@@ -32,6 +32,14 @@ const REWARDS := {
 	"game-over": ["Game over", "triangle", {"volume": 0.5, "pitch": 64, "pitch_end": 40, "slide": 0.9, "wobble": 0.7, "wobble_speed": 6, "hold": 0.5, "fade": 0.7}],
 	"alarm": ["Alarm", "square", {"volume": 0.3, "pitch": 76, "pitch_end": 76, "wobble": 3.0, "wobble_speed": 3.5, "hold": 0.8, "fade": 0.1, "bright": 0.8, "bright_end": 0.8}],
 }
+const PINBALL := {
+	"flipper": ["Flipper", "square", {"volume": 0.2, "noise": 0.75, "pitch": 52, "pitch_end": 40, "slide": 0.03, "hold": 0.01, "fade": 0.05, "bright": 0.75, "bright_end": 0.4, "vary": 0.6}],
+	"pop-bumper": ["Pop bumper", "pulse25", {"volume": 0.3, "noise": 0.25, "pitch": 57, "pitch_end": 76, "slide": 0.07, "hold": 0.03, "fade": 0.12, "bright": 0.95, "bright_end": 0.7, "vary": 1.0}],
+	"slingshot": ["Slingshot", "saw", {"volume": 0.26, "noise": 0.4, "pitch": 70, "pitch_end": 50, "slide": 0.05, "hold": 0.01, "fade": 0.09, "bright": 0.9, "bright_end": 0.6, "vary": 1.0}],
+	"chime": ["Chime", "triangle", {"volume": 0.4, "pitch": 84, "pitch_end": 84, "hold": 0.03, "fade": 0.5, "vary": 0.0}],
+	"plunger": ["Plunger", "square", {"volume": 0.35, "noise": 0.8, "pitch": 40, "pitch_end": 70, "slide": 0.16, "hold": 0.05, "fade": 0.2, "bright": 0.7, "bright_end": 0.5}],
+	"ball-lost": ["Ball lost", "triangle", {"volume": 0.45, "pitch": 67, "pitch_end": 43, "slide": 0.7, "wobble": 0.5, "wobble_speed": 8, "hold": 0.3, "fade": 0.5}],
+}
 const LOOPS := {
 	"space-wind": ["Space wind", "sine", {"volume": 0.22, "noise": 1.0, "pitch": 72, "pitch_end": 72, "swell": 0.65, "swell_speed": 0.25, "bright": 0.38, "bright_end": 0.38, "attack": 1.5, "hold": 8.0, "fade": 1.5}],
 	"deep-rumble": ["Deep rumble", "triangle", {"volume": 0.3, "noise": 0.7, "pitch": 40, "pitch_end": 40, "swell": 0.3, "swell_speed": 0.5, "bright": 0.34, "bright_end": 0.34, "attack": 1.0, "hold": 4.0, "fade": 1.0}],
@@ -42,7 +50,7 @@ const LOOPS := {
 	"bug-buzz": ["Bug buzz", "pulse12", {"volume": 0.1, "pitch": 50, "pitch_end": 50, "wobble": 0.8, "wobble_speed": 9, "swell": 0.5, "swell_speed": 26, "bright": 0.7, "bright_end": 0.7, "attack": 0.15, "hold": 1.0, "fade": 0.3}],
 	"saucer": ["Flying saucer", "sine", {"volume": 0.16, "pitch": 74, "pitch_end": 74, "wobble": 3.0, "wobble_speed": 5, "attack": 0.2, "hold": 1.0, "fade": 0.3}],
 }
-const GROUPS := {"Shots": SHOTS, "Hits and explosions": IMPACTS, "Rewards and signals": REWARDS, "Loops": LOOPS}
+const GROUPS := {"Shots": SHOTS, "Hits and explosions": IMPACTS, "Rewards and signals": REWARDS, "Pinball": PINBALL, "Loops": LOOPS}
 const ID_PREFIX := "builtin-"
 
 
