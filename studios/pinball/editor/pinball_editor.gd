@@ -23,7 +23,7 @@ const TOOLS := {
 	"light": ["Light", "light", {}],
 	"picture": ["Picture", "picture", {}],
 }
-const HINT := "Click: place, select, drag\nShift+click or drag a box: select several\nArrow keys: move by one pixel\nAlt while dragging: no grid\nRight click: erase\nCtrl+D: duplicate, Ctrl+Z: undo"
+const HINT := "Click: place, select, drag\nShift+click or drag a box: select several\nRound grip: turn the selected part\nArrow keys: move by one pixel\nAlt while dragging: no grid\nRight click: erase\nCtrl+D: duplicate, Ctrl+Z: undo"
 const MACHINE_TIP := "Drag the points of the shell, the plunger, or the round grip where its lane ends. Click the shell's line for a new point, right click removes one."
 const DIM := Color(1, 1, 1, 0.5)
 

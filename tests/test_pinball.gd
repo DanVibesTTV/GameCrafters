@@ -60,6 +60,16 @@ func _test_machine(check: Callable) -> void:
 	var upgraded := PinballFormat.prepare(old)
 	check.call(upgraded.ok() and upgraded.was_migrated(), "a table from format 1 still opens: %s" % " ".join(upgraded.errors))
 	var table: Dictionary = upgraded.document["definition"]["table"]
+	var sling: Dictionary = upgraded.document["definition"]["parts"].filter(func(p): return p["type"] == "sling")[0]
+	check.call(PinballParts.sling_points(sling)[0] == PinballParts.position(sling) + Vector2(-16, -41) and PinballParts.sling_out(sling).y < 0.0, "its slingshots are where they were")
+	for side in ["left", "right"]:
+		var upright := PinballParts.make("sling", "s", "S", Vector2(100, 100))
+		upright["side"] = side
+		var turned: Dictionary = upright.duplicate()
+		turned["angle"] = 90
+		turned["size"] = 200
+		check.call(PinballParts.sling_out(turned).distance_to(PinballParts.sling_out(upright).rotated(PI / 2.0)) < 0.01, "a turned %s slingshot kicks where it points" % side)
+		check.call(absf(PinballParts.bounds(turned).size.x - PinballParts.bounds(upright).size.y * 2.0) < 0.1, "and one of twice the size is twice as big")
 	var cabinet := PinballCabinet.new(table)
 	check.call(cabinet.launch == Vector2(303, 520) and cabinet.inner_x == 290.0 and cabinet.center_x == 147.0 and cabinet.gate[1].distance_to(Vector2(315, 140)) < 1.5, "with the plunger where it was")
 	var arch := range(33).all(func(i): return absf(PinballParts.to_line(cabinet.shell, Vector2(160, 160) + Vector2.from_angle(PI + PI * i / 32.0) * 156.0)) < 0.1)
@@ -199,6 +209,29 @@ func _test_play(check: Callable) -> void:
 	var strong := _table([])
 	strong.sim._launch(strong.sim.balls[0], 0.5)
 
+	# A flipper that points down swings the ball aside. A sling turned upside down kicks down.
+	var hung := _table([_part("flipper", "f", Vector2(200, 200), {"angle": 60})])
+	var struck := _drop(hung, Vector2(196, 232))
+	hung.controls_provider = func(): return {"left": hung.sim.tick > 4}
+	var flat := _table([_part("sling", "s", Vector2(150, 200), {"angle": 180, "size": 150})], [score.call("sling_hit", 25)])
+	var kick := PinballParts.sling_out(flat.sim.parts[0])
+	var middle := (PinballParts.sling_points(flat.sim.parts[0])[0] + PinballParts.sling_points(flat.sim.parts[0])[2]) / 2.0
+	_drop(flat, middle + kick * 30.0, -kick * 400.0)
+	# Holes: every throw of a variable hole is one step further, and random ones stay in their range.
+	var aimed := _table([_part("hole", "h", Vector2(150, 300), {"angle": 180, "hold": 0.2, "aim": "variable", "variable": "way", "turn": 90})], [_rule("hole_entered", "add_var", {"var": "way", "value": 1.0})])
+	_drop(aimed, Vector2(150, 285), Vector2(0, 200))
+	var thrown := [Vector2.ZERO]
+	aimed.sim.interpreter.variables["way"] = 0.0
+	aimed.game_event.connect(func(e): if e.type == &"hole_left": thrown[0] = aimed.sim.balls[0].body.linear_velocity)
+	var random := _table([_part("hole", "h", Vector2(150, 300), {"angle": 270, "aim": "random", "spread": 60})])
+	var ways: Array[float] = []
+	for i in 60:
+		random.sim.balls[0].hole = 0
+		random.sim._leave_hole(random.sim.balls[0])
+		ways.append(rad_to_deg(random.sim.balls[0].body.linear_velocity.angle_to(Vector2.UP)))
+	check.call(ways.max() > 35.0 and ways.min() < -35.0 and ways.max() < 64.0 and ways.min() > -64.0, "a random hole throws anywhere in its range (%d to %d)" % [ways.min(), ways.max()])
+	random.sim.balls[0].hole = -1
+
 	# Ramps: up and over a wall, a ball that is too slow, one that passes under, and two ramps that cross.
 	var over := [PinballParts.make_line("ramp", "r", "R", [Vector2(100, 400), Vector2(100, 200), Vector2(200, 200), Vector2(200, 260)]), PinballParts.make_wall("w", "W", [Vector2(60, 250), Vector2(140, 250)])]
 	var made := _table(over.duplicate(true), [_rule("ramp_made", "add_score", {"amount": 3000}, {"block": "part_is", "params": {"part": "r"}})])
@@ -246,6 +279,9 @@ func _test_play(check: Callable) -> void:
 	check.call(shot in flip.sim.balls and highest[0] < 330.0, "the flipper shoots the ball up the table (to y %d)" % highest[0])
 	check.call(top[1] == 0.0, "letting go of the plunger launches the ball")
 	await _wait(0.6)
+	check.call(flat.sim.score >= 25, "a turned slingshot kicks")
+	check.call(absf(aimed.sim.hole_angle(0) - 270.0) < 0.1 and thrown[0].y < -200.0 and absf(thrown[0].x) < 80.0, "a rule turned the hole to throw up (%s)" % thrown[0])
+	check.call(not struck in hung.sim.balls or struck.body.position.distance_to(Vector2(196, 232)) > 40.0, "a turned flipper strikes the ball")
 	check.call(made.sim.score == 3000 and dropped[0].distance_to(Vector2(200, 262)) < 14.0, "a ball takes the ramp over a wall and drops off its end (%s, score %d)" % [dropped[0], made.sim.score])
 	check.call(tried[0] and slow.sim.score == 0 and (not turned in slow.sim.balls or turned.ramp < 0 and turned.body.position.y > 395.0), "a ball that is too slow rolls back out")
 	check.call(under.sim.score == 0 and (not passer in under.sim.balls or passer.body.position.y > 330.0), "a ball passes under a ramp")
@@ -335,6 +371,21 @@ func _test_editor(check: Callable) -> void:
 				e.button_index = MOUSE_BUTTON_LEFT
 				e.pressed = step[1]
 			canvas._gui_input(e)
+	editor._pick_tool("flipper_left")
+	click.call(Vector2(100, 160))
+	editor._pick_tool("select")
+	var flipper: Dictionary = parts.call()[-1]
+	var pivot := PinballParts.position(flipper)
+	drag.call(PinballParts.turn_grip(flipper), pivot + (PinballParts.turn_grip(flipper) - pivot).rotated(deg_to_rad(-90)))
+	check.call(flipper["angle"] == -90, "the grip turns a flipper (%d)" % flipper["angle"])
+	editor._pick_tool("hole")
+	click.call(Vector2(240, 160))
+	var rows := func() -> int: return editor._part_panel.get_child_count()
+	var before_aim: int = rows.call()
+	parts.call()[-1]["aim"] = "variable"
+	editor._part_panel.show_parts(editor.store.document, canvas.selected_parts())
+	check.call(rows.call() == before_aim + 2, "a hole's direction by variable shows its settings")
+	check.call(" ".join(PinballFormat.hints(editor._definition())).contains("no rule changes it"), "a variable nobody changes is pointed out")
 	editor._pick_tool("ramp")
 	for at in [Vector2(120, 340), Vector2(120, 240), Vector2(180, 200)]:
 		click.call(at)

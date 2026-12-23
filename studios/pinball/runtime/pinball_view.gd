@@ -93,7 +93,7 @@ func _draw_parts(c: CanvasItem, wanted: Callable) -> void:
 func _state(i: int) -> Dictionary:
 	if sim == null:
 		return PinballArt.IDLE
-	return {"lit": sim.lit[i], "swing": sim.swing[i] * sim.swing[i],
+	return {"angle": sim.hole_angle(i) if _definition["parts"][i]["type"] == "hole" else 0.0, "lit": sim.lit[i], "swing": sim.swing[i] * sim.swing[i],
 		"flash": clampf(1.0 - (_time - _hit_at[i]) / FLASH_TIME, 0.0, 1.0) if _hit_at.has(i) else 0.0}
 
 

@@ -5,6 +5,7 @@ extends RefCounted
 ## Document: { "format_version", "manifest" (genre "pinball.table"), "definition", "assets" }
 ##    1  the first version
 ##    2  "table.shell" and "table.plunger", and the part "ramp"
+##    3  flippers can be turned, slings turned and sized, and holes have "aim"
 ##
 ## Definition:
 ##   seed         random seed, so rules with a chance repeat
@@ -23,7 +24,7 @@ extends RefCounted
 ## Pinball counts its format versions apart from the arcade's.
 
 const GENRE := "pinball.table"
-const CURRENT_VERSION := 2
+const CURRENT_VERSION := 3
 const MAX_PARTS := 300
 const MAX_POINTS := 40
 ## Every ramp needs a collision layer of its own.
@@ -36,7 +37,7 @@ const MARGIN := 20
 
 ## Source version -> function, one per step. Add one with every format change.
 static func migrations() -> Dictionary:
-	return {1: _v1_to_v2}
+	return {1: _v1_to_v2, 2: _v2_to_v3}
 
 
 ## Every table had this shell and plunger before they could be changed.
@@ -44,6 +45,18 @@ static func _v1_to_v2(document: Dictionary) -> Dictionary:
 	var definition = document.get("definition")
 	if typeof(definition) == TYPE_DICTIONARY and typeof(definition.get("table")) == TYPE_DICTIONARY:
 		definition["table"].merge(_standard_machine())
+	return document
+
+
+## Older parts keep the angle and size they always had.
+static func _v2_to_v3(document: Dictionary) -> Dictionary:
+	var added := {"flipper": {"angle": 0}, "sling": {"angle": 0, "size": 100},
+		"hole": {"aim": "one_way", "spread": 45, "variable": "counter", "turn": 45}}
+	var definition = document.get("definition")
+	if typeof(definition) == TYPE_DICTIONARY and typeof(definition.get("parts")) == TYPE_ARRAY:
+		for part in definition["parts"]:
+			if typeof(part) == TYPE_DICTIONARY and typeof(part.get("type")) == TYPE_STRING:
+				part.merge(added.get(part["type"], {}))
 	return document
 
 
@@ -254,7 +267,14 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 	for g in definition["groups"]:
 		if not definition["parts"].any(func(p): return p.get("group", "") == g["id"] and PinballParts.has_lamp(p["type"])):
 			out.append("Group \"%s\" has nothing that can be lit, so it is never complete." % g["name"])
+	var changed := {}
+	for r in definition["rules"]:
+		for a in r.get("actions", []):
+			if a.get("block", "") in ["set_var", "add_var"]:
+				changed[a["params"]["var"]] = true
 	for p in definition["parts"]:
+		if p["type"] == "hole" and p["aim"] == "variable" and not changed.has(p["variable"]):
+			out.append("\"%s\" throws by the variable \"%s\", but no rule changes it." % [p["name"], p["variable"]])
 		if p["type"] == "picture" and p.get("sprite", "") == "":
 			out.append("\"%s\" has no sprite yet." % p["name"])
 	return out

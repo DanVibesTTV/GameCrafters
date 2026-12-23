@@ -536,11 +536,22 @@ func _hole_taken(i: int) -> bool:
 	return balls.any(func(b): return b.hole == i)
 
 
+## Where a hole throws to now, in degrees. Rules can turn it with a variable.
+func hole_angle(i: int) -> float:
+	var part := parts[i] as Dictionary
+	var turned := 0.0
+	if part["aim"] == "variable":
+		turned = float(interpreter.variables.get(part["variable"], 0.0)) * float(part["turn"])
+	return fposmod(float(part["angle"]) + turned, 360.0)
+
+
 func _leave_hole(ball: Ball) -> void:
 	var part: Dictionary = parts[ball.hole]
-	var angle := deg_to_rad(float(part["angle"]) + _rng.randf_range(-3.0, 3.0))
+	var angle := hole_angle(ball.hole) + _rng.randf_range(-3.0, 3.0)
+	if part["aim"] == "random":
+		angle += _rng.randf_range(-1.0, 1.0) * float(part["spread"])
 	ball.body.freeze = false
-	place_ball(ball, PinballParts.position(part), Vector2.from_angle(angle) * HOLE_KICK * _power(part))
+	place_ball(ball, PinballParts.position(part), Vector2.from_angle(deg_to_rad(angle)) * HOLE_KICK * _power(part))
 	_emit(&"hole_left", {"part": ball.hole, "pos": ball.body.position})
 	ball.hole = -1
 

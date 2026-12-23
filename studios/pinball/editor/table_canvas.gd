@@ -33,6 +33,8 @@ var _drag_moved := Vector2.ZERO
 var _drag_point := -1
 ## What the machine tool drags: a point of the shell (its index), "plunger", "top", or null.
 var _grip = null
+## The selected part is being turned by its grip.
+var _turning := false
 var _box_from := Vector2.INF
 ## Cuts off what reaches over the table's edge.
 var _frame := Control.new()
@@ -267,7 +269,8 @@ func _press(event: InputEventMouseButton) -> void:
 		place(tool, _snapped(_hover))
 		return
 	_drag_point = _point_under_mouse()
-	if _drag_point < 0:
+	_turning = selection.size() == 1 and PinballParts.turn_grip(part_by_id(selection[0])).distance_to(_hover) < 7.0
+	if _drag_point < 0 and not _turning:
 		var id := pick(_hover)
 		if id == "":
 			_box_from = _hover
@@ -373,6 +376,16 @@ func _draw_machine_grips(c: CanvasItem) -> void:
 
 
 func _drag() -> void:
+	if _turning:
+		var part := part_by_id(selection[0])
+		var at := PinballParts.position(part)
+		var by := rad_to_deg((PinballParts.turn_grip(part) - at).angle_to(_hover - at))
+		by = snappedf(float(part["angle"]) + by, 5.0 if _snap else 1.0) - float(part["angle"])
+		if roundi(by) != 0:
+			PinballParts.turn(part, roundi(by))
+			_drag_moved = Vector2.ONE
+			changed.emit(false)
+		return
 	if _drag_point >= 0:
 		var to := _snapped(_hover)
 		var point: Array = part_by_id(selection[0])["points"][_drag_point]
@@ -502,6 +515,11 @@ func _draw_selected(c: CanvasItem, part: Dictionary) -> void:
 	if PinballParts.is_line(part["type"]) and selection.size() == 1:
 		for p in part["points"]:
 			c.draw_rect(Rect2(Vector2(p[0], p[1]) - Vector2(3, 3), Vector2(6, 6)), SELECTED)
+	var grip := PinballParts.turn_grip(part)
+	if selection.size() == 1 and grip != Vector2.INF:
+		c.draw_line(PinballParts.position(part), grip, Color(SELECTED, 0.5), 1.0)
+		c.draw_circle(grip, 5.0, PinballArt.OUTLINE)
+		c.draw_circle(grip, 4.0, SELECTED)
 	# Everything in the same group.
 	if part.get("group", "") != "":
 		for other in definition["parts"]:

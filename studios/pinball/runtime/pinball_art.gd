@@ -105,7 +105,7 @@ static func is_flat(part: Dictionary) -> bool:
 
 
 ## [param state]: "lit", "flash" (1 right after a hit, fading to 0) and "swing"
-## (flippers). [param tick]: 60 a second, for animated sprites.
+## (flippers), and "angle" for a hole that has turned. [param tick]: 60 a second, for animated sprites.
 func draw_part(c: CanvasItem, part: Dictionary, state: Dictionary = IDLE, tick: int = 0) -> void:
 	var at := PinballParts.position(part)
 	var lit: bool = state["lit"]
@@ -123,7 +123,7 @@ func draw_part(c: CanvasItem, part: Dictionary, state: Dictionary = IDLE, tick: 
 		"sling": _draw_sling(c, part, color, flash)
 		"target": _draw_target(c, part, color, lit, flash)
 		"rollover": _draw_rollover(c, at, color, lit)
-		"hole": _draw_hole(c, part, at, color, flash)
+		"hole": _draw_hole(c, part, at, color, flash, state.get("angle", float(part["angle"])))
 		"post":
 			c.draw_circle(at + SHADOW_BY, part["radius"], SHADOW)
 			c.draw_circle(at, float(part["radius"]) + 1.0, OUTLINE)
@@ -269,13 +269,16 @@ func _draw_rollover(c: CanvasItem, at: Vector2, color: Color, lit: bool) -> void
 	c.draw_rect(Rect2(at - Vector2(1, 5), Vector2(2, 10)), Color("f2f4ff") if lit else Color("9aa0b8"))
 
 
-func _draw_hole(c: CanvasItem, part: Dictionary, at: Vector2, color: Color, flash: float) -> void:
+func _draw_hole(c: CanvasItem, part: Dictionary, at: Vector2, color: Color, flash: float, angle: float) -> void:
 	if flash > 0.0:
 		_glow(c, at, 14.0 + 10.0 * flash, color)
 	c.draw_circle(at, PinballParts.HOLE_RADIUS + 1.0, theme["wall"])
 	c.draw_circle(at, PinballParts.HOLE_RADIUS - 1.0, Color("05060f"))
 	c.draw_arc(at, PinballParts.HOLE_RADIUS + 3.0, 0, TAU, 24, color, 2.0)
-	var out := Vector2.from_angle(deg_to_rad(part["angle"]))
+	if part["aim"] == "random":
+		var spread := deg_to_rad(part["spread"])
+		c.draw_arc(at, 18.0, deg_to_rad(angle) - spread, deg_to_rad(angle) + spread, 24, Color(color, 0.6), 2.0)
+	var out := Vector2.from_angle(deg_to_rad(angle))
 	c.draw_colored_polygon(PackedVector2Array([at + out * 21.0, at + out * 15.0 + out.orthogonal() * 4.0, at + out * 15.0 - out.orthogonal() * 4.0]), color)
 
 

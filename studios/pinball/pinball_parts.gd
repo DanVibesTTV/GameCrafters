@@ -29,9 +29,10 @@ const COLORS := {
 
 const _SIDE := {"type": "enum", "values": ["left", "right"], "default": "left", "label": "Side"}
 const _POWER := {"type": "int", "min": 20, "max": 200, "default": 100, "step": 5, "label": "Kick (%)"}
-const _ANGLE := {"type": "int", "min": 0, "max": 359, "default": 0, "step": 5, "label": "Angle"}
+const _TURN := {"type": "int", "min": -180, "max": 180, "default": 0, "step": 5, "label": "Turned (°)"}
 
 ## Kind -> label, tip and settings (specs as in BlockLibrary, plus "label" and "step").
+## "when" names settings and the values they must have for this one to matter.
 ## "lamp": it can be lit, so rules and groups can use it.
 const TYPES := {
 	"wall": {"label": "Wall", "tip": "Click to add points. Right click or Enter finishes the wall.",
@@ -41,23 +42,30 @@ const TYPES := {
 			"width": {"type": "int", "min": 20, "max": 40, "default": 26, "label": "Width"},
 			"climb": {"type": "int", "min": 0, "max": 200, "default": 40, "step": 10, "label": "Climb"}, "color": "blue"}},
 	"flipper": {"label": "Flipper", "tip": "Moves with the left or the right flipper button.",
-		"settings": {"side": _SIDE, "length": {"type": "int", "min": 25, "max": 70, "default": 45, "label": "Length"}}},
+		"settings": {"side": _SIDE, "length": {"type": "int", "min": 25, "max": 70, "default": 45, "label": "Length"}, "angle": _TURN}},
 	"bumper": {"label": "Bumper", "tip": "Kicks the ball away.",
 		"settings": {"radius": {"type": "int", "min": 9, "max": 32, "default": 17, "label": "Size"}, "power": _POWER, "color": "red"}},
 	"sling": {"label": "Slingshot", "tip": "Kicks the ball from its long side. Usually above the flippers.",
-		"settings": {"side": _SIDE, "power": _POWER, "color": "yellow"}},
+		"settings": {"side": _SIDE, "size": {"type": "int", "min": 40, "max": 200, "default": 100, "step": 5, "label": "Size (%)"}, "angle": _TURN,
+			"power": _POWER, "color": "yellow"}},
 	"target": {"label": "Target", "tip": "Lights up when it is hit. A drop target also sinks into the table.", "lamp": true,
 		"settings": {"angle": {"type": "int", "min": 0, "max": 359, "default": 90, "step": 5, "label": "Angle"},
 			"length": {"type": "int", "min": 10, "max": 40, "default": 20, "label": "Length"},
 			"drop": {"type": "bool", "default": false, "label": "Drops when hit"}, "color": "orange"}},
 	"rollover": {"label": "Rollover", "tip": "Lights up when the ball rolls over it.", "lamp": true, "settings": {"color": "green"}},
-	"hole": {"label": "Hole", "tip": "Catches the ball, holds it, and throws it out again.",
-		"settings": {"angle": {"type": "int", "min": 0, "max": 359, "default": 90, "step": 5, "label": "Throws to"}, "power": _POWER,
+	"hole": {"label": "Hole", "tip": "Catches the ball, holds it, and throws it out again: one way, at random, or turned by a variable that your rules change.",
+		"settings": {"angle": {"type": "int", "min": 0, "max": 359, "default": 90, "step": 5, "label": "Throws to"},
+			"aim": {"type": "enum", "values": ["one_way", "random", "variable"], "default": "one_way", "label": "Direction"},
+			"spread": {"type": "int", "min": 5, "max": 180, "default": 45, "step": 5, "label": "Up to ± (°)", "when": {"aim": "random"}},
+			"variable": {"type": "string", "default": "counter", "label": "Variable", "when": {"aim": "variable"}},
+			"turn": {"type": "int", "min": -180, "max": 180, "default": 45, "step": 5, "label": "Turns per 1 (°)", "when": {"aim": "variable"}},
+			"power": _POWER,
 			"hold": {"type": "float", "min": 0.2, "max": 5.0, "default": 1.0, "step": 0.1, "label": "Holds (s)"}, "color": "purple"}},
 	"post": {"label": "Post", "tip": "A small rubber post the ball bounces off.",
 		"settings": {"radius": {"type": "int", "min": 3, "max": 12, "default": 4, "label": "Size"}}},
 	"light": {"label": "Light", "tip": "A lamp in the table. Rules turn it on and off.", "lamp": true,
-		"settings": {"shape": {"type": "enum", "values": ["round", "arrow", "star"], "default": "round", "label": "Shape"}, "angle": _ANGLE, "color": "yellow"}},
+		"settings": {"shape": {"type": "enum", "values": ["round", "arrow", "star"], "default": "round", "label": "Shape"},
+			"angle": {"type": "int", "min": 0, "max": 359, "default": 0, "step": 5, "label": "Angle", "when": {"shape": "arrow"}}, "color": "yellow"}},
 	"picture": {"label": "Picture", "tip": "A sprite from PixelStudio, painted on the table.", "settings": {}},
 }
 ## Parts that can wear a PixelStudio sprite.
@@ -71,6 +79,12 @@ static func settings(type: String) -> Dictionary:
 	for name in specs:
 		out[name] = specs[name] if name != "color" else {"type": "enum", "values": COLORS.keys(), "default": specs[name], "label": "Color"}
 	return out
+
+
+## False for a setting that does nothing with the part's other settings.
+static func matters(part: Dictionary, spec: Dictionary) -> bool:
+	var when: Dictionary = spec.get("when", {})
+	return when.keys().all(func(k): return part[k] == when[k])
 
 
 static func has_lamp(type: String) -> bool:
@@ -158,21 +172,44 @@ static func flipper_outline(part: Dictionary) -> PackedVector2Array:
 
 ## [param swing]: 0 at rest, 1 all the way up.
 static func flipper_angle(part: Dictionary, swing: float) -> float:
-	return deg_to_rad(lerpf(FLIPPER_REST, FLIPPER_UP, swing)) * side(part)
+	return deg_to_rad(lerpf(FLIPPER_REST, FLIPPER_UP, swing) * side(part) + float(part["angle"]))
 
 
 static func sling_points(part: Dictionary) -> PackedVector2Array:
 	var out := PackedVector2Array()
+	var turn := deg_to_rad(part["angle"])
 	for p: Vector2 in SLING:
-		out.append(position(part) + p * Vector2(side(part), 1))
+		out.append(position(part) + (p * Vector2(side(part), 1) * float(part["size"]) / 100.0).rotated(turn))
 	return out
 
 
 ## Out of the slingshot's kicking side.
 static func sling_out(part: Dictionary) -> Vector2:
 	var p := sling_points(part)
-	var out := (p[2] - p[0]).normalized().orthogonal()
-	return out if out.y < 0.0 else -out
+	return (p[2] - p[0]).normalized().orthogonal() * side(part)
+
+
+## Where the grip that turns a part with the mouse is, or INF if it has none.
+static func turn_grip(part: Dictionary) -> Vector2:
+	match part["type"]:
+		"flipper":
+			return position(part) + Vector2((float(part["length"]) + 14.0) * side(part), 0).rotated(flipper_angle(part, 0.0))
+		"sling":
+			return position(part) + sling_out(part) * (20.0 + 14.0 * float(part["size"]) / 100.0)
+		"target":
+			return position(part) + Vector2.from_angle(deg_to_rad(part["angle"])) * (float(part["length"]) / 2.0 + 14.0)
+		"hole":
+			return position(part) + Vector2.from_angle(deg_to_rad(part["angle"])) * 32.0
+		"light":
+			if part["shape"] == "arrow":
+				return position(part) + Vector2.from_angle(deg_to_rad(part["angle"])) * 26.0
+	return Vector2.INF
+
+
+## Turns a part by [param degrees], within what its angle setting allows.
+static func turn(part: Dictionary, degrees: int) -> void:
+	var low: int = settings(part["type"])["angle"]["min"]
+	part["angle"] = wrapi(int(part["angle"]) + degrees, low, low + 360)
 
 
 static func target_outline(part: Dictionary) -> PackedVector2Array:

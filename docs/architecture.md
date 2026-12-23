@@ -222,7 +222,7 @@ The rule showcase (`showcase/`) hosts the same `ShooterRuntime`, but steps it it
 
 These come later on the roadmap: pinball and board-game studios, more package assets (a thumbnail), the asset browser, multiple block sets per arcade genre (beat 'em ups), and standalone per-genre export templates. Café integration comes later too.
 
-## Pinball (genre `pinball.table`, format 2)
+## Pinball (genre `pinball.table`, format 3)
 
 Pinball has its own studio and its own format versions. It shares the lifecycle, rules, packages, sprites, songs and sounds with the arcade games. The rule rows and the sound panel come from the arcade editor.
 
@@ -233,6 +233,7 @@ A table is 320 × 560 pixels, with a 40-pixel score display above it. `definitio
 - **Gate:** the launcher lane ends in a one-way gate on a collision layer of its own. A ball only collides with it once it has passed it, so balls can leave the lane but never fall back in.
 - **Shell and plunger (format 2):** `table.shell` is a line through points, open at the bottom, with rounded corners. `table.plunger` says where a ball waits and where its lane ends. `PinballCabinet` works out the rest: a shell close beside the lane is its outer wall, and a plunger anywhere else gets a lane with walls of its own. The upgrade from format 1 adds the shell and plunger that every table had.
 - **Ramps (format 2):** every ramp has a collision layer of its own, for its rails and the balls on it, so those pass over the table and over other ramps. That is why a table can have at most 12. A ball changes to the ramp's layer when it crosses the mouth, and back when it drops off the end. If something is in the way there, it stays in the air until it has room. The first 60 pixels climb: they pull the ball back, so a slow ball rolls out again, and they stand on the table as an obstacle.
+- **Directions (format 3):** flippers and slingshots have an `angle` added to their normal position. A hole's `aim` is `one_way`, `random` (up to `spread` degrees to either side) or `variable`: then it throws to `angle` plus the rule variable times `turn`, so a rule that adds 1 turns it one step. `PinballParts.TYPES` says with `when` which settings only matter together with others.
 - **Drawing:** `PinballView` only reads the sim and its events. The editor draws parts with the same `PinballArt`, so a table looks the same while it is built.
 - **Stuck balls:** a ball that has hardly moved for three seconds gets a push.
 - **Starlight** is the benchmark table. It is made only of parts and rules that the editor offers. `tools/pinball_bot.gd` plays it by itself and reports scores, game length and which parts were hit.

@@ -57,7 +57,7 @@ static func play(runtime: PinballRuntime, number: int) -> Dictionary:
 		if part["type"] != "flipper":
 			continue
 		for ball in sim.balls:
-			var d: Vector2 = (ball.body.position - PinballParts.position(part)) * Vector2(PinballParts.side(part), 1)
+			var d: Vector2 = (ball.body.position - PinballParts.position(part)).rotated(-deg_to_rad(part["angle"])) * Vector2(PinballParts.side(part), 1)
 			# Misses one in eight.
 			if d.x > 12.0 and d.x < 50.0 and d.y > -14.0 and d.y < 28.0 and (sim.tick / 120 + number) % 8 != 0:
 				out[part["side"]] = true
