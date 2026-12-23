@@ -14,7 +14,7 @@ const VIEWS := ["Tracker", "Piano roll"]
 ## The short list of keys for each view.
 const KEYS := [
 	"Z–M, Q–P: notes · 1: note off\n0–F: instrument / effect digits\nEffects: 0xy arp · 1xx/2xx slide\n4xy vibrato · Cxx volume (40 = full)\nDel: clear · Ctrl+Up/Down: octave\nSpace: play / stop · click header: mute\nMore under Help at the top",
-	"Click: draw a note · drag: move it\nDrag its right end: length\nRight click or Del: delete it\nZ–M, Q–P: type notes · Left/Right: move\nUp/Down: pitch · Wheel: scroll\nSpace: play / stop · M: mute\nMore under Help at the top",
+	"Click: draw a note · drag: move it\nDrag its right end: length\nRight click or Del: delete\nShift+click or Shift+drag: select several\nCtrl+C, X, V: copy, cut, paste\nArrows: move, pitch · Z–M, Q–P: type\nSpace: play / stop · M: mute\nMore under Help at the top",
 ]
 ## The lengths a pattern can be switched to, in rows: 2 bars and 4 bars.
 const PATTERN_LENGTHS := [2 * SongFormat.ROWS_PER_BAR, 4 * SongFormat.ROWS_PER_BAR]

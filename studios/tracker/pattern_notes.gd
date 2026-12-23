@@ -145,17 +145,48 @@ func move(row: int, to_row: int, to_note: int) -> void:
 	if to_row == row:
 		cells[row][channel][0] = to_note
 		return
+	var n := copy(row)
+	remove(row)
+	paste(n, to_row, to_note)
+
+
+## Moves several notes together, so they do not cut each other on the way.
+## [param rows]: where they start, from first to last.
+func move_all(rows: Array, by_rows: int, by_notes: int) -> void:
+	if by_rows == 0:
+		for r in rows:
+			cells[r][channel][0] += by_notes
+		return
+	var copies := rows.map(copy)
+	remove_all(rows)
+	for i in rows.size():
+		paste(copies[i], rows[i] + by_rows, copies[i]["note"] + by_notes)
+
+
+## Takes out several notes, from first to last in [param rows].
+func remove_all(rows: Array) -> void:
+	for i in range(rows.size() - 1, -1, -1):
+		remove(rows[i])
+
+
+## The note that starts at a row, with its length and effects, for [method paste].
+func copy(row: int) -> Dictionary:
 	var n := _read(row)
 	var effects := []
 	for r in range(row, n["heard_end"]):
 		effects.append([cells[r][channel][2], cells[r][channel][3]])
-	remove(row)
-	place(to_row, to_note, n["inst"], 0 if rings_out(n["inst"]) and not n["stop"] else n["end"] - row)
-	var end: int = _read(to_row)["end"]
+	return {"note": n["note"], "inst": n["inst"], "effects": effects, "heard": n["heard_end"] - row,
+		"length": 0 if rings_out(n["inst"]) and not n["stop"] else n["end"] - row}
+
+
+func paste(copied: Dictionary, row: int, note: int) -> void:
+	place(row, note, copied["inst"], copied["length"])
+	var end: int = _read(row)["end"]
+	var effects: Array = copied["effects"]
 	for i in effects.size():
-		if to_row + i < end:
-			cells[to_row + i][channel][2] = effects[i][0]
-			cells[to_row + i][channel][3] = effects[i][1]
+		if row + i < end:
+			cells[row + i][channel][2] = effects[i][0]
+			cells[row + i][channel][3] = effects[i][1]
 
 
 ## Makes the note that starts at a row end before [param end]. At the next note or

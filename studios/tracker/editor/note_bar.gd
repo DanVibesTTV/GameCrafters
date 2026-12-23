@@ -1,7 +1,7 @@
 class_name NoteBar
 extends VBoxContainer
-## The settings below the piano roll: the instrument of the note under the cursor,
-## and the effect on it or on the rows picked in the effect strip.
+## The settings below the piano roll: the instrument of the selected notes,
+## and the effect on them or on the rows picked in the effect strip.
 
 ## Every effect: its name, what a fresh one starts with, and [label, factor,
 ## highest value] for each number in its value.
@@ -69,9 +69,12 @@ func _init(roll: PianoRoll) -> void:
 func refresh() -> void:
 	if not is_visible_in_tree() or _grid.song.is_empty():
 		return
-	var n := _roll.selected()
+	var keys := _roll.targets()
+	var n := _roll.notes(keys[0].x).at(keys[0].y) if not keys.is_empty() else {}
 	var rows := _roll.effect_rows()
-	if _grid.cursor_field == 2:
+	if keys.size() > 1:
+		_what.text = "%d notes" % keys.size()
+	elif _grid.cursor_field == 2:
 		_what.text = "Row %02X" % rows.x if rows.x == rows.y else "Rows %02X to %02X" % [rows.x, rows.y]
 	elif n.is_empty():
 		_what.text = "Click in the roll to draw a note"
@@ -84,7 +87,7 @@ func refresh() -> void:
 		_instrument.add_item("%s  %s" % [SongFormat.hex2(i), instruments[i].get("name", "")])
 	_instrument.disabled = n.is_empty()
 	_instrument.select(-1 if n.is_empty() else int(n["inst"]))
-	var found := _effect_at(rows)
+	var found := _first_effect()
 	_effect.select(EFFECTS.keys().find(found[0]) + 1)
 	var numbers: Array = EFFECTS[found[0]][2] if found[0] != "" else []
 	for i in _numbers.size():
@@ -99,12 +102,13 @@ func refresh() -> void:
 	_meaning.tooltip_text = _meaning.text
 
 
-## The first effect on these rows, as [effect, param].
-func _effect_at(rows: Vector2i) -> Array:
-	for r in range(rows.x, rows.y + 1):
-		var cell: Array = _grid.cells()[r][_grid.cursor_ch]
-		if cell[2] != "":
-			return [cell[2], cell[3]]
+## The first effect on the selected rows, as [effect, param].
+func _first_effect() -> Array:
+	for span in _roll.effect_spans():
+		for r in range(span[1], span[2] + 1):
+			var cell: Array = _grid.cells()[r][span[0]]
+			if cell[2] != "":
+				return [cell[2], cell[3]]
 	return ["", 0]
 
 
@@ -113,24 +117,27 @@ static func _number(param: int, number: Array) -> int:
 
 
 func _set_instrument(index: int) -> void:
-	var n := _roll.selected()
-	if n.is_empty():
+	var keys := _roll.targets()
+	if keys.is_empty():
 		return
-	_grid.edit(func(): _grid.cells()[n["row"]][_grid.cursor_ch][1] = index)
+	_grid.edit(func():
+		for key in keys:
+			_grid.cells()[key.y][key.x][1] = index)
 	_roll.instrument_picked.emit(index)
-	_grid.note_entered.emit(_grid.cursor_ch, n["note"], index)
+	_grid.note_entered.emit(keys[0].x, _grid.cells()[keys[0].y][keys[0].x][0], index)
 
 
 func _set_effect(index: int) -> void:
-	var rows := _roll.effect_rows()
+	var spans := _roll.effect_spans()
 	var effect: String = EFFECTS.keys()[index - 1] if index > 0 else ""
-	_grid.edit(func(): _roll.notes().set_effect(rows.x, rows.y, effect, EFFECTS[effect][1] if effect != "" else 0))
+	_grid.edit(func():
+		for span in spans:
+			_roll.notes(span[0]).set_effect(span[1], span[2], effect, EFFECTS[effect][1] if effect != "" else 0))
 
 
 ## Gives every picked row with this effect the sliders' value.
 func _set_param() -> void:
-	var rows := _roll.effect_rows()
-	var effect: String = _effect_at(rows)[0]
+	var effect: String = _first_effect()[0]
 	if effect == "":
 		return
 	var param := 0
@@ -140,10 +147,11 @@ func _set_param() -> void:
 	if not _sliding or not _slid:
 		_grid.about_to_edit.emit()
 	_slid = true
-	for r in range(rows.x, rows.y + 1):
-		var cell: Array = _grid.cells()[r][_grid.cursor_ch]
-		if cell[2] == effect:
-			cell[3] = param
+	for span in _roll.effect_spans():
+		for r in range(span[1], span[2] + 1):
+			var cell: Array = _grid.cells()[r][span[0]]
+			if cell[2] == effect:
+				cell[3] = param
 	_grid.edited.emit()
 	_grid.refresh()
 
