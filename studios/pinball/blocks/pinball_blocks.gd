@@ -9,6 +9,7 @@ const EVENT_SLING := "sling_hit"
 const EVENT_TARGET := "target_hit"
 const EVENT_ROLLOVER := "rollover"
 const EVENT_HOLE := "hole_entered"
+const EVENT_RAMP := "ramp_made"
 const EVENT_GROUP := "group_complete"
 const EVENT_BALL_LOST := "ball_lost"
 const EVENT_EVERY_SECOND := "every_second"
@@ -21,13 +22,13 @@ const VALUE_LABELS := {
 const SOUND_MOMENTS := {
 	"flipper": "Flipper moves", "launched": "Ball is launched", "bumper_hit": "Bumper hit", "sling_hit": "Slingshot hit",
 	"target_hit": "Target hit", "rollover": "Rollover", "hole_entered": "Ball falls in a hole", "hole_left": "Hole throws the ball out",
-	"group_complete": "Group complete", "ball_saved": "Ball saved", "extra_ball": "Extra ball", "ball_lost": "Ball lost",
+	"ramp_made": "Ramp made", "group_complete": "Group complete", "ball_saved": "Ball saved", "extra_ball": "Extra ball", "ball_lost": "Ball lost",
 	"win": "Game won", "lose": "Game over",
 }
 const DEFAULT_SOUNDS := {
 	"flipper": "builtin-flipper", "launched": "builtin-plunger", "bumper_hit": "builtin-pop-bumper", "sling_hit": "builtin-slingshot",
 	"target_hit": "builtin-hit", "rollover": "builtin-chime", "hole_entered": "builtin-shield-down", "hole_left": "builtin-laser",
-	"group_complete": "builtin-power-up", "ball_saved": "builtin-heal", "extra_ball": "builtin-coin", "ball_lost": "builtin-ball-lost",
+	"ramp_made": "builtin-coin", "group_complete": "builtin-power-up", "ball_saved": "builtin-heal", "extra_ball": "builtin-coin", "ball_lost": "builtin-ball-lost",
 	"win": "builtin-level-won", "lose": "builtin-game-over",
 }
 
@@ -50,6 +51,7 @@ static func library() -> BlockLibrary:
 	lib.add_event(EVENT_TARGET, "Target is hit", part)
 	lib.add_event(EVENT_ROLLOVER, "Ball rolls over a rollover", part)
 	lib.add_event(EVENT_HOLE, "Ball falls in a hole", part)
+	lib.add_event(EVENT_RAMP, "Ball makes a ramp", part)
 	lib.add_event(EVENT_GROUP, "All of a group is lit", ["group"])
 	lib.add_event(EVENT_BALL_LAUNCHED, "Ball is launched")
 	lib.add_event(EVENT_BALL_LOST, "Ball is lost")

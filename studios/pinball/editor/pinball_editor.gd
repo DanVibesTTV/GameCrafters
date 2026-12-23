@@ -9,6 +9,7 @@ const UNDO_PAUSE_MS := 600
 ## Tool id -> [label, kind of part, settings].
 const TOOLS := {
 	"wall": ["Wall", "wall", {}],
+	"ramp": ["Ramp", "ramp", {}],
 	"post": ["Post", "post", {}],
 	"flipper_left": ["Flipper left", "flipper", {"side": "left"}],
 	"flipper_right": ["Flipper right", "flipper", {"side": "right"}],
@@ -23,6 +24,7 @@ const TOOLS := {
 	"picture": ["Picture", "picture", {}],
 }
 const HINT := "Click: place, select, drag\nShift+click or drag a box: select several\nArrow keys: move by one pixel\nAlt while dragging: no grid\nRight click: erase\nCtrl+D: duplicate, Ctrl+Z: undo"
+const MACHINE_TIP := "Drag the points of the shell, the plunger, or the round grip where its lane ends. Click the shell's line for a new point, right click removes one."
 const DIM := Color(1, 1, 1, 0.5)
 
 var store := DesignStore.new("pinball", PinballFormat.prepare, _can_edit)
@@ -36,6 +38,9 @@ var _part_panel: PartPanel
 var _title_edit: LineEdit
 var _theme_pick: OptionButton
 var _spins := {}
+var _shell_pick: OptionButton
+var _shell_color_pick: OptionButton
+var _plunger_pick: OptionButton
 var _music_panel: MusicPanel
 var _sound_panel: SoundPanel
 var _rules_box: VBoxContainer
@@ -108,6 +113,7 @@ func _refresh_all() -> void:
 	_spins["balls"].set_value_no_signal(def["balls"])
 	_spins["ball_save"].set_value_no_signal(def["ball_save"])
 	_spins["gravity"].set_value_no_signal(def["table"]["gravity"])
+	_refresh_machine()
 	_music_panel.set_document(store.document)
 	_sound_panel.set_document(store.document)
 	_part_panel.show_parts(store.document, _canvas.selected_parts())
@@ -194,8 +200,45 @@ func _pick_tool(id: String) -> void:
 	_tool_buttons[id].button_pressed = true
 	_canvas.tool_settings = TOOLS[id][2] if TOOLS.has(id) else {}
 	_canvas.tool = TOOLS[id][1] if TOOLS.has(id) else id
+	if id == "machine":
+		_canvas.select([])
+		_set_status(MACHINE_TIP)
 	if TOOLS.has(id):
-		_set_status(PinballParts.TYPES[TOOLS[id][1]]["tip"] + (" Esc goes back to Select." if id != "wall" else ""))
+		_set_status(PinballParts.TYPES[TOOLS[id][1]]["tip"] + ("" if PinballParts.is_line(TOOLS[id][1]) else " Esc goes back to Select."))
+
+
+func _refresh_machine() -> void:
+	var table: Dictionary = _definition()["table"]
+	# The last item of both lists is "Custom".
+	var shell := PinballCabinet.SHELLS.keys().find(PinballCabinet.preset_of(table["shell"], PinballCabinet.SHELLS))
+	_shell_pick.select(shell if shell >= 0 else _shell_pick.item_count - 1)
+	var plunger := PinballCabinet.PLUNGERS.keys().find(PinballCabinet.preset_of(table["plunger"], PinballCabinet.PLUNGERS))
+	_plunger_pick.select(plunger if plunger >= 0 else _plunger_pick.item_count - 1)
+	_shell_color_pick.select(PinballParts.COLORS.keys().find(table["shell"]["color"]) + 1)
+	_spins["round"].set_value_no_signal(table["shell"]["round"])
+
+
+func _use_shell(id: String) -> void:
+	_definition()["table"]["shell"].merge(PinballCabinet.preset(PinballCabinet.SHELLS, id), true)
+	PinballCabinet.fit_lane(_definition()["table"])
+	_on_changed()
+	_refresh_machine()
+
+
+## Moves the plunger to a side. The table between the shell and the lane moves
+## over by as much, so everything on it still fits.
+func _use_plunger(id: String) -> void:
+	var def := _definition()
+	var before := PinballCabinet.new(def["table"]).center_x
+	def["table"]["plunger"] = PinballCabinet.preset(PinballCabinet.PLUNGERS, id)
+	PinballCabinet.fit_lane(def["table"])
+	var by := PinballCabinet.new(def["table"]).center_x - before
+	for part in def["parts"]:
+		PinballParts.move(part, Vector2(by, 0))
+	_on_changed()
+	_refresh_machine()
+	if by != 0.0:
+		_set_status("The plunger moved, and the parts moved over with the table.")
 
 
 func _on_part_changed(reshape: bool) -> void:
@@ -213,7 +256,7 @@ func _rebuild_rules() -> void:
 	var def := _definition()
 	var named := func(p): return {"id": p["id"], "label": p["name"]}
 	var choices := {
-		"part": def["parts"].filter(func(p): return p["type"] in ["bumper", "sling", "target", "rollover", "hole"]).map(named),
+		"part": def["parts"].filter(func(p): return p["type"] in ["bumper", "sling", "target", "rollover", "hole", "ramp"]).map(named),
 		"lamp": def["parts"].filter(func(p): return PinballParts.has_lamp(p["type"])).map(named),
 		"group": def["groups"].map(named),
 	}
@@ -336,7 +379,7 @@ func _restart_playtest() -> void:
 
 func _on_game_event(event: GameEvent) -> void:
 	match event.type:
-		&"flipper", &"hole_left", &"sound", &"music":
+		&"flipper", &"ramp_entered", &"hole_left", &"sound", &"music":
 			return
 		&"game_over":
 			_log("GAME OVER with %s points" % PinballView.commas(event.data["score"]))
@@ -456,6 +499,7 @@ func _on_table_changed(done: bool) -> void:
 		_on_changed()
 		_rebuild_rules()
 		_part_panel.show_parts(store.document, _canvas.selected_parts())
+		_refresh_machine()
 	else:
 		_canvas.queue_redraw()
 
@@ -495,9 +539,9 @@ func _build_left_panel() -> Control:
 	grid.columns = 2
 	panel.add_child(grid)
 	var group := ButtonGroup.new()
-	for id: String in ["select", "erase"] + TOOLS.keys():
-		var b := _button(TOOLS[id][0] if TOOLS.has(id) else {"select": "Select / move", "erase": "Erase"}[id], _pick_tool.bind(id),
-			PinballParts.TYPES[TOOLS[id][1]]["tip"] if TOOLS.has(id) else "")
+	for id: String in ["select", "erase", "machine"] + TOOLS.keys():
+		var b := _button(TOOLS[id][0] if TOOLS.has(id) else {"select": "Select / move", "erase": "Erase", "machine": "Shell, plunger"}[id], _pick_tool.bind(id),
+			PinballParts.TYPES[TOOLS[id][1]]["tip"] if TOOLS.has(id) else (MACHINE_TIP if id == "machine" else ""))
 		b.toggle_mode = true
 		b.button_group = group
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -526,6 +570,19 @@ func _build_left_panel() -> Control:
 		_definition()["table"]["theme"] = PinballArt.THEMES.keys()[i]
 		_on_changed())
 	_labelled(panel, "Colors", _theme_pick)
+	_shell_pick = _presets(panel, "Shell", PinballCabinet.SHELLS, _use_shell, "The outline of the machine. To make your own, use the tool \"Shell, plunger\".")
+	_spin(panel, "round", "Shell corners", 0, PinballCabinet.MAX_ROUND, 4, "How round the shell's corners are. 0 makes them sharp.", func(v):
+		_definition()["table"]["shell"]["round"] = v
+		_refresh_machine.call_deferred())
+	_shell_color_pick = OptionButton.new()
+	_shell_color_pick.focus_mode = Control.FOCUS_NONE
+	for label in ["Like the table"] + PinballParts.COLORS.keys().map(func(k): return String(k).capitalize()):
+		_shell_color_pick.add_item(label)
+	_shell_color_pick.item_selected.connect(func(i):
+		_definition()["table"]["shell"]["color"] = (["theme"] + PinballParts.COLORS.keys())[i]
+		_on_changed())
+	_labelled(panel, "Shell color", _shell_color_pick)
+	_plunger_pick = _presets(panel, "Plunger", PinballCabinet.PLUNGERS, _use_plunger, "Where the ball is launched. To put it anywhere else, use the tool \"Shell, plunger\".")
 	_spin(panel, "balls", "Balls per game", 1, 9, 1, "", func(v): _definition()["balls"] = v)
 	_spin(panel, "ball_save", "Ball save (s)", 0, 60, 1, "A ball lost this soon after a launch comes back. 0 turns it off.", func(v): _definition()["ball_save"] = v)
 	_spin(panel, "gravity", "Slope (%)", 50, 200, 5, "How steep the table is. A steeper table plays faster.", func(v): _definition()["table"]["gravity"] = v)
@@ -660,6 +717,20 @@ func _labelled(panel: Control, text: String, control: Control) -> void:
 	row.add_child(l)
 	row.add_child(control)
 	panel.add_child(row)
+
+
+## A list of presets, with "Custom" at its end for settings made by hand.
+func _presets(panel: Control, text: String, presets: Dictionary, apply: Callable, tip: String) -> OptionButton:
+	var pick := OptionButton.new()
+	pick.focus_mode = Control.FOCUS_NONE
+	pick.tooltip_text = tip
+	for p in presets.values():
+		pick.add_item(p["label"])
+	pick.add_item("Custom")
+	pick.set_item_disabled(presets.size(), true)
+	pick.item_selected.connect(func(i): apply.call(presets.keys()[i]))
+	_labelled(panel, text, pick)
+	return pick
 
 
 func _spin(panel: Control, key: String, text: String, lo: float, hi: float, step: float, tip: String, apply: Callable) -> void:

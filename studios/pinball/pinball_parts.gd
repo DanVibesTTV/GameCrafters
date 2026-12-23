@@ -7,22 +7,10 @@ extends RefCounted
 ## Lengths are pixels of the table (one is about 1.7 mm of a real table), x goes
 ## right and y goes down. Angles are whole degrees, clockwise, 0 pointing right.
 
-## The playfield. The cabinet around it (side walls, arch, launcher lane) is part
-## of every table, so a ball can always be launched and lost.
+## The playfield. [PinballCabinet] is the machine around it.
 const SIZE := Vector2(320, 560)
 const BALL_RADIUS := 8.0
 const WALL := 5.0
-const LANE_X := 290.0
-const LANE_TOP := 165.0
-## The one-way gate over the lane, from the lane's wall up to the arch. Balls
-## pass it from below; from above they roll off it onto the playfield.
-const GATE := [Vector2(LANE_X, LANE_TOP), Vector2(315, 140)]
-const LAUNCH := Vector2(303, 520)
-const PLUNGER_Y := 530.0
-## The middle between the left wall and the launcher lane.
-const CENTER_X := 147.0
-const ARCH_CENTER := Vector2(160, 160)
-const ARCH_RADIUS := 156.0
 
 const FLIPPER_REST := 30.0
 const FLIPPER_UP := -25.0
@@ -48,6 +36,10 @@ const _ANGLE := {"type": "int", "min": 0, "max": 359, "default": 0, "step": 5, "
 const TYPES := {
 	"wall": {"label": "Wall", "tip": "Click to add points. Right click or Enter finishes the wall.",
 		"settings": {"curve": {"type": "bool", "default": false, "label": "Curved"}}},
+	"ramp": {"label": "Ramp", "tip": "Click where the ball rolls in, then along its way. Right click or Enter ends it, and the ball drops off there.",
+		"settings": {"curve": {"type": "bool", "default": true, "label": "Curved"},
+			"width": {"type": "int", "min": 20, "max": 40, "default": 26, "label": "Width"},
+			"climb": {"type": "int", "min": 0, "max": 200, "default": 40, "step": 10, "label": "Climb"}, "color": "blue"}},
 	"flipper": {"label": "Flipper", "tip": "Moves with the left or the right flipper button.",
 		"settings": {"side": _SIDE, "length": {"type": "int", "min": 25, "max": 70, "default": 45, "label": "Length"}}},
 	"bumper": {"label": "Bumper", "tip": "Kicks the ball away.",
@@ -93,19 +85,33 @@ static func make(type: String, id: String, name: String, at: Vector2) -> Diction
 	return part
 
 
+## Walls and ramps are lines through points. Everything else stands in one place.
+static func is_line(type: String) -> bool:
+	return type in ["wall", "ramp"]
+
+
+## A wall or a ramp through [param points].
+static func make_line(type: String, id: String, name: String, points: Array) -> Dictionary:
+	var part := make(type, id, name, Vector2.ZERO)
+	part.erase("x")
+	part.erase("y")
+	part["points"] = points.map(func(p): return [roundi(p.x), roundi(p.y)])
+	return part
+
+
 static func make_wall(id: String, name: String, points: Array, curve := false) -> Dictionary:
 	return {"id": id, "type": "wall", "name": name, "curve": curve,
 		"points": points.map(func(p): return [roundi(p.x), roundi(p.y)])}
 
 
 static func position(part: Dictionary) -> Vector2:
-	if part["type"] == "wall":
+	if is_line(part["type"]):
 		return bounds(part).get_center()
 	return Vector2(part["x"], part["y"])
 
 
 static func move(part: Dictionary, by: Vector2) -> void:
-	if part["type"] == "wall":
+	if is_line(part["type"]):
 		for p in part["points"]:
 			p[0] = int(p[0]) + roundi(by.x)
 			p[1] = int(p[1]) + roundi(by.y)
@@ -121,7 +127,7 @@ static func side(part: Dictionary) -> float:
 
 # --- Shapes --------------------------------------------------------------------------
 
-## The line a wall follows. A curved wall runs smoothly through its points.
+## The line a wall or a ramp follows. A curved one runs smoothly through its points.
 static func wall_line(part: Dictionary) -> PackedVector2Array:
 	var points := PackedVector2Array()
 	for p in part["points"]:
@@ -136,15 +142,6 @@ static func wall_line(part: Dictionary) -> PackedVector2Array:
 		for s in range(1, steps + 1):
 			line.append(points[i].cubic_interpolate(points[i + 1], before, after, float(s) / steps))
 	return line
-
-
-## The cabinet's own walls, one line each.
-static func cabinet() -> Array[PackedVector2Array]:
-	var frame := PackedVector2Array([Vector2(ARCH_CENTER.x - ARCH_RADIUS, SIZE.y + 30)])
-	for i in 33:
-		frame.append(ARCH_CENTER + Vector2.from_angle(PI + PI * i / 32.0) * ARCH_RADIUS)
-	frame.append(Vector2(ARCH_CENTER.x + ARCH_RADIUS, SIZE.y + 30))
-	return [frame, PackedVector2Array([Vector2(LANE_X, LANE_TOP), Vector2(LANE_X, SIZE.y + 30)])]
 
 
 ## A flipper around its pivot, not turned yet.
@@ -189,10 +186,12 @@ static func target_outline(part: Dictionary) -> PackedVector2Array:
 static func distance(part: Dictionary, at: Vector2) -> float:
 	match part["type"]:
 		"wall":
-			return maxf(0.0, _to_line(wall_line(part), at) - WALL / 2.0)
+			return maxf(0.0, to_line(wall_line(part), at) - WALL / 2.0)
+		"ramp":
+			return maxf(0.0, to_line(wall_line(part), at) - float(part["width"]) / 2.0 - WALL)
 		"flipper":
 			var tip := position(part) + Vector2(float(part["length"]) * side(part), 0).rotated(flipper_angle(part, 0.0))
-			return maxf(0.0, _to_line(PackedVector2Array([position(part), tip]), at) - FLIPPER_BASE)
+			return maxf(0.0, to_line(PackedVector2Array([position(part), tip]), at) - FLIPPER_BASE)
 		"sling":
 			return _to_outline(sling_points(part), at)
 		"target":
@@ -212,7 +211,7 @@ static func radius(part: Dictionary) -> float:
 static func bounds(part: Dictionary) -> Rect2:
 	var points := PackedVector2Array()
 	match part["type"]:
-		"wall": points = wall_line(part)
+		"wall", "ramp": points = wall_line(part)
 		"sling": points = sling_points(part)
 		"target": points = target_outline(part)
 		"flipper":
@@ -222,10 +221,13 @@ static func bounds(part: Dictionary) -> Rect2:
 	var box := Rect2(points[0], Vector2.ZERO)
 	for p in points:
 		box = box.expand(p)
-	return box.grow(WALL / 2.0) if part["type"] == "wall" else box
+	match part["type"]:
+		"wall": return box.grow(WALL / 2.0)
+		"ramp": return box.grow(float(part["width"]) / 2.0 + WALL)
+	return box
 
 
-static func _to_line(line: PackedVector2Array, at: Vector2) -> float:
+static func to_line(line: PackedVector2Array, at: Vector2) -> float:
 	var best := INF
 	for i in line.size() - 1:
 		best = minf(best, at.distance_to(Geometry2D.get_closest_point_to_segment(at, line[i], line[i + 1])))
@@ -236,4 +238,4 @@ static func _to_outline(points: PackedVector2Array, at: Vector2) -> float:
 	if Geometry2D.is_point_in_polygon(at, points):
 		return 0.0
 	points.append(points[0])
-	return _to_line(points, at)
+	return to_line(points, at)

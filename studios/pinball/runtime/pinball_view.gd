@@ -41,11 +41,13 @@ func setup(definition: Dictionary, assets: Dictionary) -> void:
 		_draw_parts(c, func(p): return p["type"] == "picture"), false)
 	_add_layer(func(c): _draw_parts(c, func(p): return PinballArt.is_flat(p) and p["type"] != "picture"), true)
 	_add_layer(func(c):
-		for ball in sim.balls:
+		for ball in sim.balls.filter(_is_down):
 			PinballArt.draw_ball_shadow(c, ball.body.position), true)
 	_add_layer(func(c):
 		_draw_parts(c, func(p): return p["type"] in ["wall", "post"])
 		art.draw_cabinet(c), false)
+	_add_layer(_draw_middle, true)
+	_add_layer(func(c): _draw_parts(c, func(p): return p["type"] == "ramp"), false)
 	_add_layer(_draw_top, true)
 
 
@@ -95,14 +97,32 @@ func _state(i: int) -> Dictionary:
 		"flash": clampf(1.0 - (_time - _hit_at[i]) / FLASH_TIME, 0.0, 1.0) if _hit_at.has(i) else 0.0}
 
 
-func _draw_top(c: CanvasItem) -> void:
+static func _is_down(ball: PinballSim.Ball) -> bool:
+	return ball.ramp < 0 and not ball.flying
+
+
+func _draw_middle(c: CanvasItem) -> void:
 	art.draw_plunger(c, sim.charge)
-	art.draw_gate(c, sim.balls.any(func(b): return b.in_lane and b.body.position.y < PinballParts.LANE_TOP + 20.0))
+	art.draw_gate(c, sim.balls.any(func(b): return b.in_lane and b.body.position.y < art.cabinet.lane_top + 20.0))
 	for ball in sim.balls:
-		if ball.hole < 0:
+		if ball.hole < 0 and _is_down(ball):
 			art.draw_ball(c, ball.body.position.round())
 	_draw_parts(c, func(p): return not PinballArt.is_flat(p) and not PinballArt.is_fixed(p))
+
+
+## What is above the ramps: their balls, and the display.
+func _draw_top(c: CanvasItem) -> void:
+	# A ramp only changes while it flashes, so only then it is drawn again.
+	_draw_parts(c, func(p): return p["type"] == "ramp" and _flashes(p))
+	for ball in sim.balls:
+		if not _is_down(ball):
+			PinballArt.draw_ball_shadow(c, ball.body.position)
+			art.draw_ball(c, ball.body.position.round())
 	_draw_display(c)
+
+
+func _flashes(part: Dictionary) -> bool:
+	return _hit_at.keys().any(func(i): return is_same(_definition["parts"][i], part) and _time - _hit_at[i] < FLASH_TIME)
 
 
 ## The score in amber dots, as on machines of the nineties.
