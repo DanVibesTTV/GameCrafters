@@ -17,6 +17,8 @@ signal note_entered(channel: int, note: int, instrument: int)
 signal play_toggled
 signal mute_toggled(channel: int)
 signal cursor_moved
+## The song, cursor or play position may look different now (the piano roll shows them too).
+signal view_changed
 
 const FONT_SIZE := 14
 const CHAR_W := 9.0
@@ -75,7 +77,13 @@ func set_song(p_song: Dictionary) -> void:
 	cursor_row = clampi(cursor_row, 0, rows() - 1)
 	cursor_ch = clampi(cursor_ch, 0, channels() - 1)
 	muted.resize(channels())
+	refresh()
+
+
+## Redraws the pattern, in whichever view is open.
+func refresh() -> void:
 	queue_redraw()
+	view_changed.emit()
 
 
 func rows() -> int:
@@ -328,11 +336,16 @@ func _clear_field() -> void:
 	_advance()
 
 
-func _set_cell(change: Callable) -> void:
+## Changes the song as one undo step.
+func edit(change: Callable) -> void:
 	about_to_edit.emit()
-	change.call(cells()[cursor_row][cursor_ch])
+	change.call()
 	edited.emit()
-	queue_redraw()
+	refresh()
+
+
+func _set_cell(change: Callable) -> void:
+	edit(func(): change.call(cells()[cursor_row][cursor_ch]))
 
 
 func _advance() -> void:
@@ -344,4 +357,4 @@ func _move_to(r: int, c: int, field: int) -> void:
 	cursor_ch = clampi(c, 0, channels() - 1)
 	cursor_field = clampi(field, 0, 2)
 	cursor_moved.emit()
-	queue_redraw()
+	refresh()

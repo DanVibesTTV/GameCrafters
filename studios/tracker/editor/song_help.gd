@@ -73,6 +73,22 @@ func _init(get_song: Callable) -> void:
 		]),
 		"[b]Sections[/b] (right side)\nA section is a list of patterns that play in order, for example 00 01 00 02. \"Then\" says what comes next: loop it, go on to another section, or stop. Games switch between sections by name, so a song can have a calm \"loop\" and a wild \"boss\".",
 	])
+	add_topic("Piano roll", [
+		"\"Tracker\" and \"Piano roll\" above the pattern are two views of [b]the same song[/b]. Nothing is converted, so you can switch whenever you like, even while it plays. In the piano roll, time runs from left to right and higher notes are further up.",
+		table([
+			["Click", "draw a note on the chosen channel; keep holding and drag to make it longer"],
+			["Shift+click", "draw on top of another channel's note (a plain click picks that note)"],
+			["Drag a note", "move it in time or to another pitch, with its effects"],
+			["Drag its right end", "change how long it plays"],
+			["Right click", "delete it; drag to delete several"],
+			["Channel names", "choose the channel to draw on. Each has its own colour, and M mutes it."],
+			["Wheel, Shift+wheel", "scroll up and down, or left and right in long patterns"],
+			["Left, Right, Up, Down", "move the cursor, or change the pitch of its note (Shift: a whole octave)"],
+		]),
+		"[b]One note per channel[/b]\nA new note ends the one that is still playing on its channel. For a chord, draw on several channels or use an arpeggio.",
+		"[b]Where notes end[/b]\nA note ends at the next note on its channel or at a note off ([b]===[/b] in the tracker), which the piano roll sets for you. A small arrow at the end of the pattern means the note rings on into the next one until something there ends it; an outlined bar at the start is such a note coming in. Drums and other instruments that fade quickly get no note off, and their bars show how they fade.",
+		"[b]Effects[/b]\nThe strip at the bottom shows the chosen channel's effects, with the same codes as the tracker. Click a note, or click or drag in the strip to pick rows, and choose an effect below. A red square in the strip is a note off that ends no note in this pattern.",
+	])
 	add_topic("Keys", [
 		"Click the pattern first, so it hears the keys. The letters are places on an English keyboard, so on a German one Z and Y are swapped.",
 		table([
@@ -88,7 +104,7 @@ func _init(get_song: Callable) -> void:
 			["Space", "play or stop the pattern"],
 			["Esc", "stop"],
 			["Ctrl+Z, Ctrl+Y, Ctrl+S", "undo, redo, save"],
-			["Click a channel's name", "mute it"],
+			["Click a channel's name", "mute it (in the piano roll: M)"],
 		]),
 		"\"Step\" at the top is how many rows the cursor moves down after a note.",
 	])
