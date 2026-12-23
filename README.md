@@ -17,7 +17,7 @@ This repository starts with the first roadmap step, **GameCrafters: Arcade**. It
   - `arcade_format.gd` is the versioned shooter definition, currently at format 14, with migrations from every older version.
   - `blocks/shooter_blocks.gd` holds the enemy catalog and the shooter's events, conditions and actions.
   - `runtime/` holds the fixed-timestep simulation (`ShooterSim`, pure logic), the presentation layer (`ShooterView`, which only reacts to events) and `ShooterRuntime`. The runtime renders into its own 240×320 SubViewport, so it can sit on a cabinet screen later.
-  - `editor/` holds the editor. You place the player ship and enemies on a scrolling level map, select several enemies at once (shift-click or a box) and group them into waves, build scoring and game rules from blocks, and playtest right away. Rules can have several actions, and conditions combine with "All of", "Any of" and "Not" (nested), next to the variable blocks; every rule the blocks allow is editable. Wave blocks include "Wave destroyed", "Wave escapes", "Wave is", "Add to score multiplier" and "Reset score multiplier". The playtest panel shows a live log of events and fired rules. Designs can be saved, opened, exported and imported.
+  - `editor/` holds the editor. You place the player ship and enemies on a scrolling level map, select several enemies at once (shift-click or a box) and group them into waves, build scoring and game rules from blocks, and playtest right away. Rules can have several actions, and conditions combine with "All of", "Any of" and "Not" (nested), next to the variable blocks; every rule the blocks allow is editable. The arrows on a rule move it up or down the list. Rules with the same event run from top to bottom; the order of rules with different events changes nothing. Wave blocks include "Wave destroyed", "Wave escapes", "Wave is", "Add to score multiplier" and "Reset score multiplier". The playtest panel shows a live log of events and fired rules. Designs can be saved, opened, exported and imported.
 
 - **Shared audio service** (`framework/audio/`)
   - `song_format.gd` is the versioned song asset (format 2): instruments, patterns of cells (each with its own length) and named sections such as intro, loop and boss. Each section plays its patterns in order and then goes on to its "next" section, loops, or stops.
@@ -90,6 +90,7 @@ CI runs the tests and uploads the browser build and the Comet Crown (`comet-crow
 | Erase | Right click, or the Erase tool |
 | Scroll the level | Mouse wheel, scrollbar or minimap |
 | Delete the selected enemies and blocks | Delete |
+| Move a rule up or down the list | The arrows in its top right corner |
 | Playtest, or stop it | F5 or the Playtest button |
 | Restart the playtest with your latest edits | R |
 | Save | Ctrl+S |

@@ -135,3 +135,120 @@ func test_event_change_drops_conditions_that_no_longer_fit() -> void:
 	check.call(kids.size() == 1 and kids[0]["block"] == "chance", "enemy type dropped, chance kept")
 	check.call(_compiles([rule]), "compiles after the event change")
 	row.queue_free()
+
+
+## An editor whose rules are the given ones.
+func _editor(rules: Array) -> Control:
+	var editor: Control = load("res://studios/arcade/editor/arcade_editor.gd").new()
+	editor.size = Vector2(1280, 720)
+	root.add_child(editor)
+	editor.document["definition"]["rules"] = rules
+	editor._rebuild_rules()
+	await _settle()
+	await _settle()
+	return editor
+
+
+func _rows(editor: Control) -> Array:
+	return editor._rules_box.get_children().filter(func(r): return not r.is_queued_for_deletion())
+
+
+func test_arrows_move_rules() -> void:
+	var rules := [
+		{"event": "game_start", "actions": [{"block": "show_message", "params": {"text": "A"}}]},
+		{"event": "level_complete", "actions": [{"block": "win_game"}]},
+		{"event": "game_start", "actions": [{"block": "show_message", "params": {"text": "C"}}]},
+		{"event": "player_hit", "actions": [{"block": "reset_multiplier"}, {"block": "show_message", "params": {"text": "D"}}]},
+		{"event": "every_second", "actions": [{"block": "add_score", "params": {"amount": 1}}]},
+		{"event": "enemy_escaped", "actions": [{"block": "add_score", "params": {"amount": -1}}]}]
+	var before := rules.duplicate(true)
+	var editor: Control = await _editor(rules)
+	editor.dirty = false
+	var rows := _rows(editor)
+	check.call(rows[0]._up.disabled and not rows[0]._down.disabled, "the first rule can only go down")
+	check.call(rows[5]._down.disabled and not rows[5]._up.disabled, "the last rule can only go up")
+	# Down past a rule with another event: a pure tidy-up.
+	var row: RuleRow = rows[0]
+	row._down.pressed.emit()
+	check.call(rules == [before[1], before[0], before[2], before[3], before[4], before[5]], "the rule moved down one place")
+	check.call(_rows(editor)[1] == row and row._title.text == "Rule 2" and rows[1]._title.text == "Rule 1", "the rows follow and are renumbered")
+	check.call(rows[1]._up.disabled and not row._up.disabled, "the ends of the list follow too")
+	check.call(editor._status.text.contains("plays the same"), "different events: %s" % editor._status.text)
+	check.call(editor.dirty, "moving is a change to save")
+	# Past one with the same event: the running order changes.
+	row._down.pressed.emit()
+	check.call(editor._status.text.contains("Rule 3 now runs after rule 2") and editor._status.text.contains("Game starts"), "same event: %s" % editor._status.text)
+	row._up.pressed.emit()
+	check.call(editor._status.text.contains("Rule 2 now runs before rule 3"), "and back: %s" % editor._status.text)
+	# Edits and removal act on the rule that moved.
+	rows[1].remove_requested.emit()
+	await _settle()
+	await _settle()
+	check.call(rules == before.slice(0, 1) + before.slice(2), "Remove deletes the right rule after a move")
+	check.call(_rows(editor).size() == 5 and _compiles(rules), "the rest still works")
+	editor.queue_free()
+
+
+func test_moved_rule_stays_under_the_mouse() -> void:
+	var rules := []
+	for i in 20:
+		rules.append({"event": "game_start", "actions": [{"block": "win_game"}]})
+		if i % 3 == 0:
+			rules[i]["actions"].append({"block": "lose_game"})  # rows of different heights
+	var editor: Control = await _editor(rules)
+	var row: RuleRow = _rows(editor)[8]
+	editor._rules_scroll.scroll_vertical = int(row.position.y) - 100
+	await _settle()
+	await _settle()
+	var y := row._up.global_position.y
+	for by in [-1, -1, 1, 1, 1]:
+		(row._up if by < 0 else row._down).pressed.emit()
+		await _settle()
+		await _settle()
+		check.call(absf(row._up.global_position.y - y) <= 1.0, "the arrow stays in place (moved %.1f)" % (row._up.global_position.y - y))
+	check.call(row.index == 9 and is_same(rules[9], row.rule), "five clicks, one place down in the end")
+	editor.queue_free()
+
+
+## What the editor tells players: order counts among rules with the same event,
+## and only there.
+func test_rule_order_counts_only_within_an_event() -> void:
+	var double := {"event": "game_start", "actions": [{"block": "set_multiplier", "params": {"value": 2.0}}]}
+	var points := {"event": "game_start", "actions": [{"block": "add_score", "params": {"amount": 10}}]}
+	check.call(_score([double, points]) == 20 and _score([points, double]) == 10, "same event: top to bottom")
+	var errors := PackedStringArray()
+	var def: Dictionary = ArcadeFormat.prepare(GamePackage.read_file("res://teasers/static_hive/static_hive.gwgame", errors)).document["definition"]
+	var sorted: Dictionary = def.duplicate(true)
+	# Grouped by event, last event first; within an event the order is kept.
+	var events := []
+	for r in def["rules"]:
+		if not r["event"] in events:
+			events.push_front(r["event"])
+	sorted["rules"] = []
+	for e in events:
+		sorted["rules"].append_array(def["rules"].filter(func(r): return r["event"] == e))
+	check.call(sorted["rules"] != def["rules"], "the list really is in another order")
+	check.call(_play(def) == _play(sorted), "Static Hive plays exactly the same")
+
+
+func _score(rules: Array) -> int:
+	var def: Dictionary = ArcadeFormat.new_document("Order")["definition"]
+	def["rules"] = rules
+	var sim := ShooterSim.new()
+	sim.setup(def, BlockCompiler.new(ShooterBlocks.library()).compile(rules).program)
+	sim.step({})
+	return sim.score
+
+
+## Everything that happens in 40 seconds of a design, as text.
+func _play(def: Dictionary) -> String:
+	var sim := ShooterSim.new()
+	sim.setup(def, BlockCompiler.new(ShooterBlocks.library()).compile(def["rules"]).program)
+	sim.player_lives = 99
+	var out := []
+	for i in 2400:
+		sim.events.clear()
+		sim.step({"x": sin(i / 40.0), "fire": true})
+		for e in sim.events:
+			out.append([e.type, e.tick, e.data])
+	return str(out)
