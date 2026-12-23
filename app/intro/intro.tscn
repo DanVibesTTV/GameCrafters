@@ -1,0 +1,85 @@
+[gd_scene format=3 uid="uid://btfehmyho78ga"]
+
+[ext_resource type="Script" uid="uid://erpvoaaupye2" path="res://app/intro/intro.gd" id="1_a60aa"]
+[ext_resource type="FontFile" uid="uid://qy4mnjujglf4" path="res://app/intro/VT323-Regular.ttf" id="2_bh0gx"]
+[ext_resource type="Texture2D" uid="uid://3r53s422u3pe" path="res://app/intro/pixil-layer-Layer 1.png" id="3_86mrp"]
+[ext_resource type="Shader" uid="uid://i2x5uhl0tsxx" path="res://app/intro/intro.gdshader" id="3_422lb"]
+[ext_resource type="Texture2D" uid="uid://ct4vdn0q4tk4m" path="res://app/intro/pixil-layer-Layer 2.png" id="4_l5h1q"]
+
+[sub_resource type="LabelSettings" id="LabelSettings_422lb"]
+font = ExtResource("2_bh0gx")
+font_size = 31
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_cpgsi"]
+shader = ExtResource("3_422lb")
+
+[node name="intro" type="Control" unique_id=1008082620]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_a60aa")
+
+[node name="Background" type="ColorRect" parent="." unique_id=1028889162]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.11328125, 0.11328125, 0.11328125, 1)
+
+[node name="Title" type="Label" parent="." unique_id=1241561761]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_bottom = 17.0
+grow_horizontal = 2
+theme_override_fonts/font = ExtResource("2_bh0gx")
+
+[node name="PixilLayerLayer1" type="Sprite2D" parent="Title" unique_id=373779863]
+position = Vector2(699, 53)
+texture = ExtResource("3_86mrp")
+
+[node name="PixilLayerLayer2" type="Sprite2D" parent="Title" unique_id=1445030790]
+position = Vector2(779, 223)
+texture = ExtResource("4_l5h1q")
+region_enabled = true
+region_rect = Rect2(0, 0, 500, 300)
+
+[node name="Code" type="Label" parent="." unique_id=1485278892]
+layout_mode = 0
+offset_left = 385.0
+offset_top = 254.0
+offset_right = 870.0
+offset_bottom = 462.0
+theme_override_fonts/font = ExtResource("2_bh0gx")
+text = "extends Game
+
+func _ready():
+    load_studio(\"GameCrafters: Arcade\")
+    open_menu()"
+label_settings = SubResource("LabelSettings_422lb")
+
+[node name="Byline" type="Label" parent="." unique_id=296312191]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 165.0
+offset_bottom = 198.0
+grow_horizontal = 2
+theme_override_fonts/font = ExtResource("2_bh0gx")
+theme_override_font_sizes/font_size = 32
+text = "by DanVibes"
+horizontal_alignment = 1
+
+[node name="CRT" type="ColorRect" parent="." unique_id=495928327]
+material = SubResource("ShaderMaterial_cpgsi")
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
