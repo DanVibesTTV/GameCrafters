@@ -1,0 +1,87 @@
+class_name PinballBlocks
+extends RefCounted
+## The rule blocks of the pinball studio, and its sound moments.
+
+const EVENT_GAME_START := "game_start"
+const EVENT_BALL_LAUNCHED := "ball_launched"
+const EVENT_BUMPER := "bumper_hit"
+const EVENT_SLING := "sling_hit"
+const EVENT_TARGET := "target_hit"
+const EVENT_ROLLOVER := "rollover"
+const EVENT_HOLE := "hole_entered"
+const EVENT_GROUP := "group_complete"
+const EVENT_BALL_LOST := "ball_lost"
+const EVENT_EVERY_SECOND := "every_second"
+
+const VALUE_LABELS := {
+	"now": "Right away", "beat": "At the next beat", "bar": "At the next bar", "pattern": "At the pattern's end",
+}
+
+## Moments of the game that can have a sound: id -> label.
+const SOUND_MOMENTS := {
+	"flipper": "Flipper moves", "launched": "Ball is launched", "bumper_hit": "Bumper hit", "sling_hit": "Slingshot hit",
+	"target_hit": "Target hit", "rollover": "Rollover", "hole_entered": "Ball falls in a hole", "hole_left": "Hole throws the ball out",
+	"group_complete": "Group complete", "ball_saved": "Ball saved", "extra_ball": "Extra ball", "ball_lost": "Ball lost",
+	"win": "Game won", "lose": "Game over",
+}
+const DEFAULT_SOUNDS := {
+	"flipper": "builtin-flipper", "launched": "builtin-plunger", "bumper_hit": "builtin-pop-bumper", "sling_hit": "builtin-slingshot",
+	"target_hit": "builtin-hit", "rollover": "builtin-chime", "hole_entered": "builtin-shield-down", "hole_left": "builtin-laser",
+	"group_complete": "builtin-power-up", "ball_saved": "builtin-heal", "extra_ball": "builtin-coin", "ball_lost": "builtin-ball-lost",
+	"win": "builtin-level-won", "lose": "builtin-game-over",
+}
+
+static var _library: BlockLibrary
+
+
+static func value_label(value) -> String:
+	return VALUE_LABELS.get(value, String(value).capitalize())
+
+
+## "part", "lamp" and "group" params name a part, a part that can be lit, and a
+## group of this table. [PinballFormat] checks that they exist.
+static func library() -> BlockLibrary:
+	if _library:
+		return _library
+	var lib := BlockLibrary.new("pinball")
+	var part := ["part", "group"]
+	lib.add_event(EVENT_BUMPER, "Bumper is hit", part)
+	lib.add_event(EVENT_SLING, "Slingshot is hit", part)
+	lib.add_event(EVENT_TARGET, "Target is hit", part)
+	lib.add_event(EVENT_ROLLOVER, "Ball rolls over a rollover", part)
+	lib.add_event(EVENT_HOLE, "Ball falls in a hole", part)
+	lib.add_event(EVENT_GROUP, "All of a group is lit", ["group"])
+	lib.add_event(EVENT_BALL_LAUNCHED, "Ball is launched")
+	lib.add_event(EVENT_BALL_LOST, "Ball is lost")
+	lib.add_event(EVENT_GAME_START, "Game starts")
+	lib.add_event(EVENT_EVERY_SECOND, "Every second")
+	lib.add_condition("part_is", "Part is", {"part": {"type": "part"}}, "part")
+	lib.add_condition("group_is", "Group is", {"group": {"type": "group"}}, "group")
+	lib.add_condition("light_on", "Is lit", {"part": {"type": "lamp"}})
+	lib.add_condition("group_lit", "Whole group is lit", {"group": {"type": "group"}})
+	lib.add_condition("score_at_least", "Score at least", {"amount": {"type": "int", "min": 0, "max": 999999999, "default": 10000}})
+	lib.add_condition("balls_in_play", "Balls in play at least", {"amount": {"type": "int", "min": 1, "max": 5, "default": 2}})
+	lib.add_condition("balls_left", "Balls left at most", {"amount": {"type": "int", "min": 0, "max": 9, "default": 1}})
+	lib.add_condition("chance", "Random chance (%)", {"percent": {"type": "int", "min": 1, "max": 100, "default": 25}})
+	lib.add_action("add_score", "Add score", {"amount": {"type": "int", "min": -1000000, "max": 1000000, "default": 100}})
+	lib.add_action("add_multiplier", "Add to score multiplier", {"value": {"type": "float", "min": -10.0, "max": 10.0}})
+	lib.add_action("reset_multiplier", "Reset score multiplier")
+	lib.add_action("light", "Turn light on", {"part": {"type": "lamp"}})
+	lib.add_action("unlight", "Turn light off", {"part": {"type": "lamp"}})
+	lib.add_action("light_next", "Light the next in group", {"group": {"type": "group"}})
+	lib.add_action("reset_group", "Reset group", {"group": {"type": "group"}})
+	lib.add_action("add_ball", "Add a ball (multiball)", {"count": {"type": "int", "min": 1, "max": 4, "default": 1}})
+	lib.add_action("extra_ball", "Give an extra ball")
+	lib.add_action("save_ball", "Save lost balls for (seconds)", {"seconds": {"type": "int", "min": 1, "max": 60, "default": 10}})
+	lib.add_action("show_message", "Show message", {"text": {"type": "string"}})
+	lib.add_action("win_game", "Win the game")
+	lib.add_action("end_game", "End the game")
+	lib.add_action("play_music_section", "Play music section", {
+		"section": {"type": "section", "default": "boss"},
+		"switch": {"type": "enum", "values": MusicPlayer.SWITCH_TIMES, "default": "bar"},
+	})
+	lib.add_action("stop_music", "Stop the music")
+	lib.add_action("set_music_speed", "Set music speed (%)", {"percent": {"type": "int", "min": 50, "max": 200, "default": 125}})
+	lib.add_action("play_sound", "Play sound", {"sound": {"type": "sound", "default": "builtin-alarm"}})
+	_library = lib
+	return lib

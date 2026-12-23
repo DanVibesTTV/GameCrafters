@@ -28,7 +28,7 @@ This repository starts with the first roadmap step, **GameCrafters: Arcade**. It
 - **TrackerStudio** (`studios/tracker/`): a tracker-style editor with 4 channels. Type notes with the computer keyboard, pick instruments, arrange patterns into sections, and hear every edit live. It has undo, per-channel mute, save, open, export and import (`.gwsong` files). **Import MIDI…** puts one track of a `.mid` file (format 0 or 1) into a channel you pick, starting at a pattern you pick: notes snap to the nearest row, chords keep their highest or lowest note, note-offs go where notes end, General MIDI drums (channel 10) go to the song's kick, snare and hi-hat, and velocity can become volume effects. Patterns are added when the track is longer than the song; Ctrl+Z undoes the import. **Length** switches a pattern between 2 and 4 bars, and both can be mixed in one song. A shortened pattern keeps its notes: the second half moves to a new pattern that plays right after it. Saved songs show up in the Arcade editor's Music panel.
 - **Music in arcade games**: the Music panel picks one song per game and the section it starts with. The song is copied into the `.gwgame` package (`assets/songs/<id>.json`), so exported games bring their music along. The blocks "Play music section" (for example "boss"), "Stop the music" and "Set music speed (%)" control it from rules. "Play music section" switches right away, at the next beat, at the next bar or at the pattern's end (format 12), so the music keeps its rhythm. New designs start with "Neon Run", switch to "boss" after the first wave and play "victory" at the end.
 
-- **Sound effects** (format 11): TrackerStudio has a second page, **Sounds**, for short effects and loops. Start from one of 30 pre-made sounds (shots, lasers, gunfire, hits, explosions, pickups, wind, engines), move the sliders and hear every change. Sounds can be saved, exported as `.gwsound` or `.wav`, and imported. In the Arcade editor, the Sounds panel gives game moments (each weapon, enemy shots, hits, explosions, power-ups and so on) a sound. Loops for the background, the moving ship and each enemy type are optional and off in new designs. The blocks "Play sound", "Set background sound" and "Stop the background sound" cover everything else. Older designs stay silent until sounds are added ("Starter set").
+- **Sound effects** (format 11): TrackerStudio has a second page, **Sounds**, for short effects and loops. Start from one of 36 pre-made sounds (shots, lasers, gunfire, hits, explosions, pickups, wind, engines), move the sliders and hear every change. Sounds can be saved, exported as `.gwsound` or `.wav`, and imported. In the Arcade editor, the Sounds panel gives game moments (each weapon, enemy shots, hits, explosions, power-ups and so on) a sound. Loops for the background, the moving ship and each enemy type are optional and off in new designs. The blocks "Play sound", "Set background sound" and "Stop the background sound" cover everything else. Older designs stay silent until sounds are added ("Starter set").
   - `sound_format.gd` is the versioned sound asset (format 1), a handful of numbers. `sound_renderer.gd` turns it into audio, `sound_player.gd` plays a game's sounds over its music, and `builtin_sounds.gd` and `sound_library.gd` hold the pre-made and saved ones.
 
 - **Shared sprites** (`framework/sprites/`): `sprite_format.gd` is the versioned sprite asset (format 2): 1 to 4 frames of up to 64 × 64 pixels, optional states with frames of their own, with a name, tags and a version number that goes up with every save. `sprite_library.gd` holds the player's saved sprites, `sprite_palettes.gd` the 16-color palettes, and `sprite_set.gd` draws a game's sprites.
@@ -57,7 +57,9 @@ This repository starts with the first roadmap step, **GameCrafters: Arcade**. It
 - **First steps**: new players get a welcome dialog (later under **Help**) with a guided start in seven small steps, and with Comet Crown and Static Hive as example games. Examples open as the player's own copy. The dialog also links to the GameCrafters Discord.
 - **Safe saving**: unsaved changes to an arcade game are kept as a draft and come back after a reload. Importing a design that is already saved opens a copy. In the browser, the "Web" export preset's head include gives the editor its own IndexedDB database, because Godot games on itch.io share one origin and the default database, and each game deletes files it does not know when it saves. The preset also lets only one tab save, and asks before the page closes while something is not stored yet (`framework/storage/web_storage.gd`). Never rename that database or the project's `config/name`: players' saved games would no longer be found.
 
-The browser app shows the studios as tabs: **Arcade**, **TrackerStudio** and **PixelStudio**.
+- **Pinball Studio** (`studios/pinball/`), the first version of GameCrafters: Pinball. Place walls, posts, flippers, bumpers, slingshots, targets, drop targets, rollovers, holes, lights and pictures on a table, set scoring and goals with rule blocks, and playtest right away. It starts with "Starlight", a finished classic table with multiball and an extra ball. Tables can use PixelStudio sprites and TrackerStudio songs and sounds. Not in yet: ramps, touch controls, nudge and tilt, and exporting a table as a standalone game.
+
+The browser app shows the studios as tabs: **Arcade**, **TrackerStudio**, **PixelStudio** and **Pinball**.
 
 ## Running it
 
@@ -68,14 +70,16 @@ You need Godot 4.8 (standard build, not .NET).
 - **Browser build:** install the Web export templates, then run `godot --headless --path . --export-release "Web" build/web/index.html`. Serve `build/web/` with any static web server. The build is single-threaded, so it needs no SharedArrayBuffer and works on itch.io as is.
 
 - **The editor for itch.io:** zip the *contents* of `build/web/` and upload it with an embed size of 1280 × 720 and the fullscreen button on.
+- **GameCrafters: Pinball:** the same app, opening on the Pinball tab: `godot --headless --path . --export-release "Web (Pinball)" build/pinball/index.html`.
 - **Comet Crown for itch.io:** run `godot --headless --path . --export-release "Web (Comet Crown teaser)" build/comet_crown/index.html`, then zip the *contents* of `build/comet_crown/` (index.html at the top of the zip). On itch.io, create an HTML project, upload the zip and tick "This file will be played in the browser". A viewport of 960 × 720 shows the game at 2× with the side panel; enable the fullscreen button.
 - **Static Hive for itch.io:** the same, with the preset `"Web (Static Hive teaser)"` and `build/static_hive/`.
 - **Balance check:** `godot --headless --path . --script res://tools/balance_bot.gd -- res://teasers/comet_crown/comet_crown.gwgame 8 human` plays a design with a dodging bot (modes: `perfect`, `human` with 200 ms reactions, `god`) and reports wins, hits and boss timing. On both teasers the human bot wins about 3 runs in 8. The bot steers around terrain blocks and shoots its way through bricks.
+- **Pinball balance check:** `godot --headless --fixed-fps 60 --path . --script res://tools/pinball_bot.gd -- games=6 seconds=120` lets a bot play the Starlight table and reports scores, game length and what was hit.
 - **Rebuild a teaser from its authoring script:** `godot --headless --path . --script res://tools/build_teasers.gd -- static_hive` (or `comet_crown`, `rule_showcase`; without a name, all of them). This overwrites the `.gwgame`, so edits made in the editor are lost; after the first version the `.gwgame` is the source of truth.
 
 - **Pinball physics test:** `experiments/pinball_physics/` compares Godot 2D physics with Jolt in 3D on one small table. It is a throwaway project of its own; its README has the results.
 
-CI runs the tests and uploads the browser build and the Comet Crown (`comet-crown-itch-web`) and Static Hive (`static-hive-itch-web`) teasers as workflow artifacts on every pull request.
+CI runs the tests and uploads the browser build, the pinball build (`gamecrafters-pinball-web`) and the Comet Crown (`comet-crown-itch-web`) and Static Hive (`static-hive-itch-web`) teasers as workflow artifacts on every pull request.
 
 ## Editor controls
 
@@ -98,6 +102,22 @@ CI runs the tests and uploads the browser build and the Comet Crown (`comet-crow
 | Save | Ctrl+S |
 | In game: move, fire, pause | Arrows/WASD, Space, Esc (gamepad: left stick or D-pad, A, Start) |
 | In Wave Survival: aim and fire | Mouse, hold the left button (gamepad: right stick) |
+
+## Pinball Studio controls
+
+| Action | Control |
+| --- | --- |
+| Place the selected part, select, or drag | Left click |
+| Add a part to the selection, or box select | Shift+click, or drag on empty space |
+| Finish a wall | Enter |
+| Move the selected parts by one pixel | Arrows |
+| Delete the selected parts | Delete |
+| Back to Select / move | Esc |
+| Playtest, or stop it | F5 or the Playtest button |
+| Undo, redo, save | Ctrl+Z, Ctrl+Y, Ctrl+S |
+| In game: launch | Hold Space (or Down) and let go |
+| In game: flippers | Left and right arrows, or A and D |
+| In game: pause, restart | Esc, R |
 
 ## TrackerStudio controls
 

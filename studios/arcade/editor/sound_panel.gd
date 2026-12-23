@@ -14,6 +14,10 @@ const NO_SOUND := "No sound"
 var document: Dictionary
 ## The game's enemy types (ShooterBlocks.enemy_catalog), for their movement sounds.
 var enemy_types: Dictionary = ShooterBlocks.ENEMY_TYPES
+## The studio's moments (id -> label) and their usual sounds. Set before the
+## first document; the arcade's by default.
+var moments: Dictionary = ShooterBlocks.SOUND_MOMENTS
+var starter_set: Dictionary = ShooterBlocks.DEFAULT_SOUNDS
 
 var _moments_button: Button
 var _moments_box: VBoxContainer
@@ -60,11 +64,11 @@ static func apply_default(doc: Dictionary) -> void:
 
 
 ## Copies every sound the design uses into its assets and drops the others, so
-## packages carry just what they play.
-static func sync_assets(doc: Dictionary) -> void:
+## packages carry just what they play. [param uses]: the format's sound_uses.
+static func sync_assets(doc: Dictionary, uses: Array = ArcadeFormat.sound_uses(doc["definition"])) -> void:
 	var have: Dictionary = doc.get("assets", {}).get("sounds", {})
 	var used := {}
-	for use in ArcadeFormat.sound_uses(doc["definition"]):
+	for use in uses:
 		var id: String = use["sound"]
 		if used.has(id):
 			continue
@@ -123,8 +127,10 @@ func refresh() -> void:
 		return
 	var sounds: Dictionary = document["definition"]["sounds"]
 	_moments_button.text = "%s Game moments (%d)" % ["-" if _moments_box.visible else "+", sounds["moments"].size()]
-	var loops: int = sounds["enemies"].size() + int(sounds["background"] != "") + int(sounds["ship"] != "")
-	_loops_button.text = "%s Background, movement (%s)" % ["-" if _loops_box.visible else "+", str(loops) if loops > 0 else "off"]
+	# Only the arcade has loops for the ship and enemies.
+	var moving := sounds.has("ship")
+	var loops: int = sounds.get("enemies", {}).size() + int(sounds["background"] != "") + int(sounds.get("ship", "") != "")
+	_loops_button.text = "%s %s (%s)" % ["-" if _loops_box.visible else "+", "Background, movement" if moving else "Background", str(loops) if loops > 0 else "off"]
 	for box in [_moments_box, _loops_box]:
 		for c in box.get_children():
 			box.remove_child(c)
@@ -132,8 +138,8 @@ func refresh() -> void:
 	var all := choices(document) if _moments_box.visible or _loops_box.visible else []
 	if _moments_box.visible:
 		var once := all.filter(func(s): return not s["loop"])
-		for moment in ShooterBlocks.SOUND_MOMENTS:
-			_row(_moments_box, ShooterBlocks.SOUND_MOMENTS[moment], once, sounds["moments"].get(moment, ""), _set_in.bind(sounds["moments"], moment))
+		for moment in moments:
+			_row(_moments_box, moments[moment], once, sounds["moments"].get(moment, ""), _set_in.bind(sounds["moments"], moment))
 		var row := HBoxContainer.new()
 		row.add_child(_small_button("Starter set", use_starter_set, "Give every moment its usual sound"))
 		row.add_child(_small_button("All off", clear_moments, "Take the sound off every moment"))
@@ -141,8 +147,9 @@ func refresh() -> void:
 	if _loops_box.visible:
 		var looped := all.filter(func(s): return s["loop"])
 		_row(_loops_box, "Background", looped, sounds["background"], func(id): sounds["background"] = id)
-		_row(_loops_box, "Ship moves", looped, sounds["ship"], func(id): sounds["ship"] = id)
-		for type in enemy_types:
+		if moving:
+			_row(_loops_box, "Ship moves", looped, sounds["ship"], func(id): sounds["ship"] = id)
+		for type in enemy_types if moving else {}:
 			_row(_loops_box, "%s on screen" % enemy_types[type]["label"], looped, sounds["enemies"].get(type, ""), _set_in.bind(sounds["enemies"], type))
 	var hint := Label.new()
 	hint.text = "Make your own in TrackerStudio, under Sounds. Rules can use \"Play sound\" for anything else."
@@ -153,7 +160,7 @@ func refresh() -> void:
 
 
 func use_starter_set() -> void:
-	document["definition"]["sounds"]["moments"] = ShooterBlocks.DEFAULT_SOUNDS.duplicate()
+	document["definition"]["sounds"]["moments"] = starter_set.duplicate()
 	_after_change()
 
 

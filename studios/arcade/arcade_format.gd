@@ -164,6 +164,12 @@ static func points_rule(type: String, points: int) -> Dictionary:
 ## Upgrades and validates a loaded document. On success, result.document is
 ## ready for [ShooterRuntime]. Errors are readable by players.
 static func prepare(document: Dictionary) -> FormatMigrator.Result:
+	# Every genre counts its format versions on its own, so look at the genre first.
+	var other := GamePackage.genre_of(document)
+	if other != "" and not other.begins_with("arcade."):
+		var refused := FormatMigrator.Result.new()
+		refused.errors.append("This is a \"%s\" game, not a space shooter." % other)
+		return refused
 	var result := FormatMigrator.upgrade(document, CURRENT_VERSION, migrations())
 	if not result.ok():
 		return result
@@ -180,47 +186,10 @@ static func prepare(document: Dictionary) -> FormatMigrator.Result:
 	if result.ok() and is_arena(result.document["definition"]) != (manifest["genre"] == GENRE_SURVIVAL):
 		result.errors.append("The game's genre does not match its map.")
 	if result.ok():
-		result.errors.append_array(_check_music(result.document))
-		result.errors.append_array(_check_sprites(result.document))
-		result.errors.append_array(_check_sounds(result.document))
+		result.errors.append_array(AssetChecks.check_music(result.document, ShooterBlocks.library()))
+		result.errors.append_array(AssetChecks.check_sprites(result.document, sprite_uses(result.document["definition"]), "Remove it in My sprites and add it again."))
+		result.errors.append_array(AssetChecks.check_sounds(result.document, sound_uses(result.document["definition"])))
 	return result
-
-
-## The game's song must be in its assets, play, and have the sections its rules name.
-static func _check_music(document: Dictionary) -> PackedStringArray:
-	var errors := PackedStringArray()
-	var definition: Dictionary = document["definition"]
-	var music: Dictionary = definition.get("music", no_music())
-	var song_id := String(music.get("song", ""))
-	var sections := []
-	if song_id != "":
-		var songs = document.get("assets", {}).get("songs", {})
-		var song = songs.get(song_id) if typeof(songs) == TYPE_DICTIONARY else null
-		if typeof(song) != TYPE_DICTIONARY:
-			errors.append("The game's song is missing. Pick a song in Music.")
-			return errors
-		var prepared := SongFormat.prepare(song)
-		if not prepared.ok():
-			errors.append("The game's song is broken: %s" % prepared.errors[0])
-			return errors
-		songs[song_id] = prepared.document
-		sections = SongFormat.section_names(prepared.document)
-		if not String(music.get("start_section", "")) in sections:
-			errors.append("Music starts with a section the song does not have. Pick another start section.")
-	var rules: Array = definition["rules"]
-	var lib := ShooterBlocks.library()
-	for i in rules.size():
-		for a in rules[i].get("actions", []):
-			var spec: Dictionary = lib.actions.get(a.get("block", ""), {})
-			for pname in spec.get("params", {}):
-				if spec["params"][pname].get("type") != "section":
-					continue
-				var wanted := String(a.get("params", {}).get(pname, ""))
-				if song_id == "":
-					errors.append("Rule %d plays music, but the game has no song. Pick one in Music." % (i + 1))
-				elif not wanted in sections:
-					errors.append("Rule %d plays music section \"%s\", which the song does not have." % [i + 1, wanted])
-	return errors
 
 
 ## Every use of a sprite in the game: [{"name", "sprite"}].
@@ -233,23 +202,6 @@ static func sprite_uses(definition: Dictionary) -> Array:
 	for t in definition["enemy_types"] + definition["block_types"]:
 		uses.append({"name": "\"%s\"" % t["name"], "sprite": t["sprite"]})
 	return uses
-
-
-## Every sprite the game uses must be in its assets, and valid.
-static func _check_sprites(document: Dictionary) -> PackedStringArray:
-	var errors := PackedStringArray()
-	var sprites = document.get("assets", {}).get("sprites", {})
-	for use in sprite_uses(document["definition"]):
-		var sprite = sprites.get(use["sprite"]) if typeof(sprites) == TYPE_DICTIONARY else null
-		if typeof(sprite) != TYPE_DICTIONARY:
-			errors.append("%s uses a sprite that is missing. Remove it in My sprites and add it again." % use["name"])
-			continue
-		var prepared := SpriteFormat.prepare(sprite)
-		if prepared.ok():
-			sprites[use["sprite"]] = prepared.document
-		else:
-			errors.append("%s uses a broken sprite: %s" % [use["name"], prepared.errors[0]])
-	return errors
 
 
 ## Every use of a sound in the game: [{"name", "sound", "loop"}]. "loop" is
@@ -274,26 +226,6 @@ static func sound_uses(definition: Dictionary) -> Array:
 				if params[pname].get("type") in ["sound", "loop_sound"]:
 					uses.append({"name": "Rule %d" % (i + 1), "sound": String(a.get("params", {}).get(pname, "")), "loop": params[pname]["type"] == "loop_sound"})
 	return uses
-
-
-## Every sound the game uses must be in its assets, valid, and loop or play
-## once as its place needs. (A loop in place of a shot would never end.)
-static func _check_sounds(document: Dictionary) -> PackedStringArray:
-	var errors := PackedStringArray()
-	var sounds = document.get("assets", {}).get("sounds", {})
-	for use in sound_uses(document["definition"]):
-		var sound = sounds.get(use["sound"]) if typeof(sounds) == TYPE_DICTIONARY else null
-		if typeof(sound) != TYPE_DICTIONARY:
-			errors.append("%s uses a sound that is missing. Pick another one." % use["name"])
-			continue
-		var prepared := SoundFormat.prepare(sound)
-		if not prepared.ok():
-			errors.append("%s uses a broken sound: %s" % [use["name"], prepared.errors[0]])
-			continue
-		sounds[use["sound"]] = prepared.document
-		if prepared.document["loop"] != use["loop"]:
-			errors.append("%s needs a sound that %s, and \"%s\" does not." % [use["name"], "loops" if use["loop"] else "plays once", prepared.document["title"]])
-	return errors
 
 
 ## Problems in the shape of the sound settings.
@@ -440,29 +372,9 @@ static func validate_definition(definition) -> PackedStringArray:
 	var compiled := BlockCompiler.new(ShooterBlocks.library_for(definition)).compile(definition["rules"])
 	errors.append_array(compiled.errors)
 	if compiled.ok():
-		errors.append_array(_check_group_refs(definition["rules"], ShooterBlocks.library_for(definition), {"wave": wave_names, "block_section": section_names, "enemy_type": enemy_types}))
-	return errors
-
-
-## Rule blocks that name a wave, section or enemy type must name one that exists.
-## [param names]: parameter type -> known ids.
-static func _check_group_refs(rules: Array, lib: BlockLibrary, names: Dictionary) -> PackedStringArray:
-	var errors := PackedStringArray()
-	for i in rules.size():
-		var blocks: Array = rules[i].get("actions", []).duplicate()
-		var stack: Array = [rules[i].get("condition")] if rules[i].get("condition") != null else []
-		while not stack.is_empty():
-			var c: Dictionary = stack.pop_back()
-			blocks.append(c)
-			stack.append_array(c.get("children", []))
-		for b in blocks:
-			var id: String = b.get("block", "")
-			var spec: Dictionary = lib.conditions.get(id, lib.actions.get(id, {}))
-			for pname in spec.get("params", {}):
-				var type: String = spec["params"][pname].get("type", "")
-				if names.has(type) and not names[type].has(b.get("params", {}).get(pname, "")):
-					var kind: String = {"wave": "a wave", "block_section": "a section", "enemy_type": "an enemy"}[type]
-					errors.append("Rule %d names %s that no longer exists. Pick another one." % [i + 1, kind])
+		errors.append_array(AssetChecks.check_names(definition["rules"], ShooterBlocks.library_for(definition),
+			{"wave": wave_names, "block_section": section_names, "enemy_type": enemy_types},
+			{"wave": "a wave", "block_section": "a section", "enemy_type": "an enemy"}))
 	return errors
 
 
