@@ -38,15 +38,16 @@ anchor_right = 1.0
 offset_bottom = 17.0
 grow_horizontal = 2
 theme_override_fonts/font = ExtResource("2_bh0gx")
-text = "by DanVibes"
 
 [node name="PixilLayerLayer1" type="Sprite2D" parent="Title" unique_id=373779863]
-position = Vector2(665, 53)
+position = Vector2(699, 53)
 texture = ExtResource("3_86mrp")
 
 [node name="PixilLayerLayer2" type="Sprite2D" parent="Title" unique_id=1445030790]
-position = Vector2(976, 126)
+position = Vector2(779, 223)
 texture = ExtResource("4_l5h1q")
+region_enabled = true
+region_rect = Rect2(0, 0, 500, 300)
 
 [node name="Code" type="Label" parent="." unique_id=1485278892]
 layout_mode = 0
@@ -61,6 +62,18 @@ func _ready():
     load_studio(\"GameCrafters: Arcade\")
     open_menu()"
 label_settings = SubResource("LabelSettings_422lb")
+
+[node name="Byline" type="Label" parent="." unique_id=296312191]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 165.0
+offset_bottom = 198.0
+grow_horizontal = 2
+theme_override_fonts/font = ExtResource("2_bh0gx")
+theme_override_font_sizes/font_size = 32
+text = "by DanVibes"
+horizontal_alignment = 1
 
 [node name="CRT" type="ColorRect" parent="." unique_id=495928327]
 material = SubResource("ShaderMaterial_cpgsi")

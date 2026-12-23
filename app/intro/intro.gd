@@ -4,8 +4,8 @@ const EDITOR_SCENE := "res://app/main.tscn"
 const CODE := """extends Game
 
 func _ready():
-    load_studio("GameCrafters: Arcade")
-    open_menu()"""
+	load_studio("GameCrafters: Arcade")
+	open_menu()"""
 
 @onready var code_label: Label = $Code
 var _leaving := false
