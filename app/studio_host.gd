@@ -11,6 +11,13 @@ const STUDIOS := [
 	["Pinball", "res://studios/pinball/editor/pinball_editor.gd"],
 ]
 
+## Where Pinball is in STUDIOS.
+const PINBALL := 3
+
+## Greys out the Pinball tab. GameCrafters: Arcade on the web shows it as an
+## upcoming feature until Pinball is released; the pinball build and the
+## project run from Godot have it open. Tests set it before the app starts.
+var pinball_locked := OS.has_feature("web") and not OS.has_feature("pinball")
 var _tabs: TabBar
 var _studios: Array[Control] = []
 var _current := -1
@@ -41,9 +48,12 @@ func _ready() -> void:
 		studio.process_mode = Node.PROCESS_MODE_DISABLED
 		area.add_child(studio)
 		_studios.append(studio)
+	if pinball_locked:
+		_tabs.set_tab_disabled(PINBALL, true)
+		_tabs.set_tab_tooltip(PINBALL, "Upcoming feature")
 	_tabs.tab_changed.connect(show_studio)
 	# The build of GameCrafters: Pinball opens on its own studio.
-	show_studio(3 if OS.has_feature("pinball") else 0)
+	show_studio(PINBALL if OS.has_feature("pinball") else 0)
 	var problem := WebStorage.problem()
 	if problem != "":
 		var notice := AcceptDialog.new()

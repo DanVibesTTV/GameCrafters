@@ -60,7 +60,7 @@ This repository starts with the first roadmap step, **GameCrafters: Arcade**. It
 
 - **Pinball Studio** (`studios/pinball/`), the first version of GameCrafters: Pinball. Place walls, posts, flippers, bumpers, slingshots, targets, drop targets, rollovers, holes, lights and pictures on a table, set scoring and goals with rule blocks, and playtest right away. It starts with "Starlight", a finished classic table with multiball and an extra ball. Tables can use PixelStudio sprites and TrackerStudio songs and sounds. Not in yet: ramps, touch controls, nudge and tilt, and exporting a table as a standalone game.
 
-The browser app shows the studios as tabs: **Arcade**, **TrackerStudio**, **PixelStudio** and **Pinball**.
+The browser app shows the studios as tabs: **Arcade**, **TrackerStudio**, **PixelStudio** and **Pinball**. In the arcade browser build, the Pinball tab is greyed out as an upcoming feature until Pinball is released.
 
 ## Running it
 
