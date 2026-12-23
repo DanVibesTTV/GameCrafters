@@ -382,6 +382,7 @@ func _draw_table(c: CanvasItem) -> void:
 			art.draw_part(c, part)
 	art.draw_cabinet(c)
 	art.draw_plunger(c, 0.0)
+	art.draw_gate(c)
 	art.draw_ball(c, PinballParts.LAUNCH)
 	for part in parts:
 		if not PinballArt.is_flat(part) and not PinballArt.is_fixed(part):

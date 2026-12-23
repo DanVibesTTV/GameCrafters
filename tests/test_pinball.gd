@@ -146,6 +146,23 @@ func _test_play(check: Callable) -> void:
 	var top := [999.0, 999.0]
 	launch.game_event.connect(func(e): top[1] = 0.0 if e.type == &"launched" else top[1])
 
+	# From above, every way into the lane is closed: slow, fast and along the arch.
+	var gates: Array[PinballRuntime] = []
+	for from in [[Vector2(295, 118), Vector2.ZERO], [Vector2(295, 118), Vector2(0, 1500)], [Vector2(262, 60), Vector2(100, 100)], [Vector2(160, 16), Vector2(900, 0)]]:
+		var gate := _table([])
+		_drop(gate, from[0], from[1])
+		gates.append(gate)
+	var fell_in := [false]
+	for gate in gates:
+		gate.controls_provider = func():
+			fell_in[0] = fell_in[0] or gate.sim.balls.any(func(b): return PinballSim._in_lane(b.body.position)) and gate.sim.balls_left == 3
+			return {}
+	# A tap is too weak to leave the lane, so the ball comes back to the plunger.
+	var weak := _table([])
+	weak.sim._launch(weak.sim.balls[0], 0.0)
+	var strong := _table([])
+	strong.sim._launch(strong.sim.balls[0], 0.5)
+
 	check.call(Engine.physics_ticks_per_second == PinballSim.TICK_RATE, "a running table asks for 240 ticks")
 	await _wait(0.4)
 	bumper.pause()
@@ -161,6 +178,10 @@ func _test_play(check: Callable) -> void:
 	check.call(shot in flip.sim.balls and highest[0] < 330.0, "the flipper shoots the ball up the table (to y %d)" % highest[0])
 	check.call(top[1] == 0.0, "letting go of the plunger launches the ball")
 	await _wait(0.6)
+	check.call(not fell_in[0], "no ball falls back into the launcher lane")
+	check.call(gates.all(func(g): return g.sim.balls.is_empty() or g.sim.balls[0].body.position.x < PinballParts.LANE_X), "the gate leads balls onto the playfield")
+	check.call(not strong.sim.balls[0].in_lane, "a launched ball passes the gate")
+	check.call(weak.sim.balls[0].in_lane, "a ball launched too weakly stays in the lane")
 	check.call(lost.lifecycle.is_in(GameLifecycle.State.FINISHED) and lost.session.results["outcome"] == "lose", "losing the last ball ends the game")
 	check.call(saved.sim.balls_left == 3 and saved.sim.balls.size() == 1, "a ball lost right after the launch comes back")
 	check.call(multi.sim.balls_left == 3 and multi.sim.tick > 300, "multiball serves balls without using them up")

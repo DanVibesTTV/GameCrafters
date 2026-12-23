@@ -97,6 +97,7 @@ func _state(i: int) -> Dictionary:
 
 func _draw_top(c: CanvasItem) -> void:
 	art.draw_plunger(c, sim.charge)
+	art.draw_gate(c, sim.balls.any(func(b): return b.in_lane and b.body.position.y < PinballParts.LANE_TOP + 20.0))
 	for ball in sim.balls:
 		if ball.hole < 0:
 			art.draw_ball(c, ball.body.position.round())

@@ -11,6 +11,7 @@ extends Node2D
 const TICK_RATE := 240
 const LAYER_TABLE := 1
 const LAYER_BALL := 2
+const LAYER_GATE := 4
 
 ## Pixels per second squared: 9.81 m/s² on a 6.5° slope, for a rolling ball.
 const GRAVITY := 470.0
@@ -39,6 +40,7 @@ class Ball:
 	var body: RigidBody2D
 	## Where it was one tick ago, to notice what it rolled over in between.
 	var before: Vector2
+	## In the launcher lane, until it is past the gate. The gate lets it through.
 	var in_lane := true
 	## Launched by the table, not by the player.
 	var auto := false
@@ -101,6 +103,7 @@ func setup(definition: Dictionary, program: Dictionary) -> void:
 		_build_part(i)
 	for line in PinballParts.cabinet():
 		_add_line(line, -1)
+	_add_line(PackedVector2Array(PinballParts.GATE), -1).collision_layer = LAYER_GATE
 	interpreter = BlockInterpreter.new(program, _queries(), _actions())
 	_raise(PinballBlocks.EVENT_GAME_START)
 	_serve_ball()
@@ -147,7 +150,7 @@ func _build_part(i: int) -> void:
 
 
 ## A wall along a line, with round ends and corners.
-func _add_line(line: PackedVector2Array, i: int) -> void:
+func _add_line(line: PackedVector2Array, i: int) -> PhysicsBody2D:
 	var body := _add_body(StaticBody2D.new(), i, WALL_BOUNCE)
 	for k in line.size() - 1:
 		var length := line[k].distance_to(line[k + 1])
@@ -159,6 +162,7 @@ func _add_line(line: PackedVector2Array, i: int) -> void:
 		var shape := _add_shape(body, capsule)
 		shape.position = (line[k] + line[k + 1]) / 2.0
 		shape.rotation = (line[k + 1] - line[k]).angle() + PI / 2.0
+	return body
 
 
 func _add_body(body: PhysicsBody2D, i: int, bounce: float) -> PhysicsBody2D:
@@ -233,10 +237,24 @@ func place_ball(ball: Ball, at: Vector2, velocity: Vector2) -> void:
 	ball.body.angular_velocity = 0.0
 	ball.before = at
 	ball.in_lane = _in_lane(at)
+	_set_gate(ball)
 
 
 static func _in_lane(at: Vector2) -> bool:
 	return at.x > PinballParts.LANE_X and at.y > PinballParts.LANE_TOP
+
+
+## True once a ball is clear of the gate, on the playfield's side.
+static func _past_gate(at: Vector2) -> bool:
+	var from: Vector2 = PinballParts.GATE[0]
+	var up: Vector2 = (PinballParts.GATE[1] - from).normalized().orthogonal()
+	return at.x < from.x - PinballParts.BALL_RADIUS \
+			or (at - from).dot(up) > PinballParts.BALL_RADIUS + PinballParts.WALL / 2.0
+
+
+## The gate is a wall only for balls that are not in the lane.
+static func _set_gate(ball: Ball) -> void:
+	ball.body.collision_mask = LAYER_TABLE | LAYER_BALL | (0 if ball.in_lane else LAYER_GATE)
 
 
 ## True while a ball waits on the plunger.
@@ -368,7 +386,9 @@ func _step_ball(ball: Ball) -> void:
 		return
 	if body.linear_velocity.length() > MAX_SPEED:
 		body.linear_velocity = body.linear_velocity.limit_length(MAX_SPEED)
-	ball.in_lane = _in_lane(at)
+	if ball.in_lane != _in_lane(at) and (not ball.in_lane or _past_gate(at)):
+		ball.in_lane = not ball.in_lane
+		_set_gate(ball)
 	if ball.in_lane and at.y > PinballParts.LAUNCH.y and body.linear_velocity.y >= 0.0:
 		# The plunger's tip carries it.
 		place_ball(ball, Vector2(PinballParts.LAUNCH.x, PinballParts.LAUNCH.y), Vector2.ZERO)

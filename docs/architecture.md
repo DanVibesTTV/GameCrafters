@@ -228,6 +228,7 @@ A table is 320 × 560 pixels, with a 40-pixel score display above it. `definitio
 
 - **Physics:** `PinballSim` uses Godot's 2D physics at 240 ticks per second, with ray-cast continuous collision on the balls. These are the settings the test in `experiments/pinball_physics` recommended. Every table has a physics space of its own. While a table runs, the runtime raises the project's physics rate, and puts it back after the last one.
 - **Repeatability:** a table does not play out identically on different builds, so scores can't be checked by replaying the inputs.
+- **Gate:** the launcher lane ends in a one-way gate on a collision layer of its own. A ball only collides with it once it has passed it, so balls can leave the lane but never fall back in.
 - **Ramps:** the table and the balls are on collision layers of their own, so that ramps can later get another layer. There are no ramps yet.
 - **Drawing:** `PinballView` only reads the sim and its events. The editor draws parts with the same `PinballArt`, so a table looks the same while it is built.
 - **Stuck balls:** a ball that has hardly moved for three seconds gets a push.

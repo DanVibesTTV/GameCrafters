@@ -14,6 +14,9 @@ const BALL_RADIUS := 8.0
 const WALL := 5.0
 const LANE_X := 290.0
 const LANE_TOP := 165.0
+## The one-way gate over the lane, from the lane's wall up to the arch. Balls
+## pass it from below; from above they roll off it onto the playfield.
+const GATE := [Vector2(LANE_X, LANE_TOP), Vector2(315, 140)]
 const LAUNCH := Vector2(303, 520)
 const PLUNGER_Y := 530.0
 ## The middle between the left wall and the launcher lane.

@@ -260,6 +260,18 @@ static func draw_ball_shadow(c: CanvasItem, at: Vector2) -> void:
 	c.draw_circle(at + SHADOW_BY, PinballParts.BALL_RADIUS, SHADOW)
 
 
+## The one-way gate at the end of the lane. It hangs on the arch and swings up
+## while a ball passes ([param open]).
+func draw_gate(c: CanvasItem, open := false) -> void:
+	var hinge: Vector2 = PinballParts.GATE[1]
+	var tip: Vector2 = PinballParts.GATE[0] + Vector2(3, -3)
+	if open:
+		tip = hinge + (tip - hinge).rotated(deg_to_rad(75))
+	c.draw_line(hinge, tip, OUTLINE, 5.0)
+	c.draw_line(hinge, tip, theme["trim"], 3.0)
+	c.draw_circle(hinge, 3.0, theme["shine"])
+
+
 ## The plunger in its lane, pulled back by [param charge].
 func draw_plunger(c: CanvasItem, charge: float) -> void:
 	var top := PinballParts.PLUNGER_Y + charge * 14.0
