@@ -128,12 +128,12 @@ static func is_fixed(part: Dictionary) -> bool:
 
 ## True for parts painted on the table, under the walls and the ball.
 static func is_flat(part: Dictionary) -> bool:
-	return part["type"] in ["rollover", "hole", "layer_hole", "light", "picture"]
+	return part["type"] in ["rollover", "hole", "layer_hole", "light", "text", "picture"]
 
 
 ## [param state]: "lamp" (PinballParts.Lamp), "flash" (1 right after a hit, fading
 ## to 0) and "swing" (flippers), "angle" for a part that has turned,
-## and "open" for a one-way wall that a ball passes. [param tick]: 60 a second, for animated sprites.
+## "open" for a one-way wall that a ball passes, and "text" for a text with its values. [param tick]: 60 a second, for animated sprites.
 func draw_part(c: CanvasItem, part: Dictionary, state: Dictionary = IDLE, tick: int = 0) -> void:
 	var at := PinballParts.position(part)
 	var lamp: int = state["lamp"]
@@ -156,6 +156,7 @@ func draw_part(c: CanvasItem, part: Dictionary, state: Dictionary = IDLE, tick: 
 		"sling": _draw_sling(c, part, color, flash)
 		"target": _draw_target(c, part, color, lit, flash)
 		"one_way": _draw_one_way(c, part, at, color, state.get("open", false))
+		"text": _draw_text(c, part, at, color, state.get("text", PinballText.sample(part["text"])))
 		"rollover": _draw_rollover(c, at, color, lit)
 		"hole": _draw_hole(c, part, at, color, flash, angle)
 		"floor": draw_upper_floor(c, part)
@@ -334,6 +335,17 @@ func _draw_one_way(c: CanvasItem, part: Dictionary, at: Vector2, color: Color, o
 	c.draw_colored_polygon(PackedVector2Array([at + out * 16.0, at + out * 5.0 + side * 8.0, at + out * 5.0 - side * 8.0]), OUTLINE)
 	c.draw_line(at - out * 9.0, at + out * 7.0, theme["shine"], 2.0)
 	c.draw_colored_polygon(PackedVector2Array([at + out * 13.5, at + out * 6.5 + side * 5.0, at + out * 6.5 - side * 5.0]), theme["shine"])
+
+
+static func _draw_text(c: CanvasItem, part: Dictionary, at: Vector2, color: Color, text: String) -> void:
+	if text == "":
+		return
+	var font_size: int = PinballParts.TEXT_SIZES[part["size"]]
+	var from := (PinballText.size(text, font_size) * Vector2(-0.5, 0.45)).round()
+	c.draw_set_transform(at, deg_to_rad(part["angle"]))
+	c.draw_string_outline(PinballText.FONT, from, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 4, OUTLINE)
+	c.draw_string(PinballText.FONT, from, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
+	c.draw_set_transform(Vector2.ZERO)
 
 
 func _draw_rollover(c: CanvasItem, at: Vector2, color: Color, lit: bool) -> void:

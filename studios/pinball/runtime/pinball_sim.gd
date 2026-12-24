@@ -870,7 +870,7 @@ func _actions() -> Dictionary:
 			balls_left = mini(balls_left + 1, 9)
 			_emit(&"extra_ball"),
 		"save_ball": func(p, _c): _save_until = maxi(_save_until, tick + p["seconds"] * TICK_RATE),
-		"show_message": func(p, _c): _emit(&"message", {"text": p["text"]}),
+		"show_message": func(p, c): _emit(&"message", {"text": PinballText.from_rule(p["text"], _names_in(c))}),
 		"win_game": func(_p, _c): _end("win"),
 		"end_game": func(_p, _c): _end("lose"),
 		"play_music_section": func(p, _c): _emit(&"music", {"op": "section", "section": p["section"], "switch": p["switch"]}),
@@ -878,6 +878,14 @@ func _actions() -> Dictionary:
 		"set_music_speed": func(p, _c): _emit(&"music", {"op": "speed", "percent": p["percent"]}),
 		"play_sound": func(p, _c): _emit(&"sound", {"sound": p["sound"]}),
 	}
+
+
+## The part and the timer a rule is about, by name.
+func _names_in(context: Dictionary) -> Dictionary:
+	var out := {"timer": context.get("timer", "")}
+	if _index.has(context.get("part", "")):
+		out["part"] = parts[_index[context["part"]]]["name"]
+	return out
 
 
 func _rule_sets(i: int, state: int) -> void:
