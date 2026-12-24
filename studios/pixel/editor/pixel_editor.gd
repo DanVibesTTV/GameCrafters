@@ -501,7 +501,7 @@ func _save() -> void:
 	sprite["version"] = doc["version"]
 	dirty = false
 	_refresh_title()
-	_set_status("Saved \"%s\". Use it in the Arcade tab under My sprites." % sprite["title"])
+	_set_status("Saved \"%s\". Use it in Arcade under My sprites." % sprite["title"])
 
 
 ## Goes on with a copy, so the saved sprite stays as it is.

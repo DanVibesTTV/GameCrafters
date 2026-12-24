@@ -136,7 +136,7 @@ func _rebuild_sections() -> void:
 	_start_pick.select(names.find(start))
 	var song := current_song(document)
 	if song.is_empty():
-		_info.text = "No music. Pick a pre-made song, or write one in TrackerStudio (tab at the top)."
+		_info.text = "No music. Pick a pre-made song, or write one in TrackerStudio under Shared Tools."
 	else:
 		_info.text = "Sections: %s. Rules can switch them with \"Play music section\"." % ", ".join(PackedStringArray(names))
 

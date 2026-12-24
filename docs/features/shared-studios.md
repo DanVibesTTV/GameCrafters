@@ -83,4 +83,4 @@ Look at by eye, because no test covers it: the web build with and without the fe
 
 ## Status
 
-**Review.** ChatGPT implemented the presentation pass on top of Claude's tests. Claude reviews the combined change before merge.
+**Reviewed.** Claude verified studio switching, saves, controls, sprite silhouettes and work area sizes. ChatGPT verified browser navigation and the guided Playtest outline. The owner decides when to merge.

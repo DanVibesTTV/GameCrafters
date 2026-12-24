@@ -14,7 +14,7 @@ const STUDIOS := [
 ## Where Pinball is in STUDIOS.
 const PINBALL := 3
 
-## Greys out the Pinball tab. GameCrafters: Arcade on the web shows it as an
+## Greys out the Pinball button. GameCrafters: Arcade on the web shows it as an
 ## upcoming feature until Pinball is released; the pinball build and the
 ## project run from Godot have it open. Tests set it before the app starts.
 var pinball_locked := OS.has_feature("web") and not OS.has_feature("pinball")
@@ -52,10 +52,10 @@ func _ready() -> void:
 		area.add_child(studio)
 		_studios.append(studio)
 		if studio is TrackerStudio:
-			studio.songs.document_bar.mount(slot, studio.songs)
-			studio.sounds.document_bar.mount(slot, studio.sounds)
+			studio.songs.document_bar.mount(slot, studio.songs, _branding())
+			studio.sounds.document_bar.mount(slot, studio.sounds, _branding())
 		else:
-			studio.document_bar.mount(slot, studio)
+			studio.document_bar.mount(slot, studio, _branding())
 	if pinball_locked:
 		_studio_buttons[PINBALL].disabled = true
 		_studio_buttons[PINBALL].tooltip_text = "Upcoming feature"
@@ -98,6 +98,24 @@ func show_studio(index: int) -> void:
 		_started.append(index)
 		studio.start_session()
 	_studio_buttons[index].button_pressed = true
+
+
+func _branding() -> Control:
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 6)
+	var icon := TextureRect.new()
+	icon.texture = preload("res://app/branding/icon.png")
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.custom_minimum_size.x = 27
+	line.add_child(icon)
+	var brand := Label.new()
+	brand.text = "GAMECRAFTERS"
+	brand.add_theme_font_override("font", preload("res://app/intro/VT323-Regular.ttf"))
+	brand.add_theme_font_size_override("font_size", 25)
+	brand.add_theme_color_override("font_color", Color("c8daff"))
+	line.add_child(brand)
+	return line
 
 
 func _switcher() -> Control:

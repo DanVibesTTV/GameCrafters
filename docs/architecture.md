@@ -41,7 +41,7 @@ studios/tracker/      TrackerStudio
                       SoundEditor, SoundView, SongHelp, SoundHelp, EffectDemo, EffectCurve
 studios/pixel/        PixelStudio
   editor/             PixelEditor, PixelCanvas, PixelHelp, FacingGuide
-app/main.tscn         browser app entry point (StudioHost: one tab per studio)
+app/main.tscn         browser app entry point (StudioHost: Game Builders and Shared Tools)
 tests/                headless test runner and fixtures
 ```
 
@@ -245,6 +245,6 @@ A table is 320 × 560 pixels, with a 40-pixel score display above it. `definitio
 - **Starlight** is the benchmark table, and **Sky Deck** the one with two layers. Both are made only of parts and rules that the editor offers. `tools/pinball_bot.gd` plays Starlight, or Sky Deck with the argument `decks`, and reports scores, game length and which parts were hit.
 - **Opening files:** each studio refuses the other's designs with a message, by the genre in the manifest.
 
-Until Pinball is released, web builds without the feature tag `pinball` grey out the tab and show "Upcoming feature" on hover (`pinball_locked` in `app/studio_host.gd`). Running the project from Godot has it open.
+Until Pinball is released, web builds without the feature tag `pinball` grey out the Pinball button and show "Upcoming feature" on hover (`pinball_locked` in `app/studio_host.gd`). Running the project from Godot has it open.
 
-The preset "Web (Pinball)" builds the same app with the feature tag `pinball`, which opens it on the Pinball tab. It saves into a browser database of its own, `gamecrafters-pinball`. Like the arcade editor's, it must never be renamed once players have saved tables in it.
+The preset "Web (Pinball)" builds the same app with the feature tag `pinball`, which opens the Pinball builder. It saves into a browser database of its own, `gamecrafters-pinball`. Like the arcade editor's, it must never be renamed once players have saved tables in it.
