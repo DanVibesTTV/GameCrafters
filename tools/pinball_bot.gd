@@ -1,6 +1,6 @@
 extends SceneTree
 ## Plays a pinball table by itself, many games at once, and prints how it went:
-##   godot --headless --fixed-fps 60 --path . --script res://tools/pinball_bot.gd -- [games=8] [seconds=120] [file.gwgame]
+##   godot --headless --fixed-fps 60 --path . --script res://tools/pinball_bot.gd -- [games=8] [seconds=120] [classic, decks or a file.gwgame]
 ## "--fixed-fps 60" makes it run as fast as it can. The bot flips when a ball is
 ## over a flipper, a bit late or not at all now and then, like a casual player.
 
@@ -17,6 +17,8 @@ func _initialize() -> void:
 			games = a.trim_prefix("games=").to_int()
 		elif a.begins_with("seconds="):
 			seconds = a.trim_prefix("seconds=").to_int()
+		elif StarterTable.KINDS.has(a):
+			doc = StarterTable.new_document(a)
 		else:
 			doc = GamePackage.read_file(a, PackedStringArray())
 	var result := PinballFormat.prepare(doc)
@@ -57,9 +59,11 @@ static func play(runtime: PinballRuntime, number: int) -> Dictionary:
 		if part["type"] != "flipper":
 			continue
 		for ball in sim.balls:
+			if ball.level != PinballParts.level(part) or ball.ramp >= 0:
+				continue
 			var d: Vector2 = (ball.body.position - PinballParts.position(part)).rotated(-deg_to_rad(part["angle"])) * Vector2(PinballParts.side(part), 1)
 			# Misses one in eight.
-			if d.x > 12.0 and d.x < 50.0 and d.y > -14.0 and d.y < 28.0 and (sim.tick / 120 + number) % 8 != 0:
+			if d.x > 12.0 and d.x < float(part["length"]) + 5.0 and d.y > -14.0 and d.y < 28.0 and (sim.tick / 120 + number) % 8 != 0:
 				out[part["side"]] = true
 	out["launch"] = sim.ball_ready() and sim.charge < 0.45 + 0.1 * ((sim.balls_left + number) % 5)
 	return out

@@ -6,6 +6,8 @@ extends Control
 ## The table changed. [param done] is false while a drag is still going.
 signal changed(done: bool)
 signal selection_changed
+## The layer to work on was switched here.
+signal level_changed
 ## A tool placed what it had to place, or was cancelled.
 signal tool_finished
 
@@ -20,6 +22,9 @@ var art: PinballArt
 var tool := "select": set = _set_tool
 ## Settings a placed part starts with, for example the side of a flipper.
 var tool_settings := {}
+## The layer to work on: 0 is the table, 1 the upper floor. Only its parts, and
+## ramps, can be picked. The other layer is dimmed.
+var level := 0: set = _set_level
 ## Ids of the selected parts.
 var selection: Array = []
 
@@ -39,6 +44,9 @@ var _box_from := Vector2.INF
 ## Cuts off what reaches over the table's edge.
 var _frame := Control.new()
 var _table := PinballView.Layer.new()
+var _upper := PinballView.Layer.new()
+## Ramps, the selection and the tool, over both layers.
+var _top := PinballView.Layer.new()
 
 
 func _init() -> void:
@@ -55,7 +63,10 @@ func _ready() -> void:
 	_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_frame)
 	_table.paint = _draw_table
-	_frame.add_child(_table)
+	_upper.paint = _draw_level.bind(1)
+	_top.paint = _draw_top
+	for layer in [_table, _upper, _top]:
+		_frame.add_child(layer)
 
 
 func show_table(p_definition: Dictionary, assets: Dictionary) -> void:
@@ -89,6 +100,29 @@ func _set_tool(value: String) -> void:
 	queue_redraw()
 
 
+func _set_level(value: int) -> void:
+	if level == value:
+		return
+	level = value
+	_wall.clear()
+	select(selection.filter(func(id): return can_pick(part_by_id(id))))
+	level_changed.emit()
+
+
+## True for a part of the layer being worked on. Ramps connect both.
+func can_pick(part: Dictionary) -> bool:
+	return part["type"] == "ramp" or PinballParts.level(part) == level
+
+
+## The settings a new part of this kind gets for the layer.
+func _level_settings(type: String) -> Dictionary:
+	var id := "upper" if level == 1 else "lower"
+	if type == "ramp":
+		# From the upper floor a ramp leads down.
+		return {"from": id, "to": "lower"}
+	return {"layer": id} if PinballParts.settings(type).has("layer") else {}
+
+
 # --- Changing the table -----------------------------------------------------------------
 
 func place(type: String, at: Vector2) -> Dictionary:
@@ -96,6 +130,7 @@ func place(type: String, at: Vector2) -> Dictionary:
 		return {}
 	var part := PinballParts.make(type, free_id("part", definition["parts"]), _free_name(type), at)
 	part.merge(tool_settings, true)
+	part.merge(_level_settings(type), true)
 	definition["parts"].append(part)
 	select([part["id"]])
 	changed.emit(true)
@@ -106,8 +141,9 @@ func finish_wall() -> void:
 	# A double click leaves the last point twice.
 	while _wall.size() >= 2 and _wall[-1].distance_to(_wall[-2]) < 2.0:
 		_wall.pop_back()
-	if _wall.size() >= 2 and definition["parts"].size() < PinballFormat.MAX_PARTS:
+	if _wall.size() >= (3 if tool == "floor" else 2) and definition["parts"].size() < PinballFormat.MAX_PARTS:
 		var part := PinballParts.make_line(tool, free_id("part", definition["parts"]), _free_name(tool), _wall)
+		part.merge(_level_settings(tool), true)
 		definition["parts"].append(part)
 		select([part["id"]])
 		changed.emit(true)
@@ -198,18 +234,20 @@ func _snapped(at: Vector2) -> Vector2:
 	return at.snapped(Vector2(GRID, GRID)) if _snap else at.round()
 
 
-## The part under the mouse. Smaller and upper parts win over walls, ramps and pictures.
+## The part under the mouse. Smaller and upper parts win over walls, ramps, pictures and floors.
 func pick(at: Vector2) -> String:
 	var best := ""
 	var best_rank := INF
 	for part in definition["parts"]:
+		if not can_pick(part):
+			continue
 		var distance := PinballParts.distance(part, at)
 		if part["type"] == "picture" and art.sprites.has(part.get("sprite", "")):
 			var half := art.sprites.image(part["sprite"]).get_size() / 2.0
-			distance = 0.0 if Rect2(PinballParts.position(part) - half, half * 2.0).has_point(at) else distance
+			distance = 0.0 if Rect2(-half, half * 2.0).has_point((at - PinballParts.position(part)).rotated(-deg_to_rad(part["angle"]))) else distance
 		if distance > PICK_RANGE:
 			continue
-		var rank: float = distance + {"picture": 100.0, "ramp": 50.0}.get(part["type"], 0.0)
+		var rank: float = distance + {"floor": 200.0, "picture": 100.0, "ramp": 50.0}.get(part["type"], 0.0)
 		if rank < best_rank or (rank == best_rank and best != ""):
 			best = part["id"]
 			best_rank = rank
@@ -380,7 +418,8 @@ func _drag() -> void:
 		var part := part_by_id(selection[0])
 		var at := PinballParts.position(part)
 		var by := rad_to_deg((PinballParts.turn_grip(part) - at).angle_to(_hover - at))
-		by = snappedf(float(part["angle"]) + by, 5.0 if _snap else 1.0) - float(part["angle"])
+		var now := float(PinballParts.turned(part))
+		by = snappedf(now + by, 5.0 if _snap else 1.0) - now
 		if roundi(by) != 0:
 			PinballParts.turn(part, roundi(by))
 			_drag_moved = Vector2.ONE
@@ -417,7 +456,7 @@ func _release(event: InputEventMouseButton) -> void:
 		var box := Rect2(_box_from, Vector2.ZERO).expand(_hover)
 		_box_from = Vector2.INF
 		if box.size.length() > 6.0:
-			var inside: Array = definition["parts"].filter(func(p): return box.intersects(PinballParts.bounds(p))).map(func(p): return p["id"])
+			var inside: Array = definition["parts"].filter(func(p): return can_pick(p) and box.intersects(PinballParts.bounds(p))).map(func(p): return p["id"])
 			if event.shift_pressed:
 				inside.append_array(selection.filter(func(id): return not id in inside))
 			select(inside)
@@ -454,7 +493,9 @@ func handle_key(event: InputEventKey) -> bool:
 		KEY_A:
 			if not event.ctrl_pressed:
 				return false
-			select(definition["parts"].map(func(p): return p["id"]))
+			select(definition["parts"].filter(can_pick).map(func(p): return p["id"]))
+		KEY_1, KEY_KP_1: level = 0
+		KEY_2, KEY_KP_2: level = 1
 		KEY_D:
 			if not event.ctrl_pressed:
 				return false
@@ -473,32 +514,46 @@ func _draw() -> void:
 	# The art sets transforms of its own, so it draws on a child that has the scale.
 	_frame.position = _origin()
 	_frame.size = PinballParts.SIZE * table_scale()
-	_table.scale = Vector2(table_scale(), table_scale())
-	_table.queue_redraw()
+	for layer in [_table, _upper, _top]:
+		layer.scale = Vector2(table_scale(), table_scale())
+		layer.queue_redraw()
+	_table.modulate = Color(0.45, 0.45, 0.5) if level == 1 else Color.WHITE
+	_upper.modulate = Color(1, 1, 1, 0.3) if level == 0 else Color.WHITE
 
 
 func _draw_table(c: CanvasItem) -> void:
 	if definition.is_empty():
 		return
-	var parts: Array = definition["parts"]
 	art.draw_floor(c)
-	for part in parts:
-		if part["type"] == "picture":
-			art.draw_part(c, part)
-	for part in parts:
-		if PinballArt.is_flat(part) and part["type"] != "picture":
-			art.draw_part(c, part)
-	for part in parts:
-		if part["type"] in ["wall", "post"]:
-			art.draw_part(c, part)
+	_draw_level(c, 0)
 	art.draw_cabinet(c)
 	art.draw_plunger(c, 0.0)
 	art.draw_gate(c)
 	art.draw_ball(c, art.cabinet.launch)
-	for part in parts:
-		if not PinballArt.is_flat(part) and not PinballArt.is_fixed(part):
-			art.draw_part(c, part)
-	for part in parts:
+
+
+## The parts of one layer, from the floor up. Lamps show how they start.
+func _draw_level(c: CanvasItem, which: int) -> void:
+	if definition.is_empty():
+		return
+	var parts: Array = definition["parts"].filter(func(p): return p["type"] != "ramp" and PinballParts.level(p) == which)
+	for wanted: Callable in [
+			func(p): return p["type"] == "floor",
+			func(p): return p["type"] == "picture",
+			func(p): return PinballArt.is_flat(p) and p["type"] != "picture",
+			func(p): return p["type"] in ["wall", "post"],
+			func(p): return not PinballArt.is_flat(p) and not PinballArt.is_fixed(p)]:
+		for part in parts.filter(wanted):
+			var state := PinballArt.IDLE
+			if PinballParts.has_lamp(part["type"]):
+				state = {"lamp": PinballParts.LAMP_STATES.find(part["start"]), "flash": 0.0, "swing": 0.0}
+			art.draw_part(c, part, state)
+
+
+func _draw_top(c: CanvasItem) -> void:
+	if definition.is_empty():
+		return
+	for part in definition["parts"]:
 		if part["type"] == "ramp":
 			art.draw_part(c, part)
 	for part in selected_parts():
@@ -520,11 +575,19 @@ func _draw_selected(c: CanvasItem, part: Dictionary) -> void:
 		c.draw_line(PinballParts.position(part), grip, Color(SELECTED, 0.5), 1.0)
 		c.draw_circle(grip, 5.0, PinballArt.OUTLINE)
 		c.draw_circle(grip, 4.0, SELECTED)
-	# Everything in the same group.
+	# Everything in the same group, with its place in the order rules go by.
 	if part.get("group", "") != "":
+		var number := 0
 		for other in definition["parts"]:
-			if other.get("group", "") == part["group"] and other != part:
-				c.draw_arc(PinballParts.position(other), PinballParts.radius(other) + 6.0, 0, TAU, 20, Color(SELECTED, 0.6), 1.0)
+			if other.get("group", "") != part["group"]:
+				continue
+			number += 1
+			var at := PinballParts.position(other)
+			if other != part:
+				c.draw_arc(at, PinballParts.radius(other) + 6.0, 0, TAU, 20, Color(SELECTED, 0.6), 1.0)
+			var font := get_theme_default_font()
+			c.draw_string_outline(font, at + Vector2(9, -7), str(number), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, 4, PinballArt.OUTLINE)
+			c.draw_string(font, at + Vector2(9, -7), str(number), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, SELECTED)
 
 
 func _draw_tool(c: CanvasItem) -> void:
@@ -537,6 +600,8 @@ func _draw_tool(c: CanvasItem) -> void:
 			if RampPath.new(ghost).length > 1.0:
 				art.draw_part(c, ghost)
 		elif line.size() > 1:
+			if tool == "floor" and line.size() > 2:
+				line.append(line[0])
 			c.draw_polyline(line, SELECTED, PinballParts.WALL)
 		if _hover.x > -50:
 			c.draw_circle(at, 3.0, SELECTED)

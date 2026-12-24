@@ -28,6 +28,9 @@ class Layer extends Node2D:
 		paint.call(self)
 
 
+## Pictures that move: animated ones, and those that rules turn. Part index -> true.
+var _live_pictures := {}
+
 ## The layers, bottom to top. Those that move are redrawn every frame.
 var _moving: Array[Layer] = []
 
@@ -36,19 +39,47 @@ func setup(definition: Dictionary, assets: Dictionary) -> void:
 	_definition = definition
 	art = PinballArt.new(definition, assets)
 	z_index = 1
-	_add_layer(func(c):
-		art.draw_floor(c)
-		_draw_parts(c, func(p): return p["type"] == "picture"), false)
-	_add_layer(func(c): _draw_parts(c, func(p): return PinballArt.is_flat(p) and p["type"] != "picture"), true)
-	_add_layer(func(c):
-		for ball in sim.balls.filter(_is_down):
-			PinballArt.draw_ball_shadow(c, ball.body.position), true)
-	_add_layer(func(c):
-		_draw_parts(c, func(p): return p["type"] in ["wall", "post"])
-		art.draw_cabinet(c), false)
-	_add_layer(_draw_middle, true)
+	var used := PinballFormat.rule_names(definition["rules"], "var")
+	for i in definition["parts"].size():
+		var part: Dictionary = definition["parts"][i]
+		if part["type"] == "picture" and art.sprites.has(part.get("sprite", "")) \
+				and (art.sprites.frame_count(part["sprite"]) > 1 or PinballParts.variables(part).keys().any(func(v): return v in used)):
+			_live_pictures[i] = true
+	_add_level(0)
+	if definition["parts"].any(func(p): return PinballParts.level(p) == 1 or p["type"] == "ramp" and p["to"] == "upper"):
+		_add_level(1)
 	_add_layer(func(c): _draw_parts(c, func(p): return p["type"] == "ramp"), false)
 	_add_layer(_draw_top, true)
+
+
+## The table (0) or the upper floor (1), with what stands on it and its balls.
+func _add_level(level: int) -> void:
+	_add_layer(func(c):
+		if level == 0:
+			art.draw_floor(c)
+		_draw_parts(c, func(p): return p["type"] == "floor" and level == 1)
+		_draw_pictures(c, level, false), false)
+	_add_layer(func(c):
+		_draw_pictures(c, level, true)
+		_draw_parts(c, func(p): return PinballArt.is_flat(p) and p["type"] != "picture" and PinballParts.level(p) == level), true)
+	_add_layer(func(c):
+		for ball in sim.balls:
+			if _is_down(ball) and ball.level == level:
+				PinballArt.draw_ball_shadow(c, ball.body.position), true)
+	_add_layer(func(c):
+		_draw_parts(c, func(p): return p["type"] in ["wall", "post"] and PinballParts.level(p) == level)
+		if level == 0:
+			art.draw_cabinet(c)
+		else:
+			art.draw_shell(c), false)
+	_add_layer(_draw_middle.bind(level), true)
+
+
+func _draw_pictures(c: CanvasItem, level: int, live: bool) -> void:
+	for i in _definition["parts"].size():
+		var part: Dictionary = _definition["parts"][i]
+		if part["type"] == "picture" and PinballParts.level(part) == level and _live_pictures.has(i) == live:
+			art.draw_part(c, part, _state(i), int(_time * 60.0))
 
 
 func _add_layer(paint: Callable, moving: bool) -> void:
@@ -93,21 +124,28 @@ func _draw_parts(c: CanvasItem, wanted: Callable) -> void:
 func _state(i: int) -> Dictionary:
 	if sim == null:
 		return PinballArt.IDLE
-	return {"angle": sim.hole_angle(i) if _definition["parts"][i]["type"] == "hole" else 0.0, "lit": sim.lit[i], "swing": sim.swing[i] * sim.swing[i],
+	var state := {"lamp": sim.lamps[i], "swing": sim.swing[i] * sim.swing[i],
 		"flash": clampf(1.0 - (_time - _hit_at[i]) / FLASH_TIME, 0.0, 1.0) if _hit_at.has(i) else 0.0}
+	var type: String = _definition["parts"][i]["type"]
+	if type == "one_way":
+		state["open"] = sim.is_open(i)
+	if type in PinballParts.WITH_DIRECTION:
+		state["angle"] = sim.hole_angle(i) if type == "hole" else sim.value_of(i, "direction")
+	return state
 
 
 static func _is_down(ball: PinballSim.Ball) -> bool:
 	return ball.ramp < 0 and not ball.flying
 
 
-func _draw_middle(c: CanvasItem) -> void:
-	art.draw_plunger(c, sim.charge)
-	art.draw_gate(c, sim.balls.any(func(b): return b.in_lane and b.body.position.y < art.cabinet.lane_top + 20.0))
+func _draw_middle(c: CanvasItem, level: int) -> void:
+	if level == 0:
+		art.draw_plunger(c, sim.charge)
+		art.draw_gate(c, sim.balls.any(func(b): return b.in_lane and b.body.position.y < art.cabinet.lane_top + 20.0))
 	for ball in sim.balls:
-		if ball.hole < 0 and _is_down(ball):
+		if ball.hole < 0 and _is_down(ball) and ball.level == level:
 			art.draw_ball(c, ball.body.position.round())
-	_draw_parts(c, func(p): return not PinballArt.is_flat(p) and not PinballArt.is_fixed(p))
+	_draw_parts(c, func(p): return not PinballArt.is_flat(p) and not PinballArt.is_fixed(p) and PinballParts.level(p) == level)
 
 
 ## What is above the ramps: their balls, and the display.

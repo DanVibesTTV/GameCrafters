@@ -55,13 +55,34 @@ func _name_row() -> void:
 	edit.tooltip_text = "Rules use this name"
 	var part: Dictionary = _parts[0]
 	edit.text_changed.connect(func(t):
-		part["name"] = t if t.strip_edges() != "" else PinballParts.TYPES[part["type"]]["label"]
+		var name: String = t if t.strip_edges() != "" else PinballParts.TYPES[part["type"]]["label"]
+		# Rules tell parts apart by name, so a name that is taken has to wait for another letter.
+		if document["definition"]["parts"].any(func(p): return p["name"] == name and not is_same(p, part)):
+			return
+		_rename_variables(part, name)
+		part["name"] = name
 		changed.emit(true))
+	edit.focus_exited.connect(func(): edit.text = part["name"])
 	add_child(edit)
+	var names := PinballParts.variables(part).keys()
+	if not names.is_empty():
+		_note("Rules can change it as a variable: %s" % ", ".join(names))
+
+
+## Rules that change "kick.<old name>" follow the part to its new name.
+func _rename_variables(part: Dictionary, name: String) -> void:
+	var renamed := part.duplicate()
+	renamed["name"] = name
+	var from := PinballParts.variables(part).keys()
+	var to := PinballParts.variables(renamed).keys()
+	for block in PinballFormat.rule_blocks(document["definition"]["rules"]):
+		var i := from.find(block.get("params", {}).get("var", ""))
+		if i >= 0:
+			block["params"]["var"] = to[i]
 
 
 func _setting_row(key: String, spec: Dictionary) -> void:
-	var value = _parts[0][key]
+	var value = _parts[0].get(key, spec["default"])
 	match spec["type"]:
 		"bool":
 			var check := CheckBox.new()
@@ -73,7 +94,7 @@ func _setting_row(key: String, spec: Dictionary) -> void:
 				changed.emit(false))
 			add_child(check)
 		"enum":
-			var labels: Array = spec["values"].map(func(v): return String(v).capitalize())
+			var labels: Array = spec.get("labels", spec["values"].map(func(v): return String(v).capitalize()))
 			_pick_row(spec["label"], labels, spec["values"].find(value), func(i):
 				_set_all(key, spec["values"][i])
 				# Other settings may matter now.
@@ -122,6 +143,8 @@ func _group_row() -> void:
 	pick.set_item_disabled(groups.size() + 1, groups.size() >= PinballFormat.MAX_GROUPS)
 	if current == "":
 		return
+	if _parts.size() == 1:
+		_order_row(current)
 	var group: Dictionary = groups[groups.find_custom(func(g): return g["id"] == current)]
 	var row := HBoxContainer.new()
 	var edit := LineEdit.new()
@@ -148,6 +171,30 @@ func _group_row() -> void:
 	add_child(row)
 
 
+## The part's place in its group, which "Light the next" and "Cycle lights" go by.
+func _order_row(group: String) -> void:
+	var parts: Array = document["definition"]["parts"]
+	var part: Dictionary = _parts[0]
+	var members := parts.filter(func(p): return p.get("group", "") == group)
+	if members.size() < 2:
+		return
+	var spin := SpinBox.new()
+	spin.min_value = 1
+	spin.max_value = members.size()
+	spin.value = members.find(part) + 1
+	spin.custom_minimum_size.x = 90
+	spin.tooltip_text = "Rules that light the next one or cycle the lights go in this order. The table shows the numbers."
+	spin.value_changed.connect(func(v):
+		# The group's members swap around in the places they have in the list of parts.
+		var places := members.map(func(p): return parts.find_custom(func(q): return is_same(p, q)))
+		members.remove_at(members.find_custom(func(p): return is_same(p, part)))
+		members.insert(int(v) - 1, part)
+		for i in members.size():
+			parts[places[i]] = members[i]
+		changed.emit(false))
+	_row("Place in group", spin)
+
+
 func _new_group() -> void:
 	var groups: Array = document["definition"]["groups"]
 	var id := TableCanvas.free_id("group", groups)
@@ -161,25 +208,39 @@ func _sprite_row() -> void:
 	for id in own:
 		if not _sprites.any(func(s): return s["sprite_id"] == id) and SpriteFormat.prepare(own[id]).ok():
 			_sprites.append(own[id])
-	var current: String = _parts[0].get("sprite", "")
-	var pick := _pick_row("Look", ["Built-in"] + _sprites.map(func(s): return s["title"]),
-		0 if current == "" else (_sprites.find_custom(func(s): return s["sprite_id"] == current) + 1 if _sprites.any(func(s): return s["sprite_id"] == current) else -1),
-		func(i): use_sprite({} if i == 0 else _sprites[i - 1]))
-	pick.tooltip_text = "Draw your own in PixelStudio (tab at the top). The size the ball hits stays the part's own."
-	for i in _sprites.size():
-		pick.set_item_icon(i + 1, SpriteSet.icon(SpriteFormat.images(_sprites[i])[0]))
+	var lamps := _parts.all(func(p): return PinballParts.has_lamp(p["type"]))
+	var worn := _parts.all(func(p): return p.get("sprite", "") != "")
+	_sprite_pick("sprite", "Image, off" if lamps and worn else "Look", "Built-in", "Draw your own in PixelStudio (tab at the top). The size the ball hits stays the part's own.")
+	if worn and lamps:
+		_sprite_pick("sprite_lit", "Image, lit", "Brighter", "What the light looks like while it is lit.")
+		_sprite_pick("sprite_blinking", "Image, blinking", "Off, lit, off", "What the light looks like while it blinks. An image with several frames plays them, a still one takes turns with the image for off.")
+	if worn and _parts.all(func(p): return p["type"] != "picture"):
+		_setting_row("sprite_angle", {"type": "int", "min": 0, "max": 359, "step": 5, "default": 0, "label": "Image turned (°)"})
 	if _sprites.is_empty():
 		_note("Draw your own look in PixelStudio (tab at the top) and save it there.")
 
 
+func _sprite_pick(key: String, label: String, none: String, tip: String) -> void:
+	var current: String = _parts[0].get(key, "")
+	var at := _sprites.find_custom(func(s): return s["sprite_id"] == current)
+	var pick := _pick_row(label, [none] + _sprites.map(func(s): return s["title"]), 0 if current == "" else (at + 1 if at >= 0 else -1), func(i):
+		use_sprite({} if i == 0 else _sprites[i - 1], key)
+		show_parts.call_deferred(document, _parts))
+	pick.tooltip_text = tip
+	for i in _sprites.size():
+		pick.set_item_icon(i + 1, SpriteSet.icon(SpriteFormat.images(_sprites[i])[0]))
+
+
 ## Gives the selected parts a sprite ({} = the built-in look) and keeps the
-## design's assets to the sprites it uses.
-func use_sprite(sprite: Dictionary) -> void:
+## design's assets to the sprites it uses. [param key]: one of PinballParts.SPRITE_KEYS.
+func use_sprite(sprite: Dictionary, key: String = "sprite") -> void:
 	for p in _parts:
-		if sprite.is_empty():
-			p.erase("sprite")
-		else:
-			p["sprite"] = sprite["sprite_id"]
+		if not sprite.is_empty():
+			p[key] = sprite["sprite_id"]
+			continue
+		# The other images go with the first one.
+		for k in PinballParts.SPRITE_KEYS + ["sprite_angle"] if key == "sprite" else [key]:
+			p.erase(k)
 	var assets: Dictionary = document.get_or_add("assets", {})
 	var have: Dictionary = assets.get_or_add("sprites", {})
 	if not sprite.is_empty():
@@ -215,7 +276,7 @@ func _pick_row(label: String, items: Array, selected: int, apply: Callable) -> O
 	pick.focus_mode = Control.FOCUS_NONE
 	pick.fit_to_longest_item = false
 	pick.clip_text = true
-	pick.custom_minimum_size.x = 120
+	pick.custom_minimum_size.x = 132
 	pick.add_theme_constant_override("icon_max_width", 24)
 	for i in items:
 		pick.add_item(i)

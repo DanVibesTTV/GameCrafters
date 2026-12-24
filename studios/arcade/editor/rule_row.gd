@@ -34,6 +34,8 @@ var sideways := false
 ## What a studio's own parameter types can name: type -> [{"id", "label"}], for
 ## example the parts of a pinball table. Set before setup().
 var choices := {}
+## Names offered beside a text setting: its name or its type -> [text].
+var suggestions := {}
 ## Turns an enum value into its label. The arcade's labels by default.
 var value_label := Callable()
 
@@ -481,7 +483,8 @@ func _build_params(container: Control, spec: Dictionary, block: Dictionary) -> v
 				var spin := SpinBox.new()
 				spin.min_value = float(p.get("min", -999999))
 				spin.max_value = float(p.get("max", 999999))
-				spin.step = 1.0 if p["type"] == "int" else 0.5
+				spin.step = 1.0 if p["type"] == "int" else 0.1
+				spin.custom_arrow_step = 1.0 if p["type"] == "int" else 0.5
 				spin.value = float(values.get(name, 0))
 				spin.custom_minimum_size.x = 96
 				spin.value_changed.connect(func(v): values[name] = int(v) if p["type"] == "int" else v; changed.emit())
@@ -490,9 +493,28 @@ func _build_params(container: Control, spec: Dictionary, block: Dictionary) -> v
 				var edit := LineEdit.new()
 				edit.text = String(values.get(name, ""))
 				edit.custom_minimum_size.x = 140
-				edit.max_length = 32
+				edit.max_length = 40
 				edit.text_changed.connect(func(t): values[name] = t; changed.emit())
 				container.add_child(edit)
+				var names: Array = suggestions.get(name, suggestions.get(p.get("type"), []))
+				if not names.is_empty():
+					container.add_child(_name_menu(names, edit))
+
+
+## A button that lists names to put into a text field.
+func _name_menu(names: Array, edit: LineEdit) -> MenuButton:
+	var menu := MenuButton.new()
+	menu.icon = _arrow_icon(1)
+	menu.tooltip_text = "Pick a name"
+	menu.custom_minimum_size.x = 28
+	menu.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	for n in names:
+		menu.get_popup().add_item(n)
+	menu.get_popup().max_size.y = 360
+	menu.get_popup().index_pressed.connect(func(i):
+		edit.text = names[i]
+		edit.text_changed.emit(names[i]))
+	return menu
 
 
 func _choice_pick(list: Array, values: Dictionary, name: String) -> OptionButton:

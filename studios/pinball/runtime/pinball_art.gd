@@ -15,7 +15,9 @@ const SHADOW := Color(0, 0, 0, 0.35)
 const SHADOW_BY := Vector2(3, 4)
 const OUTLINE := Color("0a0b18")
 ## The state of a part nobody is playing with, for the editor.
-const IDLE := {"lit": false, "flash": 0.0, "swing": 0.0}
+const IDLE := {"lamp": PinballParts.Lamp.OFF, "flash": 0.0, "swing": 0.0}
+## A blinking lamp is on this long and then off as long, in ticks (60 a second).
+const BLINK := 14
 
 var theme: Dictionary
 var sprites: SpriteSet
@@ -68,9 +70,34 @@ func _draw_lane(c: CanvasItem) -> void:
 		c.draw_polyline(PackedVector2Array([tip + Vector2(-4, 4), tip, tip + Vector2(4, 4)]), Color(theme["trim"], 0.4), 2.0)
 
 
+## The shell again, over the edges of upper floors.
+func draw_shell(c: CanvasItem) -> void:
+	_draw_wall(c, cabinet.shell, _shell_color)
+
+
 func draw_cabinet(c: CanvasItem) -> void:
 	for line in cabinet.walls():
 		_draw_wall(c, line, _shell_color)
+
+
+## An upper floor: see-through, cut off at the shell, with its rails.
+func draw_upper_floor(c: CanvasItem, part: Dictionary) -> void:
+	var color: Color = PinballParts.COLORS[part["color"]]
+	var alpha := 1.0 - float(part["clear"]) / 100.0
+	var pieces := Geometry2D.intersect_polygons(PinballParts.floor_outline(part), cabinet.shell)
+	for piece in pieces:
+		if Geometry2D.triangulate_polygon(piece).is_empty():
+			continue
+		c.draw_set_transform(SHADOW_BY * 2.0)
+		c.draw_colored_polygon(piece, Color(SHADOW, SHADOW.a * alpha))
+		c.draw_set_transform(Vector2.ZERO)
+		c.draw_colored_polygon(piece, Color(theme["rays"].lerp(color, 0.22), alpha))
+		var rim := piece.duplicate()
+		rim.append(piece[0])
+		c.draw_polyline(rim, Color(color.lerp(Color.WHITE, 0.3), 0.8), 2.0)
+	for rail in PinballParts.floor_rails(part):
+		for seen in Geometry2D.intersect_polyline_with_polygon(rail, cabinet.shell):
+			_draw_wall(c, seen, color)
 
 
 func _draw_wall(c: CanvasItem, line: PackedVector2Array, color: Color) -> void:
@@ -96,24 +123,30 @@ static func _thick(c: CanvasItem, line: PackedVector2Array, width: float, color:
 
 ## True for parts that never change while playing.
 static func is_fixed(part: Dictionary) -> bool:
-	return part["type"] in ["wall", "post", "picture", "ramp"]
+	return part["type"] in ["wall", "post", "picture", "ramp", "floor"]
 
 
 ## True for parts painted on the table, under the walls and the ball.
 static func is_flat(part: Dictionary) -> bool:
-	return part["type"] in ["rollover", "hole", "light", "picture"]
+	return part["type"] in ["rollover", "hole", "layer_hole", "light", "picture"]
 
 
-## [param state]: "lit", "flash" (1 right after a hit, fading to 0) and "swing"
-## (flippers), and "angle" for a hole that has turned. [param tick]: 60 a second, for animated sprites.
+## [param state]: "lamp" (PinballParts.Lamp), "flash" (1 right after a hit, fading
+## to 0) and "swing" (flippers), "angle" for a part that has turned,
+## and "open" for a one-way wall that a ball passes. [param tick]: 60 a second, for animated sprites.
 func draw_part(c: CanvasItem, part: Dictionary, state: Dictionary = IDLE, tick: int = 0) -> void:
 	var at := PinballParts.position(part)
-	var lit: bool = state["lit"]
+	var lamp: int = state["lamp"]
+	var lit := lamp == PinballParts.Lamp.LIT or lamp == PinballParts.Lamp.BLINKING and tick % (BLINK * 2) < BLINK
+	var angle := float(state.get("angle", part.get("angle", 0)))
+	if part["type"] == "target" and part["drop"] and lamp == PinballParts.Lamp.LIT:
+		c.draw_colored_polygon(PinballParts.target_outline(part), Color(OUTLINE, 0.6))
+		return
 	var flash: float = state["flash"]
 	var color: Color = PinballParts.COLORS.get(part.get("color", "white"), Color.WHITE)
 	var sprite: String = part.get("sprite", "")
 	if sprites.has(sprite):
-		_draw_sprite(c, part, at, sprite, lit, flash, color, tick)
+		_draw_sprite(c, part, at, lamp, lit, flash, color, tick, PinballParts.image_angle(part, angle))
 		return
 	match part["type"]:
 		"wall": _draw_wall(c, PinballParts.wall_line(part), theme["wall"])
@@ -122,31 +155,58 @@ func draw_part(c: CanvasItem, part: Dictionary, state: Dictionary = IDLE, tick: 
 		"bumper": _draw_bumper(c, part, at, color, flash)
 		"sling": _draw_sling(c, part, color, flash)
 		"target": _draw_target(c, part, color, lit, flash)
+		"one_way": _draw_one_way(c, part, at, color, state.get("open", false))
 		"rollover": _draw_rollover(c, at, color, lit)
-		"hole": _draw_hole(c, part, at, color, flash, state.get("angle", float(part["angle"])))
+		"hole": _draw_hole(c, part, at, color, flash, angle)
+		"floor": draw_upper_floor(c, part)
+		"layer_hole": _draw_layer_hole(c, at, color, flash)
 		"post":
 			c.draw_circle(at + SHADOW_BY, part["radius"], SHADOW)
 			c.draw_circle(at, float(part["radius"]) + 1.0, OUTLINE)
 			c.draw_circle(at, part["radius"], theme["trim"])
 			c.draw_circle(at - Vector2(1, 1), maxf(1.0, float(part["radius"]) * 0.4), theme["shine"])
-		"light": _draw_light(c, part, at, color, lit)
+		"light": _draw_light(c, part, at, color, lit, angle)
 		"picture":
-			c.draw_rect(Rect2(at - Vector2(12, 12), Vector2(24, 24)), Color(1, 1, 1, 0.35), false, 1.0)
-			c.draw_line(at - Vector2(12, 12), at + Vector2(12, 12), Color(1, 1, 1, 0.35))
+			c.draw_set_transform(at, deg_to_rad(angle))
+			c.draw_rect(Rect2(-12, -12, 24, 24), Color(1, 1, 1, 0.35), false, 1.0)
+			c.draw_line(Vector2(-12, -12), Vector2(12, 12), Color(1, 1, 1, 0.35))
+			c.draw_set_transform(Vector2.ZERO)
 
 
-func _draw_sprite(c: CanvasItem, part: Dictionary, at: Vector2, sprite: String, lit: bool, flash: float, color: Color, tick: int) -> void:
-	if part["type"] == "target" and part["drop"] and lit:
-		c.draw_colored_polygon(PinballParts.target_outline(part), Color(OUTLINE, 0.6))
-		return
-	if lit and PinballParts.has_lamp(part["type"]):
+## The image for what a lamp does now: [sprite id, true if it shows the state by itself].
+## [param on]: a blinking lamp is in its bright half.
+func _lamp_image(part: Dictionary, lamp: int, on: bool) -> Array:
+	var blinking: String = part.get("sprite_blinking", "")
+	if lamp == PinballParts.Lamp.BLINKING and sprites.has(blinking):
+		# An image with several frames blinks by itself. A still one takes turns with "off".
+		return [blinking if on or sprites.frame_count(blinking) > 1 else part["sprite"], true]
+	if sprites.has(part.get("sprite_lit", "")):
+		return [part["sprite_lit"] if on else part["sprite"], true]
+	return [part["sprite"], false]
+
+
+func _draw_sprite(c: CanvasItem, part: Dictionary, at: Vector2, lamp: int, lit: bool, flash: float, color: Color, tick: int, angle: float) -> void:
+	var has_lamp := PinballParts.has_lamp(part["type"])
+	var look := _lamp_image(part, lamp, lit) if has_lamp else [part["sprite"], true]
+	var sprite: String = look[0]
+	if lit and has_lamp and not look[1]:
 		_glow(c, at, PinballParts.radius(part) + 8.0, color)
-	# A lamp that is off is dimmer. A hit makes any sprite jump and light up.
-	var tint := Color.WHITE if lit or not PinballParts.has_lamp(part["type"]) or part["type"] == "target" else Color(0.6, 0.6, 0.65)
+	# Without an image of its own for "lit", a lamp that is off is dimmer.
+	# A hit makes any sprite jump and light up.
+	var tint := Color.WHITE if lit or look[1] or part["type"] == "target" else Color(0.6, 0.6, 0.65)
 	tint = tint.lerp(Color(1.8, 1.8, 1.8), flash)
 	if not is_flat(part):
-		sprites.draw(c, sprite, at + SHADOW_BY, 1.0, SHADOW, tick)
-	sprites.draw(c, sprite, at - Vector2(0, roundf(flash * 2.0)), 1.0, tint, tick)
+		_draw_turned(c, sprite, at + SHADOW_BY, SHADOW, tick, angle)
+	_draw_turned(c, sprite, at - Vector2(0, roundf(flash * 2.0)), tint, tick, angle)
+
+
+func _draw_turned(c: CanvasItem, sprite: String, at: Vector2, tint: Color, tick: int, angle: float) -> void:
+	if is_zero_approx(angle):
+		sprites.draw(c, sprite, at, 1.0, tint, tick)
+		return
+	c.draw_set_transform(at, deg_to_rad(angle))
+	sprites.draw(c, sprite, Vector2.ZERO, 1.0, tint, tick)
+	c.draw_set_transform(Vector2.ZERO)
 
 
 static func _glow(c: CanvasItem, at: Vector2, radius: float, color: Color) -> void:
@@ -246,9 +306,6 @@ func _draw_sling(c: CanvasItem, part: Dictionary, color: Color, flash: float) ->
 
 func _draw_target(c: CanvasItem, part: Dictionary, color: Color, lit: bool, flash: float) -> void:
 	var p := PinballParts.target_outline(part)
-	if part["drop"] and lit:
-		c.draw_colored_polygon(p, Color(OUTLINE, 0.6))
-		return
 	if lit:
 		_glow(c, PinballParts.position(part), float(part["length"]) / 2.0 + 8.0, color)
 	c.draw_set_transform(SHADOW_BY)
@@ -259,6 +316,24 @@ func _draw_target(c: CanvasItem, part: Dictionary, color: Color, lit: bool, flas
 	c.draw_polyline(p, OUTLINE, 1.0)
 	if part["drop"]:
 		c.draw_line(p[0].lerp(p[3], 0.5), p[1].lerp(p[2], 0.5), Color("f2f4ff"), 1.0)
+
+
+## A thin wall with an arrow through it. It fades while a ball passes.
+func _draw_one_way(c: CanvasItem, part: Dictionary, at: Vector2, color: Color, open: bool) -> void:
+	var line := PinballParts.one_way_line(part)
+	var out := Vector2.from_angle(deg_to_rad(part["angle"]))
+	var side := out.orthogonal()
+	if not open:
+		c.draw_line(line[0] + SHADOW_BY, line[1] + SHADOW_BY, SHADOW, PinballParts.WALL)
+		c.draw_line(line[0], line[1], OUTLINE, PinballParts.WALL + 2.0)
+	c.draw_line(line[0], line[1], Color(color, 0.4 if open else 1.0), PinballParts.WALL - 1.0)
+	for end in line:
+		c.draw_circle(end, 3.5, OUTLINE)
+		c.draw_circle(end, 2.5, theme["shine"])
+	c.draw_line(at - out * 10.0, at + out * 8.0, OUTLINE, 5.0)
+	c.draw_colored_polygon(PackedVector2Array([at + out * 16.0, at + out * 5.0 + side * 8.0, at + out * 5.0 - side * 8.0]), OUTLINE)
+	c.draw_line(at - out * 9.0, at + out * 7.0, theme["shine"], 2.0)
+	c.draw_colored_polygon(PackedVector2Array([at + out * 13.5, at + out * 6.5 + side * 5.0, at + out * 6.5 - side * 5.0]), theme["shine"])
 
 
 func _draw_rollover(c: CanvasItem, at: Vector2, color: Color, lit: bool) -> void:
@@ -282,7 +357,20 @@ func _draw_hole(c: CanvasItem, part: Dictionary, at: Vector2, color: Color, flas
 	c.draw_colored_polygon(PackedVector2Array([at + out * 21.0, at + out * 15.0 + out.orthogonal() * 4.0, at + out * 15.0 - out.orthogonal() * 4.0]), color)
 
 
-func _draw_light(c: CanvasItem, part: Dictionary, at: Vector2, color: Color, lit: bool) -> void:
+## Looks down on the table below, with an arrow that says where the ball goes.
+func _draw_layer_hole(c: CanvasItem, at: Vector2, color: Color, flash: float) -> void:
+	if flash > 0.0:
+		_glow(c, at, 14.0 + 10.0 * flash, color)
+	var r := PinballParts.LAYER_HOLE_RADIUS
+	c.draw_circle(at, r + 1.0, OUTLINE)
+	c.draw_circle(at, r, color)
+	c.draw_circle(at, r - 2.0, theme["deep"].darkened(0.4))
+	c.draw_circle(at + Vector2(1, 2), r - 4.0, theme["floor"])
+	for y in [-3.0, 2.0]:
+		c.draw_polyline(PackedVector2Array([at + Vector2(-4, y - 2), at + Vector2(0, y + 2), at + Vector2(4, y - 2)]), color, 2.0)
+
+
+func _draw_light(c: CanvasItem, part: Dictionary, at: Vector2, color: Color, lit: bool, angle: float) -> void:
 	if lit:
 		_glow(c, at, 16.0, color)
 	var fill := color.lerp(Color.WHITE, 0.35) if lit else color.darkened(0.6)
@@ -294,7 +382,7 @@ func _draw_light(c: CanvasItem, part: Dictionary, at: Vector2, color: Color, lit
 			c.draw_colored_polygon(star(at, 10.0, 5.0), OUTLINE)
 			c.draw_colored_polygon(star(at, 8.0, 4.0), fill)
 		"arrow":
-			c.draw_set_transform(at, deg_to_rad(part["angle"]))
+			c.draw_set_transform(at, deg_to_rad(angle))
 			c.draw_colored_polygon(PackedVector2Array([Vector2(13, 0), Vector2(-9, -9), Vector2(-5, 0), Vector2(-9, 9)]), OUTLINE)
 			c.draw_colored_polygon(PackedVector2Array([Vector2(10, 0), Vector2(-6, -6), Vector2(-3, 0), Vector2(-6, 6)]), fill)
 			c.draw_set_transform(Vector2.ZERO)

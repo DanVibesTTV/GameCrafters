@@ -20,6 +20,7 @@ const TARGET_THICK := 5.0
 const ROLLOVER_RADIUS := 8.0
 const HOLE_RADIUS := 10.0
 const LIGHT_RADIUS := 6.0
+const LAYER_HOLE_RADIUS := 11.0
 const SLING := [Vector2(-16, -41), Vector2(-16, 21), Vector2(15, 42)]
 
 const COLORS := {
@@ -30,17 +31,35 @@ const COLORS := {
 const _SIDE := {"type": "enum", "values": ["left", "right"], "default": "left", "label": "Side"}
 const _POWER := {"type": "int", "min": 20, "max": 200, "default": 100, "step": 5, "label": "Kick (%)"}
 const _TURN := {"type": "int", "min": -180, "max": 180, "default": 0, "step": 5, "label": "Turned (°)"}
+const _LAYER := {"type": "enum", "values": ["lower", "upper"], "labels": ["1 (table)", "2 (upper)"], "default": "lower", "label": "Layer"}
+const _START := {"type": "enum", "values": ["off", "lit", "blinking"], "default": "off", "label": "At the start"}
+
+## What a lamp can do. The order is that of [constant LAMP_STATES].
+enum Lamp { OFF, LIT, BLINKING }
+const LAMP_STATES := ["off", "lit", "blinking"]
+## Settings that rules can change while playing, through the variable
+## "kick.<name of the part>" and so on: name -> setting.
+const LIVE := {"kick": "power", "hold": "hold", "direction": "angle"}
+## Parts whose angle is only a direction. The others would have to move through the ball.
+const WITH_DIRECTION := ["hole", "light", "picture"]
 
 ## Kind -> label, tip and settings (specs as in BlockLibrary, plus "label" and "step").
 ## "when" names settings and the values they must have for this one to matter.
 ## "lamp": it can be lit, so rules and groups can use it.
+## [method settings] adds the ones many kinds share: "layer" and "start".
 const TYPES := {
 	"wall": {"label": "Wall", "tip": "Click to add points. Right click or Enter finishes the wall.",
 		"settings": {"curve": {"type": "bool", "default": false, "label": "Curved"}}},
 	"ramp": {"label": "Ramp", "tip": "Click where the ball rolls in, then along its way. Right click or Enter ends it, and the ball drops off there.",
 		"settings": {"curve": {"type": "bool", "default": true, "label": "Curved"},
 			"width": {"type": "int", "min": 20, "max": 40, "default": 26, "label": "Width"},
-			"climb": {"type": "int", "min": 0, "max": 200, "default": 40, "step": 10, "label": "Climb"}, "color": "blue"}},
+			"climb": {"type": "int", "min": 0, "max": 200, "default": 40, "step": 10, "label": "Climb"},
+			"from": {"type": "enum", "values": ["lower", "upper"], "labels": ["1 (table)", "2 (upper)"], "default": "lower", "label": "Starts on layer"},
+			"to": {"type": "enum", "values": ["lower", "upper"], "labels": ["1 (table)", "2 (upper)"], "default": "lower", "label": "Ends on layer"}, "color": "blue"}},
+	"floor": {"label": "Upper floor", "tip": "Layer 2 of the table. Click around its corners. Right click or Enter closes it. Balls get up there by a ramp that ends on layer 2.",
+		"settings": {"edge": {"type": "enum", "values": ["open_bottom", "closed", "open"], "labels": ["Open below", "All around", "None"], "default": "open_bottom", "label": "Rail"},
+			"clear": {"type": "int", "min": 0, "max": 80, "default": 20, "step": 5, "label": "See-through (%)"}, "color": "blue"}},
+	"layer_hole": {"label": "Layer hole", "tip": "A hole in the upper floor. The ball drops straight down to layer 1.", "settings": {"color": "white"}},
 	"flipper": {"label": "Flipper", "tip": "Moves with the left or the right flipper button.",
 		"settings": {"side": _SIDE, "length": {"type": "int", "min": 25, "max": 70, "default": 45, "label": "Length"}, "angle": _TURN}},
 	"bumper": {"label": "Bumper", "tip": "Kicks the ball away.",
@@ -52,6 +71,9 @@ const TYPES := {
 		"settings": {"angle": {"type": "int", "min": 0, "max": 359, "default": 90, "step": 5, "label": "Angle"},
 			"length": {"type": "int", "min": 10, "max": 40, "default": 20, "label": "Length"},
 			"drop": {"type": "bool", "default": false, "label": "Drops when hit"}, "color": "orange"}},
+	"one_way": {"label": "One-way wall", "tip": "Balls pass it the way the arrow points, and bounce off the other side.",
+		"settings": {"angle": {"type": "int", "min": 0, "max": 359, "default": 270, "step": 5, "label": "Lets through to"},
+			"length": {"type": "int", "min": 20, "max": 200, "default": 50, "step": 5, "label": "Length"}, "color": "pink"}},
 	"rollover": {"label": "Rollover", "tip": "Lights up when the ball rolls over it.", "lamp": true, "settings": {"color": "green"}},
 	"hole": {"label": "Hole", "tip": "Catches the ball, holds it, and throws it out again: one way, at random, or turned by a variable that your rules change.",
 		"settings": {"angle": {"type": "int", "min": 0, "max": 359, "default": 90, "step": 5, "label": "Throws to"},
@@ -63,13 +85,15 @@ const TYPES := {
 			"hold": {"type": "float", "min": 0.2, "max": 5.0, "default": 1.0, "step": 0.1, "label": "Holds (s)"}, "color": "purple"}},
 	"post": {"label": "Post", "tip": "A small rubber post the ball bounces off.",
 		"settings": {"radius": {"type": "int", "min": 3, "max": 12, "default": 4, "label": "Size"}}},
-	"light": {"label": "Light", "tip": "A lamp in the table. Rules turn it on and off.", "lamp": true,
+	"light": {"label": "Light", "tip": "A lamp in the table. Rules turn it off, on, or make it blink.", "lamp": true,
 		"settings": {"shape": {"type": "enum", "values": ["round", "arrow", "star"], "default": "round", "label": "Shape"},
 			"angle": {"type": "int", "min": 0, "max": 359, "default": 0, "step": 5, "label": "Angle", "when": {"shape": "arrow"}}, "color": "yellow"}},
-	"picture": {"label": "Picture", "tip": "A sprite from PixelStudio, painted on the table.", "settings": {}},
+	"picture": {"label": "Picture", "tip": "A sprite from PixelStudio, painted on the table.", "settings": {"angle": _TURN}},
 }
 ## Parts that can wear a PixelStudio sprite.
-const WITH_SPRITE := ["bumper", "target", "rollover", "hole", "post", "light", "picture"]
+const WITH_SPRITE := ["bumper", "target", "rollover", "hole", "layer_hole", "post", "light", "picture"]
+## The images a part can have. The last two are for lamps, and only used with the first.
+const SPRITE_KEYS := ["sprite", "sprite_lit", "sprite_blinking"]
 
 
 ## The settings a kind of part has. A color setting is written short in TYPES.
@@ -78,7 +102,34 @@ static func settings(type: String) -> Dictionary:
 	var specs: Dictionary = TYPES[type]["settings"]
 	for name in specs:
 		out[name] = specs[name] if name != "color" else {"type": "enum", "values": COLORS.keys(), "default": specs[name], "label": "Color"}
+	if has_lamp(type):
+		out["start"] = _START
+	if not type in ["ramp", "floor", "layer_hole"]:
+		out["layer"] = _LAYER
 	return out
+
+
+## 0 for a part on the table, 1 for one on the upper floor. A ramp is where it starts.
+static func level(part: Dictionary) -> int:
+	match part["type"]:
+		"floor", "layer_hole": return 1
+		"ramp": return int(part["from"] == "upper")
+	return int(part["layer"] == "upper")
+
+
+## The variables that change this part while playing: "kick.Red bumper" -> its setting.
+static func variables(part: Dictionary) -> Dictionary:
+	var out := {}
+	var specs: Dictionary = TYPES[part["type"]]["settings"]
+	for kind in LIVE:
+		if specs.has(LIVE[kind]) and (kind != "direction" or part["type"] in WITH_DIRECTION):
+			out["%s.%s" % [kind, part["name"]]] = LIVE[kind]
+	return out
+
+
+## True for a variable name that means a part's setting.
+static func is_live(variable: String) -> bool:
+	return "." in variable and LIVE.has(variable.get_slice(".", 0))
 
 
 ## False for a setting that does nothing with the part's other settings.
@@ -99,12 +150,12 @@ static func make(type: String, id: String, name: String, at: Vector2) -> Diction
 	return part
 
 
-## Walls and ramps are lines through points. Everything else stands in one place.
+## Walls, ramps and floors are lines through points. Everything else stands in one place.
 static func is_line(type: String) -> bool:
-	return type in ["wall", "ramp"]
+	return type in ["wall", "ramp", "floor"]
 
 
-## A wall or a ramp through [param points].
+## A wall, a ramp or a floor through [param points].
 static func make_line(type: String, id: String, name: String, points: Array) -> Dictionary:
 	var part := make(type, id, name, Vector2.ZERO)
 	part.erase("x")
@@ -114,7 +165,7 @@ static func make_line(type: String, id: String, name: String, points: Array) -> 
 
 
 static func make_wall(id: String, name: String, points: Array, curve := false) -> Dictionary:
-	return {"id": id, "type": "wall", "name": name, "curve": curve,
+	return {"id": id, "type": "wall", "name": name, "curve": curve, "layer": "lower",
 		"points": points.map(func(p): return [roundi(p.x), roundi(p.y)])}
 
 
@@ -158,6 +209,38 @@ static func wall_line(part: Dictionary) -> PackedVector2Array:
 	return line
 
 
+## The outline of an upper floor.
+static func floor_outline(part: Dictionary) -> PackedVector2Array:
+	return PackedVector2Array(part["points"].map(func(p): return Vector2(p[0], p[1])))
+
+
+## The rails along an upper floor's edge, one line each. "open_bottom" leaves out
+## the sides that face straight down, give or take 25 degrees.
+static func floor_rails(part: Dictionary) -> Array[PackedVector2Array]:
+	var out: Array[PackedVector2Array] = []
+	if part["edge"] == "open":
+		return out
+	var points := floor_outline(part)
+	var n := points.size()
+	var outward := -1.0 if Geometry2D.is_polygon_clockwise(points) else 1.0
+	var railed := range(n).map(func(i):
+		return part["edge"] == "closed" or ((points[(i + 1) % n] - points[i]).normalized().orthogonal() * outward).y < 0.9)
+	# Start behind an open side, so no rail is cut in two.
+	var first := railed.find(false) + 1
+	var rail := PackedVector2Array([points[first % n]])
+	for k in n:
+		var i := (first + k) % n
+		if railed[i]:
+			rail.append(points[(i + 1) % n])
+			continue
+		if rail.size() > 1:
+			out.append(rail)
+		rail = PackedVector2Array([points[(i + 1) % n]])
+	if rail.size() > 1:
+		out.append(rail)
+	return out
+
+
 ## A flipper around its pivot, not turned yet.
 static func flipper_outline(part: Dictionary) -> PackedVector2Array:
 	var s := side(part)
@@ -198,18 +281,48 @@ static func turn_grip(part: Dictionary) -> Vector2:
 			return position(part) + sling_out(part) * (20.0 + 14.0 * float(part["size"]) / 100.0)
 		"target":
 			return position(part) + Vector2.from_angle(deg_to_rad(part["angle"])) * (float(part["length"]) / 2.0 + 14.0)
-		"hole":
+		"hole", "one_way":
 			return position(part) + Vector2.from_angle(deg_to_rad(part["angle"])) * 32.0
 		"light":
 			if part["shape"] == "arrow":
 				return position(part) + Vector2.from_angle(deg_to_rad(part["angle"])) * 26.0
+		"picture":
+			return position(part) + Vector2.from_angle(deg_to_rad(float(part["angle"]) - 90.0)) * 26.0
+	if part.get("sprite", "") != "":
+		return position(part) + Vector2.from_angle(deg_to_rad(float(part.get("sprite_angle", 0)) - 90.0)) * (radius(part) + 16.0)
 	return Vector2.INF
 
 
-## Turns a part by [param degrees], within what its angle setting allows.
+static func _has_own_angle(part: Dictionary) -> bool:
+	return part["type"] in ["flipper", "sling", "target", "one_way", "hole", "picture"] or part["type"] == "light" and part["shape"] == "arrow"
+
+
+## The angle that [method turn] changes.
+static func turned(part: Dictionary) -> int:
+	return int(part["angle"] if _has_own_angle(part) else part.get("sprite_angle", 0))
+
+
+## Turns a part by [param degrees], within what its angle setting allows. Its
+## image turns with it. A round part only has its image to turn.
 static func turn(part: Dictionary, degrees: int) -> void:
-	var low: int = settings(part["type"])["angle"]["min"]
-	part["angle"] = wrapi(int(part["angle"]) + degrees, low, low + 360)
+	if _has_own_angle(part):
+		var low: int = settings(part["type"])["angle"]["min"]
+		part["angle"] = wrapi(int(part["angle"]) + degrees, low, low + 360)
+	if part.get("sprite", "") != "" and part["type"] != "picture":
+		part["sprite_angle"] = wrapi(int(part.get("sprite_angle", 0)) + degrees, 0, 360)
+
+
+## How far a part's image is turned, in degrees. [param angle] is its angle now.
+static func image_angle(part: Dictionary, angle: float) -> float:
+	if part["type"] == "picture":
+		return angle
+	return float(part.get("sprite_angle", 0)) + angle - float(part.get("angle", 0))
+
+
+## A one-way wall from end to end, across the way it lets balls through.
+static func one_way_line(part: Dictionary) -> PackedVector2Array:
+	var along := Vector2.from_angle(deg_to_rad(part["angle"])).orthogonal() * float(part["length"]) / 2.0
+	return PackedVector2Array([position(part) - along, position(part) + along])
 
 
 static func target_outline(part: Dictionary) -> PackedVector2Array:
@@ -224,6 +337,10 @@ static func distance(part: Dictionary, at: Vector2) -> float:
 	match part["type"]:
 		"wall":
 			return maxf(0.0, to_line(wall_line(part), at) - WALL / 2.0)
+		"one_way":
+			return maxf(0.0, to_line(one_way_line(part), at) - WALL / 2.0)
+		"floor":
+			return _to_outline(floor_outline(part), at)
 		"ramp":
 			return maxf(0.0, to_line(wall_line(part), at) - float(part["width"]) / 2.0 - WALL)
 		"flipper":
@@ -240,6 +357,7 @@ static func radius(part: Dictionary) -> float:
 	match part["type"]:
 		"rollover": return ROLLOVER_RADIUS
 		"hole": return HOLE_RADIUS
+		"layer_hole": return LAYER_HOLE_RADIUS
 		"light": return LIGHT_RADIUS
 		"picture": return 12.0
 	return float(part.get("radius", 8))
@@ -249,6 +367,8 @@ static func bounds(part: Dictionary) -> Rect2:
 	var points := PackedVector2Array()
 	match part["type"]:
 		"wall", "ramp": points = wall_line(part)
+		"floor": points = floor_outline(part)
+		"one_way": points = one_way_line(part)
 		"sling": points = sling_points(part)
 		"target": points = target_outline(part)
 		"flipper":
@@ -259,7 +379,7 @@ static func bounds(part: Dictionary) -> Rect2:
 	for p in points:
 		box = box.expand(p)
 	match part["type"]:
-		"wall": return box.grow(WALL / 2.0)
+		"wall", "one_way": return box.grow(WALL / 2.0)
 		"ramp": return box.grow(float(part["width"]) / 2.0 + WALL)
 	return box
 
