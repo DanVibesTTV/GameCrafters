@@ -31,6 +31,9 @@ static func read_controls() -> Dictionary:
 		"left": Input.is_action_pressed("arcade_left"),
 		"right": Input.is_action_pressed("arcade_right"),
 		"launch": Input.is_action_pressed("arcade_fire") or Input.is_action_pressed("arcade_down"),
+		"nudge_left": Input.is_action_pressed("arcade_nudge_left"),
+		"nudge_right": Input.is_action_pressed("arcade_nudge_right"),
+		"nudge_up": Input.is_action_pressed("arcade_up"),
 	}
 
 

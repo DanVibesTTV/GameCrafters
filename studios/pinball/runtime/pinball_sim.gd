@@ -34,6 +34,12 @@ const SLING_KICK := 560.0
 const HOLE_KICK := 520.0
 ## A ball faster than this jumps over a hole.
 const HOLE_SPEED := 900.0
+## Speed a nudge gives the balls. Up is a push from the front of the machine.
+const NUDGES := {"nudge_left": Vector2(-120, -40), "nudge_right": Vector2(120, -40), "nudge_up": Vector2(0, -140)}
+## Every nudge adds 1 to the sway, which calms down by this much a second. More
+## than [constant MAX_SWAY] is a warning, or a tilt when there are none left.
+const SWAY_CALM := 0.85
+const MAX_SWAY := 2.0
 const SWING_TIME := 0.035
 const LAUNCH_MIN := 560.0
 const LAUNCH_MAX := 1350.0
@@ -101,6 +107,10 @@ var swing: Array[float] = []
 ## How far the plunger is pulled back, 0 to 1.
 var charge := 0.0
 var outcome := ""
+## Nudged too hard: flippers, kicks and scoring are off until the ball is lost.
+var tilted := false
+## Tilt warnings given on this ball.
+var warnings := 0
 
 var _definition: Dictionary
 var _rng := RandomNumberGenerator.new()
@@ -121,6 +131,8 @@ var _touches: Array = []
 var _raised: Array = []
 var _flipper_down := {"left": false, "right": false}
 var _launch_held := false
+var _nudge_held := {}
+var _sway := 0.0
 var _save_until := 0
 var _to_launch := 0  # balls the table still has to serve
 var _next_ball_at := -1
@@ -406,7 +418,7 @@ func _launch(ball: Ball, power: float) -> void:
 func _lose_ball(ball: Ball) -> void:
 	balls.erase(ball)
 	ball.body.queue_free()
-	if tick < _save_until:
+	if tick < _save_until and not tilted:
 		_to_launch += 1
 		_emit(&"ball_saved")
 		_emit(&"message", {"text": "BALL SAVED"})
@@ -428,7 +440,8 @@ func step(controls: Dictionary) -> void:
 		return
 	tick += 1
 	var delta := 1.0 / TICK_RATE
-	_move_flippers(controls, delta)
+	_nudge(controls, delta)
+	_move_flippers({} if tilted else controls, delta)
 	_handle_touches()
 	for ball: Ball in balls.duplicate():
 		_step_ball(ball)
@@ -440,6 +453,9 @@ func step(controls: Dictionary) -> void:
 		if balls_left <= 0:
 			_end("lose")
 			return
+		tilted = false
+		warnings = 0
+		_sway = 0.0
 		_serve_ball()
 	if tick % TICK_RATE == 0:
 		_raise(PinballBlocks.EVENT_EVERY_SECOND)
@@ -480,6 +496,41 @@ func value_of(i: int, kind: String) -> float:
 	return float(interpreter.variables[_live[i][kind]] if _live[i].has(kind) else parts[i][PinballParts.LIVE[kind]])
 
 
+## A press of a nudge button pushes every ball that is rolling.
+func _nudge(controls: Dictionary, delta: float) -> void:
+	_sway = maxf(0.0, _sway - SWAY_CALM * delta)
+	var strength := float(_definition["nudge"]["strength"]) / 100.0
+	for button: String in NUDGES:
+		var down: bool = controls.get(button, false)
+		var pressed: bool = down and not _nudge_held.get(button, false)
+		_nudge_held[button] = down
+		var rolling := balls.filter(func(b): return not b.in_lane and b.hole < 0)
+		if not pressed or tilted or strength <= 0.0 or rolling.is_empty():
+			continue
+		for ball in rolling:
+			ball.body.linear_velocity += NUDGES[button] * strength
+		_emit(&"nudged", {"by": NUDGES[button].normalized()})
+		_raise(PinballBlocks.EVENT_NUDGED)
+		_sway += 1.0
+		if _sway <= MAX_SWAY:
+			continue
+		# A warning gives a moment to stop.
+		_sway = 1.0
+		if warnings < int(_definition["nudge"]["warnings"]):
+			warnings += 1
+			_emit(&"tilt_warning")
+			_emit(&"message", {"text": "Danger"})
+			_raise(PinballBlocks.EVENT_WARNING)
+			continue
+		tilted = true
+		charge = 0.0
+		_to_launch = 0
+		for ball in balls:
+			ball.auto = ball.auto or ball.in_lane
+		_emit(&"tilted")
+		_raise(PinballBlocks.EVENT_TILTED)
+
+
 func _move_flippers(controls: Dictionary, delta: float) -> void:
 	for s: String in _flipper_down:
 		var down: bool = controls.get(s, false)
@@ -499,6 +550,8 @@ func _move_flippers(controls: Dictionary, delta: float) -> void:
 func _handle_touches() -> void:
 	var touches := _touches
 	_touches = []
+	if tilted:
+		return
 	for t in touches:
 		var ball: Ball = t[0]
 		var i: int = t[1]
@@ -753,6 +806,8 @@ func _group_lit(group: String) -> bool:
 
 
 func _part_event(type: StringName, rule_event: String, i: int) -> void:
+	if tilted:
+		return
 	_emit(type, {"part": i, "pos": PinballParts.position(parts[i])})
 	_raise(rule_event, {"part": parts[i]["id"], "group": parts[i].get("group", "")}, i if PinballParts.has_lamp(parts[i]["type"]) else -1)
 
@@ -792,7 +847,9 @@ func _queries() -> Dictionary:
 
 func _actions() -> Dictionary:
 	return {
-		"add_score": func(p, _c): score = maxi(0, score + roundi(p["amount"] * multiplier)),
+		"add_score": func(p, _c):
+			if not tilted or p["amount"] < 0:
+				score = maxi(0, score + roundi(p["amount"] * multiplier)),
 		"add_multiplier": func(p, _c): multiplier = clampf(multiplier + p["value"], 1.0, 99.0),
 		"reset_multiplier": func(_p, _c): multiplier = 1.0,
 		"set_light": func(p, _c): _rule_sets(_index[p["part"]], PinballParts.LAMP_STATES.find(p["state"])),
@@ -806,7 +863,9 @@ func _actions() -> Dictionary:
 		"cycle_group": _cycle_group,
 		"start_timer": func(p, _c): _timers[p["timer"]] = tick + roundi(p["seconds"] * TICK_RATE),
 		"stop_timer": func(p, _c): _timers.erase(p["timer"]),
-		"add_ball": func(p, _c): _to_launch = mini(_to_launch + p["count"], MAX_BALLS),
+		"add_ball": func(p, _c):
+			if not tilted:
+				_to_launch = mini(_to_launch + p["count"], MAX_BALLS),
 		"extra_ball": func(_p, _c):
 			balls_left = mini(balls_left + 1, 9)
 			_emit(&"extra_ball"),
@@ -853,4 +912,4 @@ func timers() -> Dictionary:
 
 ## Seconds left in which a lost ball comes back.
 func save_seconds() -> int:
-	return maxi(0, ceili(float(_save_until - tick) / TICK_RATE))
+	return 0 if tilted else maxi(0, ceili(float(_save_until - tick) / TICK_RATE))

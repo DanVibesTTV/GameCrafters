@@ -222,7 +222,7 @@ The rule showcase (`showcase/`) hosts the same `ShooterRuntime`, but steps it it
 
 These come later on the roadmap: pinball and board-game studios, more package assets (a thumbnail), the asset browser, multiple block sets per arcade genre (beat 'em ups), and standalone per-genre export templates. Café integration comes later too.
 
-## Pinball (genre `pinball.table`, format 4)
+## Pinball (genre `pinball.table`, format 5)
 
 Pinball has its own studio and its own format versions. It shares the lifecycle, rules, packages, sprites, songs and sounds with the arcade games. The rule rows and the sound panel come from the arcade editor.
 
@@ -239,6 +239,7 @@ A table is 320 × 560 pixels, with a 40-pixel score display above it. `definitio
 - **Lamps (format 4):** `start` is `off`, `lit` or `blinking`, and rules set the same three states. Only `lit` counts for a complete group, and a lit drop target is down. A hit lights a target or rollover after the rules for that hit have run, unless they set the lamp themselves. So a rule can ask whether a light was blinking when it was hit. `sprite_lit` and `sprite_blinking` are optional images beside `sprite`, and `sprite_angle` turns them.
 - **Variables of parts (format 4):** `kick.<name>`, `hold.<name>` and `direction.<name>` are ordinary rule variables that start with the part's own setting (`PinballParts.LIVE`). After every event they are kept within what the setting allows. The editor renames them in the rules when a part gets another name, and the format reports a name that no part has.
 - **Timers (format 4):** `start_timer` starts a named timer, or starts it again. When it runs out, the event `timer_done` carries its name. Timers count simulation ticks, so a pause stops them.
+- **Nudge and tilt (format 5):** a nudge gives every rolling ball a push and adds 1 to the sway, which calms down over time. Three quick nudges are too many: that is a warning, or a tilt when `nudge.warnings` are used up. While tilted, the flippers, kicks, part events, scoring and ball save are off. The next ball ends it.
 - **Drawing:** `PinballView` only reads the sim and its events. The editor draws parts with the same `PinballArt`, so a table looks the same while it is built.
 - **Stuck balls:** a ball that has hardly moved for three seconds gets a push.
 - **Starlight** is the benchmark table, and **Sky Deck** the one with two layers. Both are made only of parts and rules that the editor offers. `tools/pinball_bot.gd` plays Starlight, or Sky Deck with the argument `decks`, and reports scores, game length and which parts were hit.

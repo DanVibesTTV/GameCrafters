@@ -11,6 +11,8 @@ const ACTIONS := {
 	"arcade_down": [KEY_DOWN, KEY_S],
 	"arcade_fire": [KEY_SPACE, KEY_J],
 	"arcade_pause": [KEY_ESCAPE, KEY_P],
+	"arcade_nudge_left": [KEY_Q],
+	"arcade_nudge_right": [KEY_E],
 }
 const PAD_BUTTONS := {
 	"arcade_left": JOY_BUTTON_DPAD_LEFT,
@@ -19,6 +21,8 @@ const PAD_BUTTONS := {
 	"arcade_down": JOY_BUTTON_DPAD_DOWN,
 	"arcade_fire": JOY_BUTTON_A,
 	"arcade_pause": JOY_BUTTON_START,
+	"arcade_nudge_left": JOY_BUTTON_LEFT_SHOULDER,
+	"arcade_nudge_right": JOY_BUTTON_RIGHT_SHOULDER,
 }
 ## The left stick moves like the direction buttons: action -> [axis, direction].
 const PAD_STICK := {

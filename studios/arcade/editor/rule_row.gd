@@ -2,7 +2,7 @@ class_name RuleRow
 extends PanelContainer
 ## One rule in the editor: "When <event> [if <conditions>] do <actions>".
 ## Edits the rule's block graph in place. Conditions can be combined with
-## "All of", "Any of" and "Not" (nested), a rule can have several actions, and
+## and, or and not (the groups "all", "any" and "not", nested), a rule can have several actions, and
 ## the variable blocks are offered too. Only a rule naming a block this studio
 ## does not know is shown read-only, so nothing in it is lost.
 
@@ -12,6 +12,8 @@ signal remove_requested
 signal move_requested(by: int)
 
 const GROUPS := ["all", "any", "not"]
+## The words between the conditions of a group.
+const JOINTS := {"all": "and", "any": "or"}
 const INDENT := 18
 const BACKGROUND := Color("1f2240")
 const MOVED_BACKGROUND := Color("4a4f8f")
@@ -196,8 +198,9 @@ func _condition_ids(depth: int) -> Array:
 ## One condition line, and the lines of the conditions inside it.
 ## [param set_node] stores a new node (null removes it); [param on_remove] is
 ## null for the top condition, which becomes "Always" instead.
-func _condition_ui(box: VBoxContainer, node, set_node: Callable, depth: int, on_remove) -> void:
-	var line := _line(box, "If" if depth == 0 else "", depth)
+## [param joint]: the word that joins it to the condition before it.
+func _condition_ui(box: VBoxContainer, node, set_node: Callable, depth: int, on_remove, joint: String = "") -> void:
+	var line := _line(box, "If" if depth == 0 else joint, depth)
 	var ids := _condition_ids(depth)
 	var labels := []
 	if depth == 0:
@@ -212,7 +215,7 @@ func _condition_ui(box: VBoxContainer, node, set_node: Callable, depth: int, on_
 		pick.add_item(l)
 	pick.select(ids.find(current))
 	pick.item_selected.connect(func(i):
-		set_node.call(_new_condition(ids[i], depth))
+		set_node.call(_changed_condition(node, ids[i], depth))
 		_changed_shape())
 	# The remove button sits right after the block, so it stays on the first
 	# line when the settings wrap.
@@ -225,19 +228,60 @@ func _condition_ui(box: VBoxContainer, node, set_node: Callable, depth: int, on_
 	if node is Dictionary and not current in GROUPS:
 		_build_params(line, library.conditions[current], node)
 	if not (node is Dictionary and current in GROUPS):
+		if depth == 0 and node is Dictionary:
+			_join_buttons(box, node, set_node, ["all", "any"])
 		return
 	var children: Array = node["children"]
 	for i in children.size():
 		var child_remove = null
 		if current != "not":
 			child_remove = func(): children.remove_at(i)
-		_condition_ui(box, children[i], func(n): children[i] = n, depth + 1, child_remove)
+		_condition_ui(box, children[i], func(n): children[i] = n, depth + 1, child_remove, "" if i == 0 else JOINTS[current])
 	if current != "not":
-		var add := _small_button("+ Condition", "Add a condition inside \"%s\"" % library.conditions[current]["label"])
+		var add := _small_button("+ " + JOINTS[current].capitalize(), "Add a condition inside \"%s\"" % library.conditions[current]["label"])
 		add.pressed.connect(func():
 			children.append(_new_condition(_condition_ids(depth + 1)[0], depth + 1))
 			_changed_shape())
 		_indented(box, depth + 1).add_child(add)
+	if depth == 0:
+		_join_buttons(box, node, set_node, ["all", "any"].filter(func(id): return id != current))
+
+
+## Buttons that join the whole condition so far to a new one.
+func _join_buttons(box: VBoxContainer, node: Dictionary, set_node: Callable, kinds: Array) -> void:
+	if _depth_of(node) >= BlockCompiler.MAX_DEPTH:
+		return
+	var row := HBoxContainer.new()
+	for id in kinds:
+		var add := _small_button("+ " + JOINTS[id].capitalize(), "Both this and another condition must be true" if id == "all" else "This or another condition must be true")
+		add.pressed.connect(func():
+			set_node.call({"block": id, "children": [node, _new_condition(_condition_ids(1)[0], 1)]})
+			_changed_shape())
+		row.add_child(add)
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 48)
+	margin.add_child(row)
+	box.add_child(margin)
+
+
+static func _depth_of(node: Dictionary) -> int:
+	var deepest := 0
+	for c in node.get("children", []):
+		deepest = maxi(deepest, 1 + _depth_of(c))
+	return deepest
+
+
+## What a condition becomes when another block is picked for it. Groups keep
+## what is there: picking "Not" for a condition puts it inside the "Not".
+func _changed_condition(node, id: String, depth: int):
+	if not node is Dictionary or not id in GROUPS or depth + 1 + _depth_of(node) > BlockCompiler.MAX_DEPTH:
+		return _new_condition(id, depth)
+	var children: Array = node.get("children", [])
+	if node["block"] == id:
+		return node
+	if node["block"] in GROUPS and (id != "not" or children.size() == 1):
+		return {"block": id, "children": children}
+	return {"block": id, "children": [node]}
 
 
 ## A new condition block with default settings. Groups start with one
@@ -338,7 +382,7 @@ func _line(box: VBoxContainer, label_text: String, depth: int) -> HFlowContainer
 	var row := HBoxContainer.new()
 	var label := Label.new()
 	label.text = label_text
-	label.custom_minimum_size.x = 44 if depth == 0 else 12
+	label.custom_minimum_size.x = 44 if depth == 0 else 28
 	label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	row.add_child(label)
 	var line := HFlowContainer.new()
