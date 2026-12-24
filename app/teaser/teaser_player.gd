@@ -1,5 +1,5 @@
 extends Control
-## Standalone player for a teaser game: one Arcade design or pinball table
+## Standalone player for a teaser or an exported game: one Arcade design or pinball table
 ## (.gwgame), played through [ShooterRuntime] or [PinballRuntime] the same way
 ## the editor's playtest plays it. Adds what a published game needs around it: a
 ## title screen, pause, results with a best score kept in user storage, and play
@@ -15,12 +15,16 @@ extends Control
 @export var tagline := ""
 ## What to do in the game, on the left of a pinball table. Wide windows only.
 @export_multiline var guide := ""
+## Teasers advertise the editor. An exported game shows its maker and guide instead.
+@export var teaser := true
 
 enum Screen { LOADING, TITLE, PLAYING, PAUSED, RESULTS, ERROR }
 
 const BEST_FILE := "user://teaser_best.cfg"
 ## Results ignore input this long, so a held fire key doesn't skip them.
 const RESULTS_LOCK_MS := 1200
+## Big enough for a finger, small enough to stay out of the way.
+const MUTE_BUTTON := 44.0
 const PINBALL_FONT := preload("res://app/intro/VT323-Regular.ttf")
 ## Every pixel keeps its size to within the screen's own, with a soft seam in
 ## between, so a table can be scaled by any amount without uneven pixels.
@@ -49,6 +53,8 @@ var _small: Label
 var _hint: Label
 var _side: Label
 var _guide: Label
+## Bus -> its button.
+var _mutes := {}
 var _pinball := false
 ## Fingers on the screen: index -> "left", "right" or "launch".
 var _touches := {}
@@ -79,6 +85,8 @@ func _load() -> void:
 		return
 	_game_id = String(result.document["manifest"]["game_id"])
 	_title = String(result.document["manifest"]["title"])
+	if not teaser:
+		_show_maker(result.document["manifest"])
 	runtime = PinballRuntime.new() if _pinball else ShooterRuntime.new()
 	add_child(runtime)
 	runtime.assets = result.document.get("assets", {})
@@ -93,7 +101,15 @@ func _load() -> void:
 		_dress_for_pinball()
 	_layout()
 	best = _load_best()
+	_load_mutes()
 	_show_title()
+
+
+func _show_maker(manifest: Dictionary) -> void:
+	get_window().title = _title
+	var author := str(manifest.get("author", ""))
+	tagline = "BY %s" % author.to_upper() if author != "" else ""
+	guide = str(manifest.get("guide", ""))
 
 
 func _fail(errors: PackedStringArray) -> void:
@@ -105,11 +121,11 @@ func _fail(errors: PackedStringArray) -> void:
 func _show_title() -> void:
 	if _pinball:
 		_overlay.color.a = 0.66
-		_show(Screen.TITLE, _title.to_upper(), "%s\n\nPRESS SPACE OR TAP TO START" % tagline)
+		_show(Screen.TITLE, _title.to_upper(), ("%s\n\nPRESS SPACE OR TAP TO START" % tagline).strip_edges())
 		_hint.text = "Launch: hold and release Space\nFlippers: left and right arrows, or A and D\nNudge: Q, W and E   Pause: P or Esc\nTouch: hold to launch, tap a side to flip"
 		return
 	_overlay.color.a = 0.9
-	_show(Screen.TITLE, _title.to_upper(), "%s\n\nPRESS SPACE OR ENTER TO START" % tagline)
+	_show(Screen.TITLE, _title.to_upper(), ("%s\n\nPRESS SPACE OR ENTER TO START" % tagline).strip_edges())
 	_hint.text = "Move: arrows or WASD   Fire: Space   Pause: P or Esc\nGamepad: D-pad, A, Start"
 
 
@@ -158,12 +174,15 @@ func _show(s: Screen, big: String, small: String) -> void:
 	_small.text = small
 	_big.visible = covered
 	_small.visible = covered
+	_show_mutes()
 	_refresh_side()
 
 
 func _refresh_side() -> void:
 	if _pinball:
-		_guide.text = guide
+		if not teaser:
+			_side.text = "BEST\n%s\n\n\nMade with\nGameCrafters: Pinball" % PinballView.commas(best)
+			return
 		_side.text = "BEST\n%s\n\n\nThis whole table was\nbuilt in the upcoming\n\nGameCrafters: Pinball\n\nBuild your own table:\nplace parts, set rules,\ndraw art and compose\nthe music.\n\nComing soon" % PinballView.commas(best)
 	elif _side:
 		_side.text = "%s\n\nBEST\n%d\n\n\nMade with\nGameCrafters: Arcade\n\nEvery wave, power-up\nand boss phase is\nbuilt from editor blocks." % [_title.to_upper(), best]
@@ -176,6 +195,8 @@ func _refresh_side() -> void:
 ## launches. A tap on the score display pauses.
 func _input(event: InputEvent) -> void:
 	if not _pinball or screen != Screen.PLAYING or not event is InputEventScreenTouch:
+		return
+	if event.pressed and _mutes.values().any(func(b): return b.visible and b.get_global_rect().has_point(event.position)):
 		return
 	get_viewport().set_input_as_handled()
 	if not event.pressed:
@@ -238,6 +259,39 @@ func _save_best() -> void:
 	cfg.save(BEST_FILE)
 
 
+# --- Mute buttons -----------------------------------------------------------------
+
+func _load_mutes() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(BEST_FILE) != OK:
+		return
+	for bus in _mutes:
+		_mutes[bus].set_muted(bool(cfg.get_value("muted", bus, false)))
+
+
+func _save_mutes() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(BEST_FILE)
+	for bus in _mutes:
+		cfg.set_value("muted", bus, _mutes[bus].is_muted())
+	cfg.save(BEST_FILE)
+
+
+## In the top right corner. When the game fills the window they would cover it,
+## so they only show on the title, pause and results screens.
+func _show_mutes() -> void:
+	var beside := size.x - _view.position.x - _view.size.x >= MUTE_BUTTON * 2.0
+	var above := _view.position.y >= MUTE_BUTTON
+	var at := Vector2(size.x, 0)
+	if not beside and not above and _pinball:
+		at.y = _view.position.y + PinballRuntime.DISPLAY_HEIGHT * _view.size.y / PinballRuntime.SCREEN.y
+	for button: MuteButton in _mutes.values():
+		at.x -= MUTE_BUTTON
+		button.position = at
+		button.size = Vector2.ONE * MUTE_BUTTON
+		button.visible = beside or above or screen != Screen.PLAYING
+
+
 # --- Layout ----------------------------------------------------------------------
 
 func _build_ui() -> void:
@@ -276,6 +330,11 @@ func _build_ui() -> void:
 	_side.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_side.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	add_child(_side)
+	for bus: StringName in [&"Sounds", &"Music"]:
+		var button := MuteButton.new(bus)
+		button.toggled.connect(func(_on): _save_mutes())
+		add_child(button)
+		_mutes[bus] = button
 	resized.connect(_layout)
 	_layout()
 
@@ -303,6 +362,9 @@ func _dress_for_pinball() -> void:
 	_view.material = sharp
 	_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_guide = _label(18, Color("bce8ff"))
+	_guide.text = guide
+	# Or it keeps the height its text needed while the label was still narrow.
+	_guide.clip_text = true
 	_guide.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_guide.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	add_child(_guide)
@@ -316,12 +378,20 @@ func _layout_pinball() -> void:
 	var zoom := minf(size.x / field.x, size.y / field.y)
 	_view.size = (field * zoom).floor()
 	_view.position = ((size - _view.size) / 2.0).floor()
+	# On a phone the table moves down a little when that makes room for the mute buttons.
+	if size.y - _view.size.y >= MUTE_BUTTON:
+		_view.position.y = maxf(_view.position.y, MUTE_BUTTON)
+	_show_mutes()
 	var room := _view.position.x
 	var font_size := clampi(int(minf(room / 11.5, size.y / 30.0)), 16, 40)
 	for label: Label in [_guide, _side]:
 		label.visible = room >= 180.0
 		label.size = Vector2(maxf(0.0, room - 40.0), size.y)
 		label.add_theme_font_size_override("font_size", font_size)
+	# A long guide gets smaller letters until all of it fits.
+	while _guide.visible and font_size > 10 and _guide.get_line_count() * _guide.get_line_height() > size.y:
+		font_size -= 1
+		_guide.add_theme_font_size_override("font_size", font_size)
 	_guide.position = Vector2(20, 0)
 	_side.position = Vector2(room + _view.size.x + 24.0, 0)
 	_big.add_theme_font_size_override("font_size", int(zoom * 56))
@@ -342,6 +412,7 @@ func _layout() -> void:
 	var game_size := field * scale
 	_view.size = game_size
 	_view.position = ((size - game_size) / 2.0).floor()
+	_show_mutes()
 	var room := _view.position.x
 	_side.visible = room >= 230
 	_side.position = Vector2(_view.position.x + game_size.x + 32, 0)

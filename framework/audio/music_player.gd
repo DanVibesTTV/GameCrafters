@@ -202,4 +202,5 @@ func _ensure_player() -> void:
 		return
 	_player = AudioStreamPlayer.new()
 	_player.volume_db = volume_db
+	_player.bus = &"Music"
 	add_child(_player)

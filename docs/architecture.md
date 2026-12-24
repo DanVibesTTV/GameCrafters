@@ -8,13 +8,14 @@ framework/            shared by every studio, no genre code
   runtime/            GameRuntime (interface), GameSession, GameEvent
   format/             FormatMigrator (versioned documents and upgrade chain)
   package/            GamePackage (.gwgame zip: manifest + definition), AssetChecks (songs, sprites,
-                      sounds and names that a definition uses)
+                      sounds and names that a definition uses), GameExport + game_page.html (a design as a
+                      web game of its own)
   logic/              BlockLibrary, BlockCompiler (graph -> IR), BlockInterpreter (IR VM)
   input/              ArcadeControls (shared control actions)
   audio/              SongFormat, TrackerSynth, LiveTrackerPlayer (editor), SongRenderer +
                       MusicPlayer (games), BuiltinSongs, SongLibrary; SoundFormat, SoundRenderer,
                       SoundPlayer (games), SoundPreview (editors), BuiltinSounds, SoundLibrary
-  ui/                 HelpWindow (topics on the left, text and things to try on the right)
+  ui/                 HelpWindow (topics on the left, text and things to try on the right), ExportDialog
   storage/            WebStorage (what the browser build has to know about saving), DesignStore
                       (save, open, drafts, import and export for a game studio; Pinball uses it)
   sprites/            SpriteFormat, SpriteLibrary, SpritePalettes, SpriteSet (draws a game's sprites)
@@ -41,6 +42,7 @@ studios/tracker/      TrackerStudio
                       SoundEditor, SoundView, SongHelp, SoundHelp, EffectDemo, EffectCurve
 studios/pixel/        PixelStudio
   editor/             PixelEditor, PixelCanvas, PixelHelp, FacingGuide
+app/start.tscn        where the pinball build starts: an exported game's player, or else the editor
 app/main.tscn         browser app entry point (StudioHost: Game Builders and Shared Tools)
 tests/                headless test runner and fixtures
 ```
@@ -52,6 +54,18 @@ tests/                headless test runner and fixtures
 3. The host creates a `ShooterRuntime` and calls `load_game(definition, session)`. The lifecycle moves Unloaded → Loading → Initializing → Ready.
 4. `start()` moves it to Running. Every physics tick (60 Hz), the runtime reads the controls and steps `ShooterSim` once. It then forwards the sim's events to `ShooterView` and to the host.
 5. When the sim ends, the runtime moves to Finished and reports results (score, outcome, ticks) on the session. `unload()` releases everything.
+
+## Exported games
+
+"Export game" loads the files of the running build again (engine, `.pck`, audio worklets) and zips them with the design and a page made from `game_page.html`. The page puts the design into the engine's file system and starts the build with `-- --game=/game.gwgame`. `app/start.gd` sees that and opens `app/teaser/teaser_player.gd` instead of the editor. So an exported game always runs on exactly the version it was made with, and later releases can't break it.
+
+- The maker's name and the guide are optional manifest fields (`author`, `guide`). They need no format version of their own.
+- The best score is kept in the browser database `gamecrafters-game-<game id>`. Don't rename it, or players lose their scores.
+- A build can export games if its preset includes `framework/package/game_page.html` and its main scene is `app/start.tscn`. Today that is "Web (Pinball)".
+
+## Music and sound buses
+
+`default_bus_layout.tres` has a bus for `Music` and one for `Sounds`. `MusicPlayer` and `SoundPlayer` play on them, and the player's two `MuteButton`s mute them. The music keeps running silently, so it is in the right place when it comes back.
 
 ## Rules: from blocks to IR
 

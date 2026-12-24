@@ -99,6 +99,7 @@ func set_loop(place: String, id: String, on: bool = true) -> void:
 		var player := AudioStreamPlayer.new()
 		player.stream = _sounds[id]["stream"]
 		player.volume_db = -80.0
+		player.bus = &"Sounds"
 		add_child(player)
 		entry = {"id": id, "player": player, "on": true, "level": 0.0}
 		_loops[place] = entry
@@ -168,6 +169,7 @@ func _free_voice(id: String) -> int:
 		for i in VOICES:
 			_voices.append(AudioStreamPlayer.new())
 			_voices[i].volume_db = VOLUME_DB
+			_voices[i].bus = &"Sounds"
 			_voice_info.append({"id": "", "order": 0})
 			add_child(_voices[i])
 	var busy := range(VOICES).filter(func(i): return _voices[i].playing)

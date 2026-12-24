@@ -13,6 +13,8 @@ extends RefCounted
 ##                      sprites (assets/sprites/<sprite_id>.json). Each asset
 ##                      carries its own format version.
 ##
+## The manifest can also hold "author" and "guide", which an exported game shows.
+##
 ## The document used in memory is:
 ##   { "format_version": int, "manifest": {...}, "definition": {...},
 ##     "assets": { "songs": { song_id: song }, "sprites": { sprite_id: sprite },
@@ -80,18 +82,29 @@ static func make_copy(document: Dictionary, title: String) -> Dictionary:
 static func to_bytes(document: Dictionary) -> PackedByteArray:
 	var manifest: Dictionary = document.get("manifest", {}).duplicate()
 	manifest["format_version"] = document.get("format_version", 0)
+	var files := {
+		MANIFEST_FILE: JSON.stringify(manifest, "\t").to_utf8_buffer(),
+		DEFINITION_FILE: JSON.stringify(document.get("definition", {}), "\t").to_utf8_buffer(),
+	}
+	var assets: Dictionary = document.get("assets", {})
+	for kind in ASSET_KINDS:
+		var items: Dictionary = assets.get(kind, {})
+		for id in items:
+			files["%s%s/%s.json" % [ASSETS_DIR, kind, safe_id(id)]] = JSON.stringify(items[id]).to_utf8_buffer()
+	return zip_bytes(files)
+
+
+## A zip archive of files (name -> bytes), or no bytes if it can't be written.
+static func zip_bytes(files: Dictionary) -> PackedByteArray:
 	var path := _temp_path("package_tmp")
 	var zip := ZIPPacker.new()
 	if zip.open(path) != OK:
 		push_error("GamePackage: cannot write temporary package.")
 		return PackedByteArray()
-	_zip_write(zip, MANIFEST_FILE, JSON.stringify(manifest, "\t"))
-	_zip_write(zip, DEFINITION_FILE, JSON.stringify(document.get("definition", {}), "\t"))
-	var assets: Dictionary = document.get("assets", {})
-	for kind in ASSET_KINDS:
-		var items: Dictionary = assets.get(kind, {})
-		for id in items:
-			_zip_write(zip, "%s%s/%s.json" % [ASSETS_DIR, kind, _safe_id(id)], JSON.stringify(items[id]))
+	for name: String in files:
+		zip.start_file(name)
+		zip.write_file(files[name])
+		zip.close_file()
 	zip.close()
 	var bytes := FileAccess.get_file_as_bytes(path)
 	DirAccess.remove_absolute(path)
@@ -178,14 +191,8 @@ static func read_file(path: String, errors: PackedStringArray) -> Dictionary:
 	return doc
 
 
-static func _zip_write(zip: ZIPPacker, name: String, text: String) -> void:
-	zip.start_file(name)
-	zip.write_file(text.to_utf8_buffer())
-	zip.close_file()
-
-
 ## Ids become file names inside the zip: keep letters, digits, "-" and "_".
-static func _safe_id(id: String) -> String:
+static func safe_id(id: String) -> String:
 	var out := ""
 	for ch in id:
 		out += ch if ch.is_valid_identifier() or ch == "-" or (ch >= "0" and ch <= "9") else "_"

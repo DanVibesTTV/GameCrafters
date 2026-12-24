@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+	<title>$TITLE</title>
+	<link rel="icon" type="image/png" href="$EXECUTABLE.icon.png">
+	<style>
+		html, body, #canvas { margin: 0; padding: 0; border: 0; }
+		body { background: #05060f; color: #fff; overflow: hidden; touch-action: none; }
+		#canvas { display: block; }
+		#canvas:focus { outline: none; }
+		#status {
+			position: absolute; inset: 0; padding: 1rem; background: #05060f;
+			display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5rem;
+			font-family: monospace; text-align: center;
+		}
+		#status h1 { margin: 0; color: #ffd166; font-size: 2rem; overflow-wrap: anywhere; }
+		#status progress { width: min(50%, 24rem); }
+		#status p { margin: 0; opacity: 0.7; }
+	</style>
+</head>
+<body>
+	<canvas id="canvas">Your browser does not support the canvas tag.</canvas>
+	<noscript>Your browser does not support JavaScript.</noscript>
+	<div id="status">
+		<h1>$TITLE</h1>
+		<progress id="progress"></progress>
+		<p id="note">Made with GameCrafters: Pinball</p>
+	</div>
+	<script>
+		// Godot games on one site (itch.io) share the database '/userfs', and each one deletes
+		// files it does not know when it saves. This game keeps its best score in its own.
+		(function () {
+			const open = IDBFactory.prototype.open;
+			IDBFactory.prototype.open = function (name, version) {
+				if (name !== '/userfs') { return open.apply(this, arguments); }
+				return open.call(this, $DATABASE, version);
+			};
+		})();
+	</script>
+	<script src="$EXECUTABLE.js"></script>
+	<script>
+		const GODOT_CONFIG = $CONFIG;
+		(function () {
+			const progress = document.getElementById('progress');
+			function fail(error) {
+				console.error(error);
+				progress.remove();
+				document.getElementById('note').textContent = 'The game could not start. ' + (error.message || error);
+			}
+			const missing = Engine.getMissingFeatures({ threads: false });
+			if (missing.length) {
+				fail('This browser is missing: ' + missing.join(', '));
+				return;
+			}
+			const engine = new Engine(GODOT_CONFIG);
+			engine.preloadFile($GAME_FILE, '/' + $GAME_FILE).then(function () {
+				return engine.startGame({
+					onProgress: function (current, total) {
+						if (current > 0 && total > 0) {
+							progress.max = total;
+							progress.value = current;
+						}
+					},
+				});
+			}).then(function () { document.getElementById('status').remove(); }, fail);
+		})();
+	</script>
+</body>
+</html>

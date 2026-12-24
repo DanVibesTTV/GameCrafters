@@ -61,6 +61,7 @@ var _playtest_button: Button
 var _undo_button: Button
 var _redo_button: Button
 var _new_dialog: AcceptDialog
+var _export_dialog: ExportDialog
 var _new_pick := {}
 
 ## Steps back and forward: {"definition", "assets"}. _now is the table as it is.
@@ -346,6 +347,13 @@ func _add_rule() -> void:
 	_rules_scroll.scroll_vertical = int(_rules_scroll.get_v_scroll_bar().max_value)
 
 
+func _ask_export() -> void:
+	if not PinballFormat.prepare(store.document).ok():
+		_set_status("Fix the problems on the right before exporting the game.")
+		return
+	_export_dialog.ask()
+
+
 # --- Playtest -----------------------------------------------------------------------------------
 
 func _toggle_playtest() -> void:
@@ -552,6 +560,8 @@ func _build_ui() -> void:
 	bar.add_child(_margin(_status, 4))
 	root.add_child(bar)
 	_build_new_dialog()
+	_export_dialog = ExportDialog.new(store)
+	add_child(_export_dialog)
 
 
 func _on_table_changed(done: bool) -> void:
@@ -576,8 +586,9 @@ func _build_top_bar() -> Control:
 	row.add_child(_button("Open…", func(): store.show_open_dialog(), "Open a saved table"))
 	row.add_child(_button("Save", func(): store.save(), "Save this table (Ctrl+S)"))
 	row.add_child(VSeparator.new())
-	row.add_child(_button("Export file", func(): store.export_file(), "Download this table as a .gwgame file to share"))
+	row.add_child(_button("Export file", func(): store.export_file(), "Download this table as a .gwgame file that others can open in the editor"))
 	row.add_child(_button("Import file", func(): store.import_file(), "Open a .gwgame file someone shared"))
+	row.add_child(_button("Export game", _ask_export, "Make a zip that plays this table on its own, for itch.io"))
 	row.add_child(VSeparator.new())
 	_playtest_button = _button("Playtest (F5)", _toggle_playtest, "Play the table right here (F5)")
 	_playtest_button.theme_type_variation = "StudioPlay"
