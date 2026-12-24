@@ -547,6 +547,10 @@ func _draw_level(c: CanvasItem, which: int) -> void:
 			var state := PinballArt.IDLE
 			if PinballParts.has_lamp(part["type"]):
 				state = {"lamp": PinballParts.LAMP_STATES.find(part["start"]), "flash": 0.0, "swing": 0.0}
+			elif part["type"] == "hole":
+				var exit := part_by_id(part["exit"])
+				if exit != {} and exit != part:
+					state = PinballArt.IDLE.merged({"exit": exit["color"]})
 			art.draw_part(c, part, state)
 
 
@@ -567,6 +571,10 @@ func _draw_top(c: CanvasItem) -> void:
 
 func _draw_selected(c: CanvasItem, part: Dictionary) -> void:
 	c.draw_rect(PinballParts.bounds(part).grow(4.0), SELECTED, false, 1.0)
+	# Where balls that fall in come out.
+	var exit := part_by_id(part["exit"]) if part["type"] == "hole" else {}
+	if exit != {}:
+		c.draw_dashed_line(PinballParts.position(part), PinballParts.position(exit), SELECTED, 2.0, 6.0)
 	if PinballParts.is_line(part["type"]) and selection.size() == 1:
 		for p in part["points"]:
 			c.draw_rect(Rect2(Vector2(p[0], p[1]) - Vector2(3, 3), Vector2(6, 6)), SELECTED)

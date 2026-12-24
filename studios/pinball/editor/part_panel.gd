@@ -108,6 +108,14 @@ func _setting_row(key: String, spec: Dictionary) -> void:
 				# Other settings may matter now.
 				show_parts.call_deferred(document, _parts)
 				changed.emit(false))
+		"hole":
+			var others: Array = document["definition"]["parts"].filter(func(p): return p["type"] == "hole" and not _parts.any(func(q): return is_same(p, q)))
+			var ids: Array = [PinballParts.NO_EXIT] + others.map(func(p): return p["id"])
+			# A deleted hole shows as no choice; the problems panel says why.
+			var pick := _pick_row(spec["label"], ["This hole"] + others.map(func(p): return p["name"]), ids.find(value), func(i):
+				_set_all(key, ids[i])
+				changed.emit(false))
+			pick.tooltip_text = "Pick another hole to teleport the ball there. The other hole's direction and kick throw it out."
 		"string":
 			var edit := LineEdit.new()
 			edit.text = value

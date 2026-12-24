@@ -146,6 +146,17 @@ func _state(i: int) -> Dictionary:
 	var type: String = part["type"]
 	if type == "text":
 		state["text"] = "" if part["hide_zero"] and PinballText.is_all_zero(part["text"], sim) else PinballText.fill(part["text"], sim)
+	if sim.colors.has(i):
+		state["color"] = sim.colors[i]
+	if type == "hole":
+		var exit := sim.exit_of(i)
+		if exit != i:
+			state["exit"] = sim.color_of(exit)
+	if type == "magnet":
+		state["on"] = sim.magnets_on[i] and not sim.tilted
+		state["pull"] = sim.value_of(i, "pull")
+	if type == "spinner":
+		state["turned"] = sim.turned[i]
 	if type == "one_way":
 		state["open"] = sim.is_open(i)
 	if type in PinballParts.WITH_DIRECTION:
@@ -162,7 +173,8 @@ func _draw_middle(c: CanvasItem, level: int) -> void:
 		art.draw_plunger(c, sim.charge)
 		art.draw_gate(c, sim.balls.any(func(b): return b.in_lane and b.body.position.y < art.cabinet.lane_top + 20.0))
 	for ball in sim.balls:
-		if ball.hole < 0 and _is_down(ball) and ball.level == level:
+		# A hole hides its ball, a magnet doesn't.
+		if (ball.hole < 0 or sim.parts[ball.hole]["type"] == "magnet") and _is_down(ball) and ball.level == level:
 			art.draw_ball(c, ball.body.position.round())
 	_draw_parts(c, func(p): return not PinballArt.is_flat(p) and not PinballArt.is_fixed(p) and PinballParts.level(p) == level)
 

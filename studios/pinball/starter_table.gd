@@ -9,20 +9,24 @@ const CLASSIC_TITLE := "Starlight"
 const KINDS := {
 	"classic": ["Classic table", "A finished table called Starlight, with bumpers, targets, a ramp, a hole and multiball. Change whatever you like."],
 	"decks": ["Two-layer table", "A smaller finished table called Sky Deck. A ramp leads to an upper floor with flippers of its own, a timer and a blinking jackpot, and a layer hole back down."],
+	"space": ["Space table", "A finished table called Deep Space. Two wormholes lead to each other, a spinner feeds a growing jackpot, a gravity well catches the ball, and the bumpers change color as they get better."],
 	"empty": ["Empty table", "Flippers, slingshots and the walls around them. Everything above is up to you."],
 }
 
 
 static func new_document(kind: String) -> Dictionary:
-	var doc := PinballFormat.new_document({"classic": CLASSIC_TITLE, "decks": "Sky Deck"}.get(kind, "Untitled table"))
+	var doc := PinballFormat.new_document({"classic": CLASSIC_TITLE, "decks": "Sky Deck", "space": "Deep Space"}.get(kind, "Untitled table"))
 	var def: Dictionary = doc["definition"]
 	_add_lower_part(def)
-	_rule(def, PinballBlocks.EVENT_BUMPER, [_score(100)])
+	if kind != "space":
+		_rule(def, PinballBlocks.EVENT_BUMPER, [_score(100)])
 	_rule(def, PinballBlocks.EVENT_SLING, [_score(25)])
 	if kind == "classic":
 		_add_upper_part(def)
 	elif kind == "decks":
 		_add_decks(def)
+	elif kind == "space":
+		_add_space(def)
 	else:
 		_rule(def, PinballBlocks.EVENT_TARGET, [_score(500)])
 		_rule(def, PinballBlocks.EVENT_ROLLOVER, [_score(500)])
@@ -137,6 +141,61 @@ static func _add_decks(def: Dictionary) -> void:
 		_do("reset_group", {"group": "group-2"})], _group("group-2"))
 	_rule(def, PinballBlocks.EVENT_HOLE, [_score(1500), _do("add_var", {"var": "direction.Turning hole", "value": 20.0})])
 	_rule(def, PinballBlocks.EVENT_BALL_LOST, [_do("reset_multiplier"), _do("set_var", {"var": "direction.Turning hole", "value": 180.0})])
+
+
+## Shows what teleporting holes, spinners, magnets, changing colors and a score
+## from a variable are for.
+static func _add_space(def: Dictionary) -> void:
+	def["table"]["theme"] = "midnight"
+	def["table"]["shell"]["color"] = "purple"
+	def["groups"] = [{"id": "group-1", "name": "Re-entry lanes"}, {"id": "group-2", "name": "Gravity targets"}]
+	_ramp(def, "Launch ramp", [Vector2(112, 292), Vector2(92, 235), Vector2(58, 198), Vector2(28, 212), Vector2(21, 260), Vector2(22, 335), Vector2(39, 384)], {"color": "purple"})
+	_wall(def, "Left side", [Vector2(4, 212), Vector2(32, 250), Vector2(32, 348), Vector2(4, 366)])
+	_add(def, "spinner", "Fuel spinner", Vector2(118, 312), {"angle": 340, "length": 36})
+	for i in 4:
+		_wall(def, "Lane guide %d" % (i + 1), [Vector2(87 + i * 40, 76), Vector2(87 + i * 40, 102)])
+	for i in 3:
+		_add(def, "rollover", "Lane %d" % (i + 1), Vector2(107 + i * 40, 89), {"group": "group-1"})
+	for i in 3:
+		_add(def, "bumper", "Bumper %d" % (i + 1), [Vector2(97, 160), Vector2(197, 160), Vector2(147, 212)][i], {"color": "blue"})
+	for i in 3:
+		_add(def, "target", "Gravity target %d" % (i + 1), Vector2(38, 272 + i * 25), {"drop": true, "length": 22, "group": "group-2"})
+	_add(def, "hole", "Red wormhole", Vector2(262, 196), {"angle": 145, "power": 70, "color": "red"})
+	_add(def, "hole", "Green wormhole", Vector2(272, 316), {"angle": 200, "power": 80, "color": "green"})
+	def["parts"][-1]["exit"] = _id(def, "Red wormhole")
+	def["parts"][-2]["exit"] = _id(def, "Green wormhole")
+	_add(def, "post", "Wormhole post", Vector2(270, 226))
+	_add(def, "magnet", "Gravity well", Vector2(176, 318), {"on": false, "power": 60, "color": "orange"})
+	_add(def, "text", "Jackpot value", Vector2(147, 262), {"text": "{jackpot}", "size": "small"})
+	_add(def, "light", "Gravity arrow", Vector2(72, 310), {"shape": "arrow", "angle": 180, "color": "orange", "start": "blinking"})
+
+	var bumpers := range(3).map(func(i): return _id(def, "Bumper %d" % (i + 1)))
+	var levels := ["blue", "green", "yellow", "red"]
+	var paint := func(color: String): return bumpers.map(func(id): return _do("set_color", {"part": id, "color": color}))
+	var is_color := func(color: String): return {"block": "color_is", "params": {"part": bumpers[0], "color": color}}
+	for i in 4:
+		_rule(def, PinballBlocks.EVENT_BUMPER, [_score([100, 200, 400, 800][i])], is_color.call(levels[i]))
+	# From the top level down, so one completed set of lanes is one step.
+	for i in [2, 1, 0]:
+		_rule(def, PinballBlocks.EVENT_GROUP, paint.call(levels[i + 1]) + [_message("Bumpers level %d" % (i + 2))],
+			{"block": "all", "children": [_group("group-1"), is_color.call(levels[i])]})
+	_rule(def, PinballBlocks.EVENT_GROUP, [_score(5000), _do("reset_group", {"group": "group-1"})], _group("group-1"))
+	_rule(def, PinballBlocks.EVENT_GROUP, [_do("set_magnet", {"magnet": _id(def, "Gravity well"), "state": "on"}), _message("Gravity well open"),
+		_do("set_light", {"part": _id(def, "Gravity arrow"), "state": "off"})], _group("group-2"))
+	_rule(def, PinballBlocks.EVENT_MAGNET, [_score(15000), _do("add_ball", {"count": 1}), _do("save_ball", {"seconds": 10}), _message("Multiball")])
+	# The well closes a little later, so it can hold the ball first.
+	_rule(def, PinballBlocks.EVENT_MAGNET, [_do("start_timer", {"timer": "Well", "seconds": 2.5})])
+	_rule(def, PinballBlocks.EVENT_TIMER, [_do("set_magnet", {"magnet": _id(def, "Gravity well"), "state": "off"}), _do("reset_group", {"group": "group-2"}),
+		_do("set_light", {"part": _id(def, "Gravity arrow"), "state": "blinking"})], {"block": "timer_is", "params": {"timer": "Well"}})
+	_rule(def, PinballBlocks.EVENT_TARGET, [_score(500)])
+	_rule(def, PinballBlocks.EVENT_ROLLOVER, [_score(500)])
+	_rule(def, PinballBlocks.EVENT_HOLE, [_score(2500), _message("Wormhole")])
+	_rule(def, PinballBlocks.EVENT_SPINNER, [_score(50), _do("add_var", {"var": "jackpot", "value": 250.0})])
+	_rule(def, PinballBlocks.EVENT_RAMP, [_do("add_score_var", {"var": "jackpot", "times": 1.0}), _message("Jackpot {added}"), _do("set_var", {"var": "jackpot", "value": 5000.0})])
+	_rule(def, PinballBlocks.EVENT_LEFT, [_do("cycle_group", {"group": "group-1", "direction": "back"})])
+	_rule(def, PinballBlocks.EVENT_RIGHT, [_do("cycle_group", {"group": "group-1", "direction": "next"})])
+	_rule(def, PinballBlocks.EVENT_BALL_LOST, paint.call("blue"))
+	_rule(def, PinballBlocks.EVENT_GAME_START, [_do("set_var", {"var": "jackpot", "value": 5000.0})])
 
 
 static func _add(def: Dictionary, type: String, name: String, at: Vector2, settings: Dictionary = {}) -> void:

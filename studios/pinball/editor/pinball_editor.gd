@@ -18,6 +18,8 @@ const TOOLS := {
 	"sling_right": ["Sling right", "sling", {"side": "right"}],
 	"bumper": ["Bumper", "bumper", {}],
 	"hole": ["Hole", "hole", {}],
+	"spinner": ["Spinner", "spinner", {}],
+	"magnet": ["Magnet", "magnet", {}],
 	"target": ["Target", "target", {}],
 	"drop": ["Drop target", "target", {"drop": true}],
 	"rollover": ["Rollover", "rollover", {}],
@@ -278,8 +280,11 @@ func _rebuild_rules() -> void:
 	var def := _definition()
 	var named := func(p): return {"id": p["id"], "label": p["name"]}
 	var choices := {
-		"part": def["parts"].filter(func(p): return p["type"] in ["bumper", "sling", "target", "one_way", "rollover", "hole", "layer_hole", "ramp"]).map(named),
+		"part": def["parts"].filter(func(p): return p["type"] in ["bumper", "sling", "target", "one_way", "rollover", "hole", "layer_hole", "ramp", "spinner", "magnet"]).map(named),
 		"lamp": def["parts"].filter(func(p): return PinballParts.has_lamp(p["type"])).map(named),
+		"hole": def["parts"].filter(func(p): return p["type"] == "hole").map(named),
+		"magnet": def["parts"].filter(func(p): return p["type"] == "magnet").map(named),
+		"colored": def["parts"].filter(func(p): return p["type"] in PinballParts.WITH_COLOR).map(named),
 		"group": def["groups"].map(named),
 	}
 	var suggestions := _suggestions()
@@ -431,7 +436,7 @@ func _restart_playtest() -> void:
 
 func _on_game_event(event: GameEvent) -> void:
 	match event.type:
-		&"flipper", &"nudged", &"ramp_entered", &"hole_left", &"sound", &"music":
+		&"flipper", &"nudged", &"ramp_entered", &"hole_left", &"spinner_turned", &"sound", &"music":
 			return
 		&"game_over":
 			_log("GAME OVER with %s points" % PinballView.commas(event.data["score"]))

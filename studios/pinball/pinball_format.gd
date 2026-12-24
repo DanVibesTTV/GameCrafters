@@ -10,6 +10,7 @@ extends RefCounted
 ##       lamps "start" and can blink, pictures can be turned, and the light blocks have a state
 ##    5  "nudge"
 ##    6  the part "text", and values in braces in messages (PinballText)
+##    7  holes have an "exit", the parts "spinner" and "magnet", and rules change colors
 ##
 ## Definition:
 ##   seed         random seed, so rules with a chance repeat
@@ -30,7 +31,7 @@ extends RefCounted
 ## Pinball counts its format versions apart from the arcade's.
 
 const GENRE := "pinball.table"
-const CURRENT_VERSION := 6
+const CURRENT_VERSION := 7
 const MAX_PARTS := 300
 const MAX_POINTS := 40
 ## Every ramp needs a collision layer of its own.
@@ -43,7 +44,7 @@ const MARGIN := 20
 
 ## Source version -> function, one per step. Add one with every format change.
 static func migrations() -> Dictionary:
-	return {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5, 5: func(document): return document}
+	return {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5, 5: func(document): return document, 6: _v6_to_v7}
 
 
 ## Every table had this shell and plunger before they could be changed.
@@ -92,6 +93,16 @@ static func _v3_to_v4(document: Dictionary) -> Dictionary:
 static func _v4_to_v5(document: Dictionary) -> Dictionary:
 	if typeof(document.get("definition")) == TYPE_DICTIONARY:
 		document["definition"].merge({"nudge": {"strength": 100, "warnings": 2}})
+	return document
+
+
+## A ball always came out of the hole it fell in.
+static func _v6_to_v7(document: Dictionary) -> Dictionary:
+	var definition = document.get("definition")
+	if typeof(definition) == TYPE_DICTIONARY and typeof(definition.get("parts")) == TYPE_ARRAY:
+		for part in definition["parts"]:
+			if typeof(part) == TYPE_DICTIONARY and typeof(part.get("type")) == TYPE_STRING and part["type"] == "hole":
+				part.merge({"exit": PinballParts.NO_EXIT})
 	return document
 
 
@@ -262,6 +273,9 @@ static func _check_build(definition: Dictionary) -> PackedStringArray:
 		if RampPath.new(ramp).length < RampPath.MIN_LENGTH:
 			errors.append("\"%s\" is too short for a ramp." % ramp["name"])
 	for part in definition["parts"]:
+		if part["type"] == "hole" and part["exit"] != PinballParts.NO_EXIT \
+				and not definition["parts"].any(func(p): return p["type"] == "hole" and p["id"] == part["exit"]):
+			errors.append("The hole that \"%s\" leads to no longer exists. Pick another one." % part["name"])
 		if part["type"] == "floor" and Geometry2D.triangulate_polygon(PinballParts.floor_outline(part)).is_empty():
 			errors.append("The edge of \"%s\" crosses itself. Drag its points apart." % part["name"])
 	return errors
@@ -313,10 +327,19 @@ static func _check_rules(definition: Dictionary) -> PackedStringArray:
 		return compiled.errors
 	var parts := {}
 	var lamps := {}
+	var holes := {}
+	var magnets := {}
+	var colored := {}
 	for p in definition["parts"]:
 		parts[p["id"]] = true
 		if PinballParts.has_lamp(p["type"]):
 			lamps[p["id"]] = true
+		if p["type"] == "hole":
+			holes[p["id"]] = true
+		if p["type"] == "magnet":
+			magnets[p["id"]] = true
+		if p["type"] in PinballParts.WITH_COLOR:
+			colored[p["id"]] = true
 	var groups := {}
 	for g in definition["groups"]:
 		groups[g["id"]] = true
@@ -329,8 +352,8 @@ static func _check_rules(definition: Dictionary) -> PackedStringArray:
 			if PinballParts.is_live(name) and not live.has(name):
 				errors.append("Rule %d uses \"%s\", but no part with that name has a %s." % [i + 1, name, name.get_slice(".", 0)])
 	errors.append_array(AssetChecks.check_names(definition["rules"], PinballBlocks.library(),
-		{"part": parts, "lamp": lamps, "group": groups},
-		{"part": "a part", "lamp": "a light", "group": "a group"}))
+		{"part": parts, "lamp": lamps, "group": groups, "hole": holes, "magnet": magnets, "colored": colored},
+		{"part": "a part", "lamp": "a light", "group": "a group", "hole": "a hole", "magnet": "a magnet", "colored": "a part"}))
 	return errors
 
 
@@ -369,6 +392,8 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 	for p in definition["parts"]:
 		if p["type"] == "hole" and p["aim"] == "variable" and not p["variable"] in changed:
 			out.append("\"%s\" throws by the variable \"%s\", but no rule changes it." % [p["name"], p["variable"]])
+		if p["type"] == "magnet" and not p["on"] and rule_names(definition["rules"], "magnet", ["set_magnet"]).find(p["id"]) < 0:
+			out.append("\"%s\" is off, and no rule switches it on." % p["name"])
 		if p["type"] == "picture" and p.get("sprite", "") == "":
 			out.append("\"%s\" has no sprite yet." % p["name"])
 	return out
