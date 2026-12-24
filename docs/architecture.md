@@ -63,6 +63,10 @@ tests/                headless test runner and fixtures
 - The best score is kept in the browser database `gamecrafters-game-<game id>`. Don't rename it, or players lose their scores.
 - A build can export games if its preset includes `framework/package/game_page.html` and its main scene is `app/start.tscn`. Today that is "Web (Pinball)".
 
+## Music and sound buses
+
+`default_bus_layout.tres` has a bus for `Music` and one for `Sounds`. `MusicPlayer` and `SoundPlayer` play on them, and the player's two `MuteButton`s mute them. The music keeps running silently, so it is in the right place when it comes back.
+
 ## Rules: from blocks to IR
 
 A rule is a small graph made of one event, an optional condition tree (`all`, `any`, `not`, plus studio conditions) and a list of actions. `BlockCompiler` checks every block and parameter against the studio's `BlockLibrary`. It then emits plain-array instructions grouped by event:

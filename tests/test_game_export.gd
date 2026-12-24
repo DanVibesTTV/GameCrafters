@@ -109,6 +109,7 @@ func _test_player() -> void:
 	_check.call(not player._side.text.contains("Coming soon") and player._side.text.contains("GameCrafters: Pinball"), "and a small credit instead of the teaser's text")
 	_check.call(player._guide.text == doc["manifest"]["guide"] and player._guide.visible and player._guide.get_line_count() * player._guide.get_line_height() <= player.size.y, "a long guide gets smaller letters")
 	_check.call(is_equal_approx(player._guide.size.y, player.size.y), "and stays centered beside the table")
+	_test_mutes(player)
 	player._start()
 	_check.call(player.runtime.lifecycle.is_in(GameLifecycle.State.RUNNING), "and it plays")
 	player.queue_free()
@@ -145,3 +146,32 @@ func _test_tap() -> void:
 	window.content_scale_mode = scale_mode
 	await _root.get_tree().process_frame
 	DirAccess.remove_absolute(path)
+
+
+func _test_mutes(player: Control) -> void:
+	var muted := func(bus): return AudioServer.is_bus_mute(AudioServer.get_bus_index(bus))
+	var music := MusicPlayer.new()
+	music._ensure_player()
+	var sounds := SoundPlayer.new()
+	sounds._free_voice("")
+	_check.call(music._player.bus == &"Music" and sounds._voices[0].bus == &"Sounds", "music and sounds have a bus each")
+	music.free()
+	sounds.free()
+	player._mutes[&"Music"].button_pressed = true
+	_check.call(muted.call(&"Music") and not muted.call(&"Sounds"), "one button mutes only the music")
+	player._mutes[&"Music"].set_muted(false)
+	player._load_mutes()
+	_check.call(muted.call(&"Music"), "the choice is kept for the next visit")
+	player._mutes[&"Music"].button_pressed = false
+	_check.call(not muted.call(&"Music"), "a second press brings it back")
+	for window: Vector2 in [Vector2(1280, 720), Vector2(412, 839), Vector2(360, 600)]:
+		player.size = window
+		player._show_mutes()
+		var table: Rect2 = player._view.get_rect()
+		var free: bool = player._mutes.values().all(func(b): return not b.get_rect().intersects(table))
+		_check.call(free or window.x == 360, "at %s the buttons stay off the table" % window)
+		player.screen = player.Screen.PLAYING
+		player._show_mutes()
+		_check.call(player._mutes[&"Music"].visible == free, "at %s they show during play only if they are" % window)
+		player.screen = player.Screen.TITLE
+	player.size = Vector2(1280, 720)
