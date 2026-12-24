@@ -276,7 +276,7 @@ func _pick_row(label: String, items: Array, selected: int, apply: Callable) -> O
 	pick.focus_mode = Control.FOCUS_NONE
 	pick.fit_to_longest_item = false
 	pick.clip_text = true
-	pick.custom_minimum_size.x = 120
+	pick.custom_minimum_size.x = 132
 	pick.add_theme_constant_override("icon_max_width", 24)
 	for i in items:
 		pick.add_item(i)
