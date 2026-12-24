@@ -71,7 +71,7 @@ You need Godot 4.8 (standard build, not .NET).
 - **Browser build:** install the Web export templates, then run `godot --headless --path . --export-release "Web" build/web/index.html`. Serve `build/web/` with any static web server. The build is single-threaded, so it needs no SharedArrayBuffer and works on itch.io as is.
 
 - **The editor for itch.io:** zip the *contents* of `build/web/` and upload it with an embed size of 1280 × 720 and the fullscreen button on.
-- **GameCrafters: Pinball:** the same app, opening on the Pinball tab: `godot --headless --path . --export-release "Web (Pinball)" build/pinball/index.html`.
+- **GameCrafters: Pinball:** opens the Pinball builder: `godot --headless --path . --export-release "Web (Pinball)" build/pinball/index.html`.
 - **Comet Crown for itch.io:** run `godot --headless --path . --export-release "Web (Comet Crown teaser)" build/comet_crown/index.html`, then zip the *contents* of `build/comet_crown/` (index.html at the top of the zip). On itch.io, create an HTML project, upload the zip and tick "This file will be played in the browser". A viewport of 960 × 720 shows the game at 2× with the side panel; enable the fullscreen button.
 - **Static Hive for itch.io:** the same, with the preset `"Web (Static Hive teaser)"` and `build/static_hive/`.
 - **Balance check:** `godot --headless --path . --script res://tools/balance_bot.gd -- res://teasers/comet_crown/comet_crown.gwgame 8 human` plays a design with a dodging bot (modes: `perfect`, `human` with 200 ms reactions, `god`) and reports wins, hits and boss timing. On both teasers the human bot wins about 3 runs in 8. The bot steers around terrain blocks and shoots its way through bricks.
