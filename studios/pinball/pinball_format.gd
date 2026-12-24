@@ -6,6 +6,8 @@ extends RefCounted
 ##    1  the first version
 ##    2  "table.shell" and "table.plunger", and the part "ramp"
 ##    3  flippers can be turned, slings turned and sized, and holes have "aim"
+##    4  parts have a "layer", ramps "from" and "to", the parts "floor" and "layer_hole",
+##       lamps "start" and can blink, pictures can be turned, and the light blocks have a state
 ##
 ## Definition:
 ##   seed         random seed, so rules with a chance repeat
@@ -14,8 +16,9 @@ extends RefCounted
 ##                  "plunger": { "x", "y": where a ball waits, "top": where its lane ends } }. See PinballCabinet.
 ##   balls        balls per game
 ##   ball_save    seconds after a launch in which a lost ball comes back (0 = off)
-##   parts        [{ "id", "type", "name", "x", "y", settings..., "group"?, "sprite"? }]
-##                Walls and ramps have "points": [[x, y], ...] in place of x and y. See PinballParts.
+##   parts        [{ "id", "type", "name", "x", "y", settings..., "group"?, "sprite"?,
+##                   "sprite_lit"?, "sprite_blinking"?, "sprite_angle"? }]
+##                Walls, ramps and floors have "points": [[x, y], ...] in place of x and y. See PinballParts.
 ##   groups       [{ "id", "name" }]; a group is complete when all its lamps are lit
 ##   rules        block graphs, see BlockCompiler and PinballBlocks
 ##   music        { "song", "start_section" }
@@ -24,7 +27,7 @@ extends RefCounted
 ## Pinball counts its format versions apart from the arcade's.
 
 const GENRE := "pinball.table"
-const CURRENT_VERSION := 3
+const CURRENT_VERSION := 4
 const MAX_PARTS := 300
 const MAX_POINTS := 40
 ## Every ramp needs a collision layer of its own.
@@ -37,7 +40,7 @@ const MARGIN := 20
 
 ## Source version -> function, one per step. Add one with every format change.
 static func migrations() -> Dictionary:
-	return {1: _v1_to_v2, 2: _v2_to_v3}
+	return {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4}
 
 
 ## Every table had this shell and plunger before they could be changed.
@@ -58,6 +61,59 @@ static func _v2_to_v3(document: Dictionary) -> Dictionary:
 			if typeof(part) == TYPE_DICTIONARY and typeof(part.get("type")) == TYPE_STRING:
 				part.merge(added.get(part["type"], {}))
 	return document
+
+
+## Everything was on one layer, and lights were only on or off.
+static func _v3_to_v4(document: Dictionary) -> Dictionary:
+	var definition = document.get("definition")
+	if typeof(definition) != TYPE_DICTIONARY:
+		return document
+	if typeof(definition.get("parts")) == TYPE_ARRAY:
+		for part in definition["parts"]:
+			if typeof(part) != TYPE_DICTIONARY or typeof(part.get("type")) != TYPE_STRING:
+				continue
+			part.merge({"from": "lower", "to": "lower"} if part["type"] == "ramp" else {"layer": "lower"})
+			if PinballParts.has_lamp(part["type"]):
+				part.merge({"start": "off"})
+			if part["type"] == "picture":
+				part.merge({"angle": 0})
+	if typeof(definition.get("rules")) == TYPE_ARRAY:
+		for block in rule_blocks(definition["rules"]):
+			var now: Array = {"light": ["set_light", "lit"], "unlight": ["set_light", "off"], "light_on": ["light_is", "lit"]}.get(block.get("block"), [])
+			if not now.is_empty() and typeof(block.get("params")) == TYPE_DICTIONARY:
+				block["block"] = now[0]
+				block["params"]["state"] = now[1]
+	return document
+
+
+## Every condition and action of the rules, also those inside others. Skips broken ones.
+static func rule_blocks(rules: Array) -> Array:
+	var out := []
+	for rule in rules:
+		if typeof(rule) != TYPE_DICTIONARY:
+			continue
+		var waiting := [rule.get("condition")]
+		if typeof(rule.get("actions")) == TYPE_ARRAY:
+			waiting.append_array(rule["actions"])
+		while not waiting.is_empty():
+			var block = waiting.pop_back()
+			if typeof(block) != TYPE_DICTIONARY:
+				continue
+			out.append(block)
+			if typeof(block.get("children")) == TYPE_ARRAY:
+				waiting.append_array(block["children"])
+	return out
+
+
+## The texts that rules have in a setting, such as the names of all variables
+## ("var"). [param blocks] narrows it down to some blocks.
+static func rule_names(rules: Array, setting: String, blocks: Array = []) -> Array:
+	var out := {}
+	for block in rule_blocks(rules):
+		var params = block.get("params")
+		if typeof(params) == TYPE_DICTIONARY and typeof(params.get(setting)) == TYPE_STRING and (blocks.is_empty() or block.get("block") in blocks):
+			out[params[setting]] = true
+	return out.keys()
 
 
 static func _standard_machine() -> Dictionary:
@@ -192,6 +248,9 @@ static func _check_build(definition: Dictionary) -> PackedStringArray:
 	for ramp in ramps:
 		if RampPath.new(ramp).length < RampPath.MIN_LENGTH:
 			errors.append("\"%s\" is too short for a ramp." % ramp["name"])
+	for part in definition["parts"]:
+		if part["type"] == "floor" and Geometry2D.triangulate_polygon(PinballParts.floor_outline(part)).is_empty():
+			errors.append("The edge of \"%s\" crosses itself. Drag its points apart." % part["name"])
 	return errors
 
 
@@ -203,8 +262,9 @@ static func check_part(part, groups: Dictionary) -> String:
 		return "is a kind of part this version doesn't know."
 	if PinballParts.is_line(part["type"]):
 		var points = part.get("points")
-		if typeof(points) != TYPE_ARRAY or points.size() < 2 or points.size() > MAX_POINTS:
-			return "needs 2 to %d points." % MAX_POINTS
+		var least := 3 if part["type"] == "floor" else 2
+		if typeof(points) != TYPE_ARRAY or points.size() < least or points.size() > MAX_POINTS:
+			return "needs %d to %d points." % [least, MAX_POINTS]
 		for p in points:
 			if typeof(p) != TYPE_ARRAY or p.size() != 2 or not _on_table(p[0], p[1]):
 				return "has a point outside the table."
@@ -217,7 +277,7 @@ static func check_part(part, groups: Dictionary) -> String:
 			return "has a wrong setting: %s" % problem
 	if part.has("group") and not groups.has(part["group"]):
 		return "is in a group that no longer exists."
-	if typeof(part.get("sprite", "")) != TYPE_STRING:
+	if PinballParts.SPRITE_KEYS.any(func(k): return typeof(part.get(k, "")) != TYPE_STRING) or not _in_range(part.get("sprite_angle", 0), 0, 359):
 		return "has a broken sprite."
 	return ""
 
@@ -247,9 +307,18 @@ static func _check_rules(definition: Dictionary) -> PackedStringArray:
 	var groups := {}
 	for g in definition["groups"]:
 		groups[g["id"]] = true
-	return AssetChecks.check_names(definition["rules"], PinballBlocks.library(),
+	var live := {}
+	for p in definition["parts"]:
+		live.merge(PinballParts.variables(p))
+	var errors := PackedStringArray()
+	for i in definition["rules"].size():
+		for name in rule_names([definition["rules"][i]], "var"):
+			if PinballParts.is_live(name) and not live.has(name):
+				errors.append("Rule %d uses \"%s\", but no part with that name has a %s." % [i + 1, name, name.get_slice(".", 0)])
+	errors.append_array(AssetChecks.check_names(definition["rules"], PinballBlocks.library(),
 		{"part": parts, "lamp": lamps, "group": groups},
-		{"part": "a part", "lamp": "a light", "group": "a group"})
+		{"part": "a part", "lamp": "a light", "group": "a group"}))
+	return errors
 
 
 ## Things that are allowed, but probably not meant.
@@ -267,23 +336,52 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 	for g in definition["groups"]:
 		if not definition["parts"].any(func(p): return p.get("group", "") == g["id"] and PinballParts.has_lamp(p["type"])):
 			out.append("Group \"%s\" has nothing that can be lit, so it is never complete." % g["name"])
-	var changed := {}
-	for r in definition["rules"]:
-		for a in r.get("actions", []):
-			if a.get("block", "") in ["set_var", "add_var"]:
-				changed[a["params"]["var"]] = true
+	_layer_hints(definition, out)
+	var changed := rule_names(definition["rules"], "var", ["set_var", "add_var"])
+	var started := rule_names(definition["rules"], "timer", ["start_timer"])
+	for name in rule_names(definition["rules"], "timer", ["timer_is", "timer_running"]):
+		if not name in started:
+			out.append("Rules wait for the timer \"%s\", but no rule starts it." % name)
 	for p in definition["parts"]:
-		if p["type"] == "hole" and p["aim"] == "variable" and not changed.has(p["variable"]):
+		if p["type"] == "hole" and p["aim"] == "variable" and not p["variable"] in changed:
 			out.append("\"%s\" throws by the variable \"%s\", but no rule changes it." % [p["name"], p["variable"]])
 		if p["type"] == "picture" and p.get("sprite", "") == "":
 			out.append("\"%s\" has no sprite yet." % p["name"])
 	return out
 
 
+static func _layer_hints(definition: Dictionary, out: PackedStringArray) -> void:
+	var parts: Array = definition["parts"]
+	var floors := parts.filter(func(p): return p["type"] == "floor")
+	var outlines := floors.map(PinballParts.floor_outline)
+	var on_floor := func(at: Vector2): return outlines.any(func(o): return Geometry2D.is_point_in_polygon(at, o))
+	var ramps := parts.filter(func(p): return p["type"] == "ramp")
+	for p in parts:
+		if p["type"] == "ramp":
+			var line := RampPath.new(p).line
+			if p["from"] == "upper" and not on_floor.call(line[0]):
+				out.append("\"%s\" starts on layer 2, but there is no upper floor under its start." % p["name"])
+			if p["to"] == "upper" and not on_floor.call(line[-1]):
+				out.append("\"%s\" ends on layer 2, but there is no upper floor under its end." % p["name"])
+		elif PinballParts.level(p) == 1 and p["type"] != "floor" and not on_floor.call(PinballParts.position(p)):
+			out.append("\"%s\" is on layer 2, but there is no upper floor under it." % p["name"])
+	if not floors.is_empty() and not ramps.any(func(r): return r["to"] == "upper"):
+		out.append("No ramp ends on layer 2, so balls never get up there.")
+	for i in floors.size():
+		var inside := func(at: Vector2): return Geometry2D.is_point_in_polygon(at, outlines[i])
+		if floors[i]["edge"] == "closed" and not ramps.any(func(r): return r["from"] == "upper" and inside.call(RampPath.new(r).line[0])) \
+				and not parts.any(func(p): return p["type"] == "layer_hole" and inside.call(PinballParts.position(p))):
+			out.append("Balls can't leave \"%s\". Open its rail, or add a layer hole or a ramp down." % floors[i]["name"])
+
+
 ## Every use of a sprite: [{"name", "sprite"}].
 static func sprite_uses(definition: Dictionary) -> Array:
-	return definition["parts"].filter(func(p): return p.get("sprite", "") != "").map(
-		func(p): return {"name": "\"%s\"" % p["name"], "sprite": p["sprite"]})
+	var uses := []
+	for p in definition["parts"]:
+		for key in PinballParts.SPRITE_KEYS:
+			if p.get(key, "") != "":
+				uses.append({"name": "\"%s\"" % p["name"], "sprite": p[key]})
+	return uses
 
 
 ## Every use of a sound: [{"name", "sound", "loop"}].

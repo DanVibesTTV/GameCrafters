@@ -13,8 +13,13 @@ const TICK_RATE := 240
 const LAYER_TABLE := 1
 const LAYER_BALL := 2
 const LAYER_GATE := 4
-## The first ramp's layer. The others follow.
+## The first ramp's layer. The others follow, up to PinballFormat.MAX_RAMPS.
 const LAYER_RAMP := 8
+## The upper floor has layers of its own for what stands on it and its balls.
+const LAYER_UPPER := 1 << 16
+const LAYER_UPPER_BALL := 1 << 17
+## Speed a ball keeps when it drops through a layer hole: nearly straight down.
+const LAYER_HOLE_KEEP := 0.1
 
 ## Pixels per second squared: 9.81 m/s² on a 6.5° slope, for a rolling ball.
 const GRAVITY := 470.0
@@ -63,7 +68,9 @@ class Ball:
 	var ramp := -1
 	var progress := 0.0
 	var ramp_since := 0
-	## Dropped off a ramp, but not down yet, because something is in the way.
+	## 0 on the table, 1 on the upper floor.
+	var level := 0
+	## Dropped off a ramp or a floor, but not down yet, because something is in the way.
 	var flying := false
 
 
@@ -85,8 +92,8 @@ var events: Array[GameEvent] = []
 var interpreter: BlockInterpreter
 var parts: Array = []
 var cabinet: PinballCabinet
-## Per part index: lamps that are lit (and drop targets that are down).
-var lit: Array[bool] = []
+## Per part index: what its lamp does (PinballParts.Lamp). A lit drop target is down.
+var lamps: Array[int] = []
 ## Per part index: 0 at rest to 1 up, for flippers.
 var swing: Array[float] = []
 ## How far the plunger is pulled back, 0 to 1.
@@ -99,9 +106,15 @@ var _bodies := {}  # part index -> body
 var _index := {}  # part id -> index
 var _ramps := {}  # part index -> Ramp
 var _groups := {}  # group id -> indices of its lamps
+var _floors: Array[PackedVector2Array] = []
+## Per part index: "kick", "hold" and "direction" -> the variable that holds it.
+var _live: Array[Dictionary] = []
+var _timers := {}  # name -> tick it runs out
+## Lamps that rules set while they handle one event.
+var _set_by_rules := {}
 ## Touches since the last tick: [ball, part index].
 var _touches: Array = []
-## Events for the rules, dispatched at the end of a tick, so rules never start rules in the middle.
+## Events for the rules: [event, context, part that lights up or -1]. Dispatched at the end of a tick, so rules never start rules in the middle.
 var _raised: Array = []
 var _flipper_down := {"left": false, "right": false}
 var _launch_held := false
@@ -116,7 +129,7 @@ func setup(definition: Dictionary, program: Dictionary) -> void:
 	balls_left = int(definition["balls"])
 	_rng.seed = int(definition["seed"])
 	cabinet = PinballCabinet.new(definition["table"])
-	lit.resize(parts.size())
+	lamps.resize(parts.size())
 	swing.resize(parts.size())
 	for g in definition["groups"]:
 		_groups[g["id"]] = []
@@ -125,10 +138,22 @@ func setup(definition: Dictionary, program: Dictionary) -> void:
 		if PinballParts.has_lamp(parts[i]["type"]) and parts[i].has("group"):
 			_groups[parts[i]["group"]].append(i)
 		_build_part(i)
+		if PinballParts.has_lamp(parts[i]["type"]):
+			_show_lamp(i, PinballParts.LAMP_STATES.find(parts[i]["start"]))
 	for line in cabinet.walls():
 		_add_line(line, -1)
+	_add_line(cabinet.shell, -1).collision_layer = LAYER_UPPER
 	_add_line(cabinet.gate, -1).collision_layer = LAYER_GATE
 	interpreter = BlockInterpreter.new(program, _queries(), _actions())
+	for part in parts:
+		var own := {}
+		var names := PinballParts.variables(part)
+		for name: String in names:
+			# Of parts with the same name, rules change the first.
+			if not interpreter.variables.has(name):
+				interpreter.variables[name] = float(part[names[name]])
+				own[name.get_slice(".", 0)] = name
+		_live.append(own)
 	_raise(PinballBlocks.EVENT_GAME_START)
 	_serve_ball()
 
@@ -156,6 +181,10 @@ func _build_part(i: int) -> void:
 			_add_line(PinballParts.wall_line(part), i)
 		"ramp":
 			_build_ramp(i)
+		"floor":
+			_floors.append(PinballParts.floor_outline(part))
+			for rail in PinballParts.floor_rails(part):
+				_add_line(rail, -1).collision_layer = LAYER_UPPER
 		"flipper":
 			var body := AnimatableBody2D.new()
 			body.sync_to_physics = false
@@ -181,7 +210,7 @@ func _build_ramp(i: int) -> void:
 	ramp.layer = LAYER_RAMP << _ramps.size()
 	ramp.pull = GRAVITY * float(_definition["table"]["gravity"]) / 100.0 * float(parts[i]["climb"]) / ramp.path.climb_length
 	_ramps[i] = ramp
-	_add_line(ramp.path.foot(), -1)
+	_add_line(ramp.path.foot(), -1).collision_layer = _table_layer(i)
 	for rail in ramp.path.rails():
 		var body := _add_line(rail, -1)
 		body.collision_layer = ramp.layer
@@ -207,7 +236,7 @@ func _add_line(line: PackedVector2Array, i: int) -> PhysicsBody2D:
 
 
 func _add_body(body: PhysicsBody2D, i: int, bounce: float) -> PhysicsBody2D:
-	body.collision_layer = LAYER_TABLE
+	body.collision_layer = _table_layer(i)
 	body.collision_mask = 0
 	body.set("physics_material_override", _material(bounce))
 	body.set_meta("part", i)
@@ -215,6 +244,11 @@ func _add_body(body: PhysicsBody2D, i: int, bounce: float) -> PhysicsBody2D:
 	if i >= 0:
 		_bodies[i] = body
 	return body
+
+
+## The collision layer of what stands beside a part, on the table or the upper floor.
+func _table_layer(i: int) -> int:
+	return LAYER_UPPER if i >= 0 and PinballParts.level(parts[i]) == 1 else LAYER_TABLE
 
 
 static func _add_shape(body: PhysicsBody2D, shape: Shape2D) -> CollisionShape2D:
@@ -270,20 +304,20 @@ func _serve_ball(auto := false) -> void:
 	balls.append(ball)
 
 
-## Puts a ball somewhere with a speed. Also for tests.
+## Puts a ball somewhere on its level with a speed. Also for tests.
 func place_ball(ball: Ball, at: Vector2, velocity: Vector2) -> void:
 	PhysicsServer2D.body_set_state(ball.body.get_rid(), PhysicsServer2D.BODY_STATE_TRANSFORM, Transform2D(0.0, at))
 	ball.body.position = at
 	ball.body.linear_velocity = velocity
 	ball.body.angular_velocity = 0.0
 	ball.before = at
-	ball.in_lane = cabinet.in_lane(at)
+	ball.in_lane = ball.level == 0 and cabinet.in_lane(at)
 	ball.ramp = -1
 	ball.flying = false
 	_set_layers(ball)
 
 
-## What a ball collides with: the table, or only the ramp it is on. The gate is
+## What a ball collides with: the table or the upper floor, or only the ramp it is on. The gate is
 ## a wall only for balls that are not in the lane.
 func _set_layers(ball: Ball) -> void:
 	if ball.flying:
@@ -292,6 +326,9 @@ func _set_layers(ball: Ball) -> void:
 	elif ball.ramp >= 0:
 		ball.body.collision_layer = _ramps[ball.ramp].layer
 		ball.body.collision_mask = _ramps[ball.ramp].layer
+	elif ball.level == 1:
+		ball.body.collision_layer = LAYER_UPPER_BALL
+		ball.body.collision_mask = LAYER_UPPER | LAYER_UPPER_BALL
 	else:
 		ball.body.collision_layer = LAYER_BALL
 		ball.body.collision_mask = LAYER_TABLE | LAYER_BALL | (0 if ball.in_lane else LAYER_GATE)
@@ -355,13 +392,41 @@ func step(controls: Dictionary) -> void:
 		_serve_ball()
 	if tick % TICK_RATE == 0:
 		_raise(PinballBlocks.EVENT_EVERY_SECOND)
+	for timer in _timers.keys():
+		if tick >= _timers[timer]:
+			_timers.erase(timer)
+			_emit(&"timer_done", {"text": timer})
+			_raise(PinballBlocks.EVENT_TIMER, {"timer": timer})
 	# Rules may raise more events. Those wait for the next tick, so a loop of rules cannot hang.
 	var raised := _raised
 	_raised = []
 	for r in raised:
 		if is_over():
 			return
+		_set_by_rules.clear()
 		interpreter.dispatch(r[0], r[1])
+		_tidy_variables()
+		# A hit lights its lamp only now, so rules can ask how it was before, and decide otherwise.
+		if r[2] >= 0 and not _set_by_rules.has(r[2]):
+			_set_lamp(r[2], PinballParts.Lamp.LIT)
+
+
+## Keeps the variables of parts within what their settings allow.
+func _tidy_variables() -> void:
+	for i in _live.size():
+		for kind in _live[i]:
+			var name: String = _live[i][kind]
+			var value: float = interpreter.variables[name]
+			if kind == "direction":
+				interpreter.variables[name] = fposmod(value, 360.0)
+				continue
+			var spec: Dictionary = PinballParts.TYPES[parts[i]["type"]]["settings"][PinballParts.LIVE[kind]]
+			interpreter.variables[name] = clampf(value, spec["min"], spec["max"])
+
+
+## A part's "kick", "hold" or "direction" as it is now.
+func value_of(i: int, kind: String) -> float:
+	return float(interpreter.variables[_live[i][kind]] if _live[i].has(kind) else parts[i][PinballParts.LIVE[kind]])
 
 
 func _move_flippers(controls: Dictionary, delta: float) -> void:
@@ -369,6 +434,7 @@ func _move_flippers(controls: Dictionary, delta: float) -> void:
 		var down: bool = controls.get(s, false)
 		if down and not _flipper_down[s]:
 			_emit(&"flipper", {"side": s})
+			_raise(PinballBlocks.EVENT_LEFT if s == "left" else PinballBlocks.EVENT_RIGHT)
 		_flipper_down[s] = down
 	for i in parts.size():
 		if parts[i]["type"] != "flipper":
@@ -392,7 +458,7 @@ func _handle_touches() -> void:
 		match part["type"]:
 			"bumper":
 				var away := (body.position - PinballParts.position(part)).normalized()
-				body.linear_velocity = away * BUMPER_KICK * _power(part)
+				body.linear_velocity = away * BUMPER_KICK * _power(i)
 				_part_event(&"bumper_hit", PinballBlocks.EVENT_BUMPER, i)
 			"sling":
 				var out := PinballParts.sling_out(part)
@@ -400,17 +466,16 @@ func _handle_touches() -> void:
 				if (body.position - points[0]).dot(out) < PinballParts.BALL_RADIUS * 0.7:
 					continue  # touched one of the other sides
 				var along := (points[2] - points[0]).normalized()
-				body.linear_velocity = out * SLING_KICK * _power(part) + along * body.linear_velocity.dot(along)
+				body.linear_velocity = out * SLING_KICK * _power(i) + along * body.linear_velocity.dot(along)
 				_part_event(&"sling_hit", PinballBlocks.EVENT_SLING, i)
 			"target":
-				if part["drop"] and lit[i]:
+				if part["drop"] and is_lit(i):
 					continue
 				_part_event(&"target_hit", PinballBlocks.EVENT_TARGET, i)
-				_set_lit(i, true)
 
 
-static func _power(part: Dictionary) -> float:
-	return float(part["power"]) / 100.0
+func _power(i: int) -> float:
+	return value_of(i, "kick") / 100.0
 
 
 func _step_ball(ball: Ball) -> void:
@@ -433,7 +498,13 @@ func _step_ball(ball: Ball) -> void:
 	if ball.flying or ball.ramp >= 0:
 		ball.before = at
 		return
-	if ball.in_lane != cabinet.in_lane(at) and (not ball.in_lane or cabinet.past_gate(at)):
+	if ball.level == 1 and not _on_floor(at):
+		_drop(ball, DROP_SPEED)
+		_emit(&"fell_down", {"pos": at})
+		_raise(PinballBlocks.EVENT_FELL)
+		ball.before = at
+		return
+	if ball.level == 0 and ball.in_lane != cabinet.in_lane(at) and (not ball.in_lane or cabinet.past_gate(at)):
 		ball.in_lane = not ball.in_lane
 		_set_layers(ball)
 	if ball.in_lane and at.y > cabinet.launch.y and body.linear_velocity.y >= 0.0:
@@ -452,7 +523,7 @@ func _step_ball(ball: Ball) -> void:
 func _roll_over(ball: Ball, at: Vector2) -> void:
 	for i in parts.size():
 		var type: String = parts[i]["type"]
-		if type != "rollover" and type != "hole":
+		if not type in ["rollover", "hole", "layer_hole"] or PinballParts.level(parts[i]) != ball.level:
 			continue
 		var center := PinballParts.position(parts[i])
 		var distance := center.distance_to(Geometry2D.get_closest_point_to_segment(center, ball.before, at))
@@ -461,15 +532,19 @@ func _roll_over(ball: Ball, at: Vector2) -> void:
 			if distance > reach + 4.0:
 				ball.over.erase(i)
 			continue
-		if distance > reach or type == "hole" and (ball.body.linear_velocity.length() > HOLE_SPEED or _hole_taken(i)):
+		if distance > reach or type != "rollover" and (ball.body.linear_velocity.length() > HOLE_SPEED or _hole_taken(i)):
 			continue
 		ball.over[i] = true
 		if type == "rollover":
 			_part_event(&"rollover", PinballBlocks.EVENT_ROLLOVER, i)
-			_set_lit(i, true)
 			continue
+		if type == "layer_hole":
+			place_ball(ball, center, ball.body.linear_velocity * LAYER_HOLE_KEEP)
+			_part_event(&"layer_hole", PinballBlocks.EVENT_LAYER_HOLE, i)
+			_drop(ball, 1.0)
+			return
 		ball.hole = i
-		ball.hole_until = tick + int(float(parts[i]["hold"]) * TICK_RATE)
+		ball.hole_until = tick + int(value_of(i, "hold") * TICK_RATE)
 		place_ball(ball, center, Vector2.ZERO)
 		ball.body.freeze = true
 		_part_event(&"hole_entered", PinballBlocks.EVENT_HOLE, i)
@@ -477,10 +552,10 @@ func _roll_over(ball: Ball, at: Vector2) -> void:
 
 
 func _take_ramp(ball: Ball, at: Vector2) -> void:
-	if ball.hole >= 0 or ball.in_lane:
+	if ball.hole >= 0 or ball.in_lane or ball.flying:
 		return
 	for i in _ramps:
-		if _ramps[i].path.entered(ball.before, at):
+		if PinballParts.level(parts[i]) == ball.level and _ramps[i].path.entered(ball.before, at):
 			ball.ramp = i
 			ball.progress = 0.0
 			ball.ramp_since = tick
@@ -508,9 +583,11 @@ func _step_ramp(ball: Ball, at: Vector2) -> void:
 	if fell or (at - path.line[-1]).dot(path.direction(path.length)) > 0.0 and ball.progress > path.length - 1.0:
 		ball.ramp = -1
 		ball.flying = true
+		ball.over.clear()
 		body.linear_velocity *= DROP_SPEED
 		_set_layers(ball)
 		if not fell:
+			ball.level = int(parts[i]["to"] == "upper")
 			_part_event(&"ramp_made", PinballBlocks.EVENT_RAMP, i)
 		_land(ball)
 		return
@@ -520,15 +597,31 @@ func _step_ramp(ball: Ball, at: Vector2) -> void:
 		body.linear_velocity = along * 200.0
 
 
-## Puts a ball that dropped off a ramp on the table, as soon as it has room.
+## From the upper floor down to the table, keeping some of the speed.
+func _drop(ball: Ball, keep: float) -> void:
+	ball.level = 0
+	ball.flying = true
+	ball.over.clear()
+	ball.body.linear_velocity *= keep
+	_set_layers(ball)
+	_land(ball)
+
+
+func _on_floor(at: Vector2) -> bool:
+	return _floors.any(func(f): return Geometry2D.is_point_in_polygon(at, f))
+
+
+## Puts a ball that dropped off a ramp or a floor down, as soon as it has room.
 func _land(ball: Ball) -> void:
+	if ball.level == 1 and not _on_floor(ball.body.position):
+		ball.level = 0
 	var room := PhysicsShapeQueryParameters2D.new()
 	room.shape_rid = PhysicsServer2D.body_get_shape(ball.body.get_rid(), 0)
 	room.transform = Transform2D(0.0, ball.body.position)
-	room.collision_mask = LAYER_TABLE | LAYER_BALL
+	room.collision_mask = LAYER_UPPER | LAYER_UPPER_BALL if ball.level == 1 else LAYER_TABLE | LAYER_BALL
 	if get_world_2d().direct_space_state.intersect_shape(room, 1).is_empty():
 		ball.flying = false
-		ball.in_lane = cabinet.in_lane(ball.body.position)
+		ball.in_lane = ball.level == 0 and cabinet.in_lane(ball.body.position)
 		_set_layers(ball)
 
 
@@ -542,7 +635,7 @@ func hole_angle(i: int) -> float:
 	var turned := 0.0
 	if part["aim"] == "variable":
 		turned = float(interpreter.variables.get(part["variable"], 0.0)) * float(part["turn"])
-	return fposmod(float(part["angle"]) + turned, 360.0)
+	return fposmod(value_of(i, "direction") + turned, 360.0)
 
 
 func _leave_hole(ball: Ball) -> void:
@@ -551,7 +644,7 @@ func _leave_hole(ball: Ball) -> void:
 	if part["aim"] == "random":
 		angle += _rng.randf_range(-1.0, 1.0) * float(part["spread"])
 	ball.body.freeze = false
-	place_ball(ball, PinballParts.position(part), Vector2.from_angle(deg_to_rad(angle)) * HOLE_KICK * _power(part))
+	place_ball(ball, PinballParts.position(part), Vector2.from_angle(deg_to_rad(angle)) * HOLE_KICK * _power(ball.hole))
 	_emit(&"hole_left", {"part": ball.hole, "pos": ball.body.position})
 	ball.hole = -1
 
@@ -582,33 +675,42 @@ func _step_plunger(held: bool, delta: float) -> void:
 
 # --- Lamps, groups and events ------------------------------------------------------------------
 
-func _set_lit(i: int, on: bool) -> void:
-	if lit[i] == on:
-		return
-	var group: String = parts[i].get("group", "")
-	lit[i] = on
+func is_lit(i: int) -> bool:
+	return lamps[i] == PinballParts.Lamp.LIT
+
+
+## Changes a lamp without telling the rules. A lit drop target is down.
+func _show_lamp(i: int, state: int) -> void:
+	lamps[i] = state
 	if parts[i]["type"] == "target" and parts[i]["drop"]:
-		_bodies[i].collision_layer = 0 if on else LAYER_TABLE
-	if on and group != "" and _group_lit(group):
+		_bodies[i].collision_layer = 0 if is_lit(i) else _table_layer(i)
+
+
+func _set_lamp(i: int, state: int) -> void:
+	if lamps[i] == state:
+		return
+	_show_lamp(i, state)
+	var group: String = parts[i].get("group", "")
+	if is_lit(i) and group != "" and _group_lit(group):
 		_emit(&"group_complete", {"group": group})
 		_raise(PinballBlocks.EVENT_GROUP, {"group": group})
 
 
 func _group_lit(group: String) -> bool:
-	return not _groups[group].is_empty() and _groups[group].all(func(i): return lit[i])
+	return not _groups[group].is_empty() and _groups[group].all(is_lit)
 
 
 func _part_event(type: StringName, rule_event: String, i: int) -> void:
 	_emit(type, {"part": i, "pos": PinballParts.position(parts[i])})
-	_raise(rule_event, {"part": parts[i]["id"], "group": parts[i].get("group", "")})
+	_raise(rule_event, {"part": parts[i]["id"], "group": parts[i].get("group", "")}, i if PinballParts.has_lamp(parts[i]["type"]) else -1)
 
 
 func _emit(type: StringName, data: Dictionary = {}) -> void:
 	events.append(GameEvent.new(type, tick, data))
 
 
-func _raise(event_id: String, context: Dictionary = {}) -> void:
-	_raised.append([event_id, context])
+func _raise(event_id: String, context: Dictionary = {}, lights: int = -1) -> void:
+	_raised.append([event_id, context, lights])
 
 
 func _end(p_outcome: String) -> void:
@@ -625,7 +727,9 @@ func _queries() -> Dictionary:
 	return {
 		"part_is": func(p, c): return c.get("part", "") == p["part"],
 		"group_is": func(p, c): return c.get("group", "") == p["group"],
-		"light_on": func(p, _c): return lit[_index[p["part"]]],
+		"timer_is": func(p, c): return c.get("timer", "") == p["timer"],
+		"timer_running": func(p, _c): return _timers.has(p["timer"]),
+		"light_is": func(p, _c): return lamps[_index[p["part"]]] == PinballParts.LAMP_STATES.find(p["state"]),
 		"group_lit": func(p, _c): return _group_lit(p["group"]),
 		"score_at_least": func(p, _c): return score >= p["amount"],
 		"balls_in_play": func(p, _c): return balls.size() >= p["amount"],
@@ -639,12 +743,17 @@ func _actions() -> Dictionary:
 		"add_score": func(p, _c): score = maxi(0, score + roundi(p["amount"] * multiplier)),
 		"add_multiplier": func(p, _c): multiplier = clampf(multiplier + p["value"], 1.0, 99.0),
 		"reset_multiplier": func(_p, _c): multiplier = 1.0,
-		"light": func(p, _c): _set_lit(_index[p["part"]], true),
-		"unlight": func(p, _c): _set_lit(_index[p["part"]], false),
+		"set_light": func(p, _c): _rule_sets(_index[p["part"]], PinballParts.LAMP_STATES.find(p["state"])),
+		"set_group": func(p, _c):
+			for i in _groups[p["group"]]:
+				_rule_sets(i, PinballParts.LAMP_STATES.find(p["state"])),
 		"light_next": _light_next,
 		"reset_group": func(p, _c):
 			for i in _groups[p["group"]]:
-				_set_lit(i, false),
+				_rule_sets(i, PinballParts.Lamp.OFF),
+		"cycle_group": _cycle_group,
+		"start_timer": func(p, _c): _timers[p["timer"]] = tick + roundi(p["seconds"] * TICK_RATE),
+		"stop_timer": func(p, _c): _timers.erase(p["timer"]),
 		"add_ball": func(p, _c): _to_launch = mini(_to_launch + p["count"], MAX_BALLS),
 		"extra_ball": func(_p, _c):
 			balls_left = mini(balls_left + 1, 9)
@@ -660,11 +769,34 @@ func _actions() -> Dictionary:
 	}
 
 
+func _rule_sets(i: int, state: int) -> void:
+	_set_by_rules[i] = true
+	_set_lamp(i, state)
+
+
 func _light_next(p: Dictionary, _c: Dictionary) -> void:
 	for i in _groups[p["group"]]:
-		if not lit[i]:
-			_set_lit(i, true)
+		if not is_lit(i):
+			_rule_sets(i, PinballParts.Lamp.LIT)
 			return
+
+
+## Every lamp of a group takes over the state of its neighbour. As many are lit
+## as before, so this never completes a group.
+func _cycle_group(p: Dictionary, _c: Dictionary) -> void:
+	var group: Array = _groups[p["group"]]
+	var before := group.map(func(i): return lamps[i])
+	var by := 1 if p["direction"] == "next" else -1
+	for k in group.size():
+		_show_lamp(group[(k + by + group.size()) % group.size()], before[k])
+
+
+## Running timers: name -> seconds left.
+func timers() -> Dictionary:
+	var out := {}
+	for name in _timers:
+		out[name] = float(_timers[name] - tick) / TICK_RATE
+	return out
 
 
 ## Seconds left in which a lost ball comes back.

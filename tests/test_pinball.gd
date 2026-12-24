@@ -49,6 +49,30 @@ func _test_format(check: Callable) -> void:
 	check.call(broken.call(func(d): d["parts"].assign(d["parts"].filter(func(p): return p["name"] != "Hole arrow"))).contains("a light that no longer exists"), "a rule about a removed light is reported")
 	check.call(broken.call(func(d): d["parts"][2]["sprite"] = "gone").contains("missing"), "a missing sprite is reported")
 	check.call(broken.call(func(d): d["table"] = 5) != "" and broken.call(func(d): d["parts"] = [null]) != "", "junk is refused without a crash")
+	var old := PinballFormat.prepare(JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/pinball_v3.json")))
+	check.call(old.ok() and old.was_migrated(), "a table from format 3 still opens: %s" % " ".join(old.errors))
+	var used := PinballFormat.rule_blocks(old.document["definition"]["rules"]).map(func(b): return b["block"])
+	check.call("set_light" in used and "light_is" in used and not "light" in used and not "light_on" in used, "its light rules have the new blocks")
+	var with := func(change: Callable) -> String:
+		var doc := StarterTable.new_document("decks")
+		change.call(doc["definition"])
+		var result := PinballFormat.prepare(doc)
+		return " ".join(result.errors) if not result.ok() else " ".join(PinballFormat.hints(doc["definition"]))
+	var named := func(d, name): return d["parts"].filter(func(p): return p["name"] == name)[0]
+	check.call(with.call(func(d): named.call(d, "Turning hole")["name"] = "Hole").contains("no part with that name has a direction"), "a rule about a setting of a missing part is reported")
+	check.call(with.call(func(d): named.call(d, "Sky deck")["points"] = [[20, 100], [200, 200], [200, 100], [20, 200]]).contains("crosses itself"), "a floor must not cross itself")
+	check.call(with.call(func(d): named.call(d, "Sky deck")["points"] = [[20, 100], [200, 200]]).contains("needs 3 to"), "a floor needs three corners")
+	check.call(with.call(func(d): d["parts"].erase(named.call(d, "Sky deck"))).contains("no upper floor under"), "parts of layer 2 without a floor are pointed out")
+	check.call(with.call(func(d): named.call(d, "Deck ramp")["to"] = "lower").contains("never get up there"), "and so is a floor no ramp leads to")
+	check.call(with.call(func(d): d["rules"].append(_rule("timer_done", "add_score", {"amount": 1}, {"block": "timer_is", "params": {"timer": "x"}}))).contains("no rule starts it"), "and a timer nobody starts")
+	check.call(with.call(func(d): named.call(d, "Deck lane 1")["sprite_lit"] = "gone").contains("missing"), "a missing image for the lit state is reported")
+	var deck := PinballParts.make_line("floor", "f", "F", [Vector2(20, 100), Vector2(200, 100), Vector2(200, 200), Vector2(20, 200)])
+	var rail := PinballParts.floor_rails(deck)
+	check.call(rail.size() == 1 and rail[0] == PackedVector2Array([Vector2(20, 200), Vector2(20, 100), Vector2(200, 100), Vector2(200, 200)]), "a floor's rail is open at the bottom")
+	deck["points"].reverse()
+	check.call(PinballParts.floor_rails(deck).size() == 1 and PinballParts.floor_rails(deck)[0].size() == 4 and PinballParts.floor_rails(deck)[0][0].y == 200.0, "whichever way round it was drawn")
+	deck["edge"] = "closed"
+	check.call(PinballParts.floor_rails(deck)[0].size() == 5, "or goes all around")
 	for type in PinballParts.TYPES:
 		if not PinballParts.is_line(type):
 			var part := PinballParts.make(type, "a", "A", Vector2(100, 100))
@@ -166,7 +190,7 @@ func _test_play(check: Callable) -> void:
 	targets.game_event.connect(func(e): once[0] += int(e.type == &"group_complete"))
 
 	var hole := _table([_part("rollover", "r", Vector2(150, 250)), _part("hole", "h", Vector2(150, 300), {"angle": 0, "hold": 0.5})],
-		[score.call("rollover", 10), score.call("hole_entered", 1000, {"block": "light_on", "params": {"part": "r"}})])
+		[score.call("rollover", 10), score.call("hole_entered", 1000, {"block": "light_is", "params": {"part": "r", "state": "lit"}})])
 	var caught := _drop(hole, Vector2(150, 220), Vector2(0, 250))
 
 	var lost := _table([], [_rule("ball_lost", "add_ball")], func(d): d["balls"] = 1)
@@ -264,6 +288,42 @@ func _test_play(check: Callable) -> void:
 				back_in[0] = back_in[0] or out[0] and b.in_lane and other.sim.balls_left == 3
 			return {}
 
+	await _test_logic(check)
+	# Layers: up a ramp and onto the floor, over what is below, through a layer hole, and off the open side.
+	var deck := PinballParts.make_line("floor", "f", "F", [Vector2(60, 100), Vector2(240, 100), Vector2(240, 300), Vector2(60, 300)])
+	var hole_in := func(at: Vector2) -> Array: return [deck.duplicate(true), _part("layer_hole", "l", at)]
+	var up := _table([deck.duplicate(true), PinballParts.make_line("ramp", "r", "R", [Vector2(150, 480), Vector2(150, 260)]).merged({"to": "upper", "climb": 0}, true), _part("rollover", "above", Vector2(150, 200), {"layer": "upper"}), _part("rollover", "below", Vector2(150, 170))],
+		[score.call("rollover", 10, {"block": "part_is", "params": {"part": "above"}}), score.call("rollover", 1000, {"block": "part_is", "params": {"part": "below"}})])
+	var riser := _drop(up, Vector2(150, 500), Vector2(0, -900))
+	var through := _table(hole_in.call(Vector2(150, 200)), [score.call("layer_hole", 100, {"block": "part_is", "params": {"part": "l"}})])
+	var faller := through.sim.balls[0]
+	faller.level = 1
+	_drop(through, Vector2(150, 170), Vector2(0, 100))
+	var fell_at := [Vector2.ZERO, false]
+	through.game_event.connect(func(e): if e.type == &"layer_hole": fell_at[0] = faller.body.position; fell_at[1] = faller.level == 0)
+	var off := _table([deck.duplicate(true)], [score.call("fell_down", 7)])
+	off.sim.balls[0].level = 1
+	_drop(off, Vector2(150, 250))
+	var railed := _table([deck.merged({"edge": "closed"}, true)])
+	railed.sim.balls[0].level = 1
+	var kept := _drop(railed, Vector2(150, 200), Vector2(700, 300))
+	var pass_over := _table([deck.duplicate(true), _part("bumper", "b", Vector2(150, 220))], [score.call("bumper_hit", 1)])
+	pass_over.sim.balls[0].level = 1
+	_drop(pass_over, Vector2(150, 150))
+	var pass_under := _table([deck.duplicate(true), _part("bumper", "b", Vector2(150, 220), {"layer": "upper"})], [score.call("bumper_hit", 1)])
+	_drop(pass_under, Vector2(150, 80))
+	# Two balls on different layers don't meet.
+	var apart := _table([deck.duplicate(true)])
+	_drop(apart, Vector2(150, 260), Vector2.ZERO)
+	apart.sim._serve_ball()
+	apart.sim.balls[1].level = 1
+	apart.sim.place_ball(apart.sim.balls[1], Vector2(150, 260), Vector2.ZERO)
+	# A kick that a rule made stronger.
+	var kicker := _table([_part("bumper", "weak", Vector2(80, 300), {"power": 50})], [_rule("game_start", "set_var", {"var": "kick.weak", "value": 999.0})])
+	_drop(kicker, Vector2(80, 270))
+	var hardest := [0.0]
+	kicker.game_event.connect(func(e): if e.type == &"bumper_hit": hardest[0] = kicker.sim.balls[0].body.linear_velocity.length())
+
 	check.call(Engine.physics_ticks_per_second == PinballSim.TICK_RATE, "a running table asks for 240 ticks")
 	await _wait(0.4)
 	bumper.pause()
@@ -274,11 +334,18 @@ func _test_play(check: Callable) -> void:
 	check.call(bumper.sim.score >= 100 and kicked[0], "the bumper kicks the ball up and scores")
 	check.call(fast.body.position.y < 400.0, "the fastest ball does not pass a wall (y %d)" % fast.body.position.y)
 	check.call(once[0] == 1 and targets.sim.score == 6000 and targets.sim.multiplier == 2.0, "both drop targets complete the group once (score %d)" % targets.sim.score)
-	check.call(not true in targets.sim.lit, "reset group raises the targets")
+	check.call(targets.sim.lamps == [0, 0], "reset group raises the targets")
 	check.call(hole.sim.score == 1010 and caught.hole < 0, "rollover and hole score, and the hole lets go (score %d)" % hole.sim.score)
 	check.call(shot in flip.sim.balls and highest[0] < 330.0, "the flipper shoots the ball up the table (to y %d)" % highest[0])
 	check.call(top[1] == 0.0, "letting go of the plunger launches the ball")
 	await _wait(0.6)
+	check.call(up.sim.score >= 10 and up.sim.score < 1000, "a ramp leads onto the upper floor, where only its parts are hit (score %d, level %d)" % [up.sim.score, riser.level])
+	check.call(through.sim.score == 100 and fell_at[1] and fell_at[0].distance_to(Vector2(150, 200)) < 6.0, "a layer hole drops the ball straight down (%s)" % fell_at[0])
+	check.call(off.sim.score == 7, "a ball rolls off the open side")
+	check.call(kept.level == 1 and kept.body.position.y < 300.0 and kept.body.position.x < 240.0, "a closed rail keeps it up")
+	check.call(pass_over.sim.score == 0 and pass_under.sim.score == 0, "balls pass over and under the other layer's bumpers")
+	check.call(apart.sim.balls.size() < 2 or absf(apart.sim.balls[0].body.position.x - 150.0) < 1.0, "balls on two layers don't touch")
+	check.call(absf(hardest[0] - PinballSim.BUMPER_KICK * 2.0) < 30.0, "a rule makes a bumper kick harder, up to its limit (%d)" % hardest[0])
 	check.call(flat.sim.score >= 25, "a turned slingshot kicks")
 	check.call(absf(aimed.sim.hole_angle(0) - 270.0) < 0.1 and thrown[0].y < -200.0 and absf(thrown[0].x) < 80.0, "a rule turned the hole to throw up (%s)" % thrown[0])
 	check.call(not struck in hung.sim.balls or struck.body.position.distance_to(Vector2(196, 232)) > 40.0, "a turned flipper strikes the ball")
@@ -299,6 +366,64 @@ func _test_play(check: Callable) -> void:
 		r.unload()
 		r.queue_free()
 	check.call(Engine.physics_ticks_per_second == rate, "the engine's own rate is back afterwards")
+
+
+## Lights, flipper buttons, timers and variables. Steps the simulation by hand, without physics.
+func _test_logic(check: Callable) -> void:
+	var OFF := PinballParts.Lamp.OFF
+	var LIT := PinballParts.Lamp.LIT
+	var BLINKING := PinballParts.Lamp.BLINKING
+	var row := range(4).map(func(i): return _part("light" if i % 2 else "rollover", "l%d" % i, Vector2(60 + i * 40, 60), {"group": "g", "start": ["lit", "blinking", "off", "off"][i]}))
+	row.append(_part("hole", "h", Vector2(200, 300), {"angle": 350, "hold": 1.0}))
+	var runtime := _table(row, [
+		_rule("left_pressed", "cycle_group", {"group": "g", "direction": "back"}),
+		_rule("right_pressed", "cycle_group", {"group": "g", "direction": "next"}),
+		_rule("rollover", "add_score", {"amount": 1000}, {"block": "light_is", "params": {"part": "l0", "state": "blinking"}}),
+		_rule("rollover", "start_timer", {"timer": "T", "seconds": 0.5}),
+		_rule("timer_done", "add_score", {"amount": 7}, {"block": "timer_is", "params": {"timer": "T"}}),
+		_rule("timer_done", "add_score", {"amount": 100}, {"block": "timer_is", "params": {"timer": "other"}}),
+		_rule("hole_entered", "add_var", {"var": "direction.h", "value": 30.0}),
+		_rule("hole_entered", "add_var", {"var": "hold.h", "value": 99.0}),
+		_rule("sling_hit", "set_group", {"group": "g", "state": "blinking"})])
+	var sim := runtime.sim
+	runtime.set_physics_process(false)
+	check.call(sim.lamps.slice(0, 4) == [LIT, BLINKING, OFF, OFF], "lights start as they are set")
+	sim.step({"right": true})
+	sim.step({"right": true})
+	check.call(sim.lamps.slice(0, 4) == [OFF, LIT, BLINKING, OFF], "a flipper button cycles the lights of a group, once per press")
+	sim.step({})
+	for i in 2:
+		sim.step({"left": true})
+		sim.step({})
+	check.call(sim.lamps.slice(0, 4) == [BLINKING, OFF, OFF, LIT], "around the end, in both directions")
+	sim._part_event(&"rollover", "rollover", 0)
+	sim.step({})
+	check.call(sim.score == 1000 and sim.lamps[0] == LIT, "a rule sees that a light blinked before the hit that lit it")
+	check.call(sim.timers().has("T"), "a timer runs")
+	for i in 125:
+		sim.step({})
+	check.call(sim.score == 1007 and sim.timers().is_empty(), "and runs out once, by its name (score %d)" % sim.score)
+	sim._part_event(&"hole_entered", "hole_entered", 4)
+	sim.step({})
+	check.call(absf(sim.hole_angle(4) - 20.0) < 0.01 and sim.value_of(4, "hold") == 5.0, "rules turn a hole, and change its hold up to the limit")
+	sim._raise("sling_hit")
+	sim.step({})
+	check.call(sim.lamps.slice(0, 4) == [BLINKING, BLINKING, BLINKING, BLINKING], "a whole group can blink")
+	var own := {"type": "light", "sprite": "a"}
+	var art := PinballArt.new(PinballFormat.new_document()["definition"])
+	var sprites := {}
+	for id in ["a", "b", "c"]:
+		var sprite := SpriteFormat.new_sprite(id, 8, 8)
+		var dot := SpriteFormat.new_image(8, 8)
+		dot.fill(Color.RED)
+		SpriteFormat.set_images(sprite, [dot, dot] if id == "c" else [dot])
+		sprites[id] = sprite
+	art.sprites = SpriteSet.new({"sprites": sprites})
+	check.call(art._lamp_image(own, LIT, true) == ["a", false], "a light with one image only gets brighter")
+	own.merge({"sprite_lit": "b", "sprite_blinking": "a"})
+	check.call(art._lamp_image(own, OFF, false) == ["a", true] and art._lamp_image(own, LIT, true) == ["b", true], "an image for each state")
+	own["sprite_blinking"] = "c"
+	check.call(art._lamp_image(own, BLINKING, false) == ["c", true], "an animated image blinks by itself")
 
 
 # --- The editor -------------------------------------------------------------------------------------
@@ -348,7 +473,7 @@ func _test_editor(check: Callable) -> void:
 	SpriteFormat.set_images(sprite, [dot])
 	editor._part_panel.use_sprite(sprite)
 	check.call(editor.store.document["assets"]["sprites"].has(sprite["sprite_id"]), "a look travels with the table")
-	editor._definition()["rules"].append(_rule("target_hit", "light", {"part": target["id"]}, {"block": "part_is", "params": {"part": target["id"]}}))
+	editor._definition()["rules"].append(_rule("target_hit", "set_light", {"part": target["id"], "state": "lit"}, {"block": "part_is", "params": {"part": target["id"]}}))
 	editor._rebuild_rules()
 	var edited := PinballFormat.prepare(editor.store.document)
 	check.call(edited.ok(), "the edited table is valid: %s" % " ".join(edited.errors))
@@ -386,6 +511,36 @@ func _test_editor(check: Callable) -> void:
 	editor._part_panel.show_parts(editor.store.document, canvas.selected_parts())
 	check.call(rows.call() == before_aim + 2, "a hole's direction by variable shows its settings")
 	check.call(" ".join(PinballFormat.hints(editor._definition())).contains("no rule changes it"), "a variable nobody changes is pointed out")
+	var hole: Dictionary = parts.call()[-1]
+	editor._definition()["rules"].append(_rule("ball_lost", "set_var", {"var": "kick.%s" % hole["name"], "value": 50.0}))
+	var name_edit: LineEdit = editor._part_panel.get_children().filter(func(c): return c is LineEdit)[0]
+	name_edit.text_changed.emit("Kicker")
+	check.call(hole["name"] == "Kicker" and editor._definition()["rules"][-1]["actions"][0]["params"]["var"] == "kick.Kicker", "rules follow a part to its new name")
+	name_edit.text_changed.emit("Left flipper")
+	check.call(hole["name"] == "Kicker", "a name that is taken is refused")
+	check.call("hold.Kicker" in editor._suggestions()["var"], "rules offer the part's settings as variables")
+
+	editor._pick_tool("floor")
+	check.call(canvas.level == 1 and editor._level_buttons[1].button_pressed, "the floor tool switches to layer 2")
+	for at in [Vector2(60, 100), Vector2(200, 100), Vector2(200, 180), Vector2(60, 180)]:
+		click.call(at)
+	click.call(Vector2(60, 180), MOUSE_BUTTON_RIGHT)
+	check.call(parts.call()[-1]["type"] == "floor" and parts.call()[-1]["points"].size() == 4, "clicks draw a floor")
+	editor._pick_tool("light")
+	click.call(Vector2(100, 160))
+	var lamp: Dictionary = parts.call()[-1]
+	check.call(lamp["layer"] == "upper", "a part goes on the layer that is worked on")
+	editor._part_panel.use_sprite(sprite)
+	editor._part_panel.use_sprite(sprite, "sprite_lit")
+	check.call(PinballParts.turn_grip(lamp) != Vector2.INF, "a part with an image can be turned")
+	PinballParts.turn(lamp, -90)
+	check.call(lamp["sprite_angle"] == 270 and PinballFormat.check_part(lamp, {}) == "", "and its image stays turned")
+	editor._part_panel.use_sprite({})
+	check.call(not lamp.has("sprite_lit") and not lamp.has("sprite_angle"), "without its image the other images go too")
+	check.call(canvas.pick(pivot) != flipper["id"], "parts of the other layer can't be picked")
+	canvas.level = 0
+	check.call(canvas.pick(pivot) == flipper["id"] and canvas.selection.is_empty(), "until its layer is worked on")
+
 	editor._pick_tool("ramp")
 	for at in [Vector2(120, 340), Vector2(120, 240), Vector2(180, 200)]:
 		click.call(at)

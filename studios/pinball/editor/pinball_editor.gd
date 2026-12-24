@@ -22,8 +22,10 @@ const TOOLS := {
 	"rollover": ["Rollover", "rollover", {}],
 	"light": ["Light", "light", {}],
 	"picture": ["Picture", "picture", {}],
+	"floor": ["Upper floor", "floor", {}],
+	"layer_hole": ["Layer hole", "layer_hole", {}],
 }
-const HINT := "Click: place, select, drag\nShift+click or drag a box: select several\nRound grip: turn the selected part\nArrow keys: move by one pixel\nAlt while dragging: no grid\nRight click: erase\nCtrl+D: duplicate, Ctrl+Z: undo"
+const HINT := "Click: place, select, drag\nShift+click or drag a box: select several\nRound grip: turn the selected part\nArrow keys: move by one pixel\nAlt while dragging: no grid\nRight click: erase\n1 and 2: work on layer 1 or 2\nCtrl+D: duplicate, Ctrl+Z: undo"
 const MACHINE_TIP := "Drag the points of the shell, the plunger, or the round grip where its lane ends. Click the shell's line for a new point, right click removes one."
 const DIM := Color(1, 1, 1, 0.5)
 
@@ -34,6 +36,7 @@ var _runtime: PinballRuntime
 var _title_label: Label
 var _status: Label
 var _tool_buttons := {}
+var _level_buttons: Array[Button] = []
 var _part_panel: PartPanel
 var _title_edit: LineEdit
 var _theme_pick: OptionButton
@@ -62,6 +65,8 @@ var _undo: Array = []
 var _redo: Array = []
 var _now: Dictionary
 var _changed_at := 0
+## Variables the playtest shows.
+var _watched: Array = []
 ## When to rebuild the rules after names changed, in ticks (0 = no need).
 var _rules_due := 0
 
@@ -98,6 +103,7 @@ func _show_document() -> void:
 	_undo.clear()
 	_redo.clear()
 	_canvas.selection = []
+	_canvas.level = 0
 	_refresh_all()
 	_now = _snapshot()
 	_refresh_undo()
@@ -196,7 +202,17 @@ func has_unsaved() -> bool:
 
 # --- Tools ---------------------------------------------------------------------------------
 
+func _show_level() -> void:
+	_level_buttons[_canvas.level].button_pressed = true
+	if PinballParts.TYPES.has(_canvas.tool) and _canvas.level == 0 and _canvas.tool in ["floor", "layer_hole"]:
+		_pick_tool.call_deferred("select")
+
+
 func _pick_tool(id: String) -> void:
+	if id in ["floor", "layer_hole"]:
+		_canvas.level = 1
+	elif id == "machine":
+		_canvas.level = 0
 	_tool_buttons[id].button_pressed = true
 	_canvas.tool_settings = TOOLS[id][2] if TOOLS.has(id) else {}
 	_canvas.tool = TOOLS[id][1] if TOOLS.has(id) else id
@@ -256,10 +272,11 @@ func _rebuild_rules() -> void:
 	var def := _definition()
 	var named := func(p): return {"id": p["id"], "label": p["name"]}
 	var choices := {
-		"part": def["parts"].filter(func(p): return p["type"] in ["bumper", "sling", "target", "rollover", "hole", "ramp"]).map(named),
+		"part": def["parts"].filter(func(p): return p["type"] in ["bumper", "sling", "target", "rollover", "hole", "layer_hole", "ramp"]).map(named),
 		"lamp": def["parts"].filter(func(p): return PinballParts.has_lamp(p["type"])).map(named),
 		"group": def["groups"].map(named),
 	}
+	var suggestions := _suggestions()
 	var sounds := SoundPanel.choices(store.document)
 	var rules: Array = def["rules"]
 	for i in rules.size():
@@ -267,6 +284,7 @@ func _rebuild_rules() -> void:
 		row.music_sections = MusicPanel.section_names(store.document)
 		row.sounds = sounds
 		row.choices = choices
+		row.suggestions = suggestions
 		row.value_label = PinballBlocks.value_label
 		row.setup(rules[i], PinballBlocks.library(), i)
 		row.set_place(i, rules.size())
@@ -277,6 +295,20 @@ func _rebuild_rules() -> void:
 			_rebuild_rules.call_deferred()
 			_on_changed())
 		_rules_box.add_child(row)
+
+
+## Names to pick for variables and timers: the ones rules use, and the parts' own.
+func _suggestions() -> Dictionary:
+	var def := _definition()
+	var own := PinballFormat.rule_names(def["rules"], "var").filter(func(v): return v != "" and not PinballParts.is_live(v))
+	for p in def["parts"]:
+		if p["type"] == "hole" and p["aim"] == "variable" and not p["variable"] in own:
+			own.append(p["variable"])
+	var live := []
+	for p in def["parts"]:
+		live.append_array(PinballParts.variables(p).keys())
+	live.sort()
+	return {"var": own + live, "timer": PinballFormat.rule_names(def["rules"], "timer")}
 
 
 ## Swaps a rule with the one above (-1) or below (1).
@@ -321,6 +353,7 @@ func _start_playtest() -> void:
 		return
 	_music_panel.stop_preview()
 	_sound_panel.stop_preview()
+	_watched = PinballFormat.rule_names(result.document["definition"]["rules"], "var")
 	_runtime = PinballRuntime.new()
 	add_child(_runtime)
 	_runtime.assets = result.document.get("assets", {})
@@ -413,7 +446,20 @@ func _process(_delta: float) -> void:
 		var sim := _runtime.sim
 		_info.text = "%s\nScore: %s\nBalls left: %d\nIn play: %d\nMultiplier: x%s\nBall save: %ds\nTime: %ds" % [
 			GameLifecycle.state_name(_runtime.lifecycle.state).capitalize(), PinballView.commas(sim.score), sim.balls_left,
-			sim.balls.size(), str(sim.multiplier), sim.save_seconds(), sim.tick / PinballSim.TICK_RATE]
+			sim.balls.size(), str(sim.multiplier), sim.save_seconds(), sim.tick / PinballSim.TICK_RATE] + _rule_state(sim)
+
+
+## The running timers, and the variables that rules use, for the playtest.
+func _rule_state(sim: PinballSim) -> String:
+	var lines := []
+	var timers := sim.timers()
+	for name in timers:
+		lines.append("Timer %s: %.1fs" % [name, timers[name]])
+	for name in _watched:
+		lines.append("%s: %s" % [name, str(snappedf(sim.interpreter.variables.get(name, 0.0), 0.01))])
+	if lines.size() > 10:
+		lines = lines.slice(0, 9) + ["…"]
+	return "" if lines.is_empty() else "\n" + "\n".join(lines)
 
 
 # --- Switching studios and keys ------------------------------------------------------------------------
@@ -477,6 +523,7 @@ func _build_ui() -> void:
 	_canvas.custom_minimum_size.x = 320
 	_canvas.changed.connect(_on_table_changed)
 	_canvas.selection_changed.connect(func(): _part_panel.show_parts(store.document, _canvas.selected_parts()))
+	_canvas.level_changed.connect(_show_level)
 	_canvas.tool_finished.connect(_pick_tool.bind("select"))
 	var left := ScrollContainer.new()
 	left.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -534,6 +581,18 @@ func _build_top_bar() -> Control:
 func _build_left_panel() -> Control:
 	var panel := VBoxContainer.new()
 	panel.custom_minimum_size.x = 250
+	panel.add_child(_heading("Layer"))
+	var levels := HBoxContainer.new()
+	var level_group := ButtonGroup.new()
+	for i in 2:
+		var b := _button(["1: Table", "2: Upper"][i], func(): _canvas.level = i, ["Work on the table (key 1)", "Work on the upper floor (key 2)"][i])
+		b.toggle_mode = true
+		b.button_group = level_group
+		b.button_pressed = i == 0
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_level_buttons.append(b)
+		levels.add_child(b)
+	panel.add_child(levels)
 	panel.add_child(_heading("Tools"))
 	var grid := GridContainer.new()
 	grid.columns = 2
