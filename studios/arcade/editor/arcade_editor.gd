@@ -22,6 +22,7 @@ const TOOL_LABELS := {"select": "Select / move", "player": "Player ship", "erase
 var document: Dictionary
 var dirty := false: set = _set_dirty
 
+var document_bar := StudioBar.new()
 var _title_label: Label
 var _status: Label
 var _canvas: LevelCanvas
@@ -118,7 +119,7 @@ func _new_document(scroll: String = ScrollFrame.UP) -> void:
 		_fill_starter_level(def)
 	MusicPanel.apply_default(document)
 	SoundPanel.apply_default(document)
-	_load_into_ui("New design")
+	_load_into_ui("New design    ·    Scroll up on the map to see the first wave." if scroll == ScrollFrame.UP else "New design")
 	dirty = false
 	_refresh_title()
 
@@ -293,7 +294,7 @@ func _validate() -> PackedStringArray:
 
 
 func _refresh_title() -> void:
-	_title_label.text = "GameCrafters: Arcade  ·  %s%s" % [document["manifest"]["title"], "  *" if dirty else ""]
+	_title_label.text = "Arcade  ·  %s%s" % ["* " if dirty else "", document["manifest"]["title"]]
 
 
 func _set_status(text: String) -> void:
@@ -618,6 +619,7 @@ func _start_playtest() -> void:
 	_playtest_area.visible = true
 	_right_panel.visible = not _still()  # a bigger screen is easier to aim on
 	_playtest_button.text = "Stop playtest"
+	_playtest_button.theme_type_variation = "StudioStop"
 	get_viewport().gui_release_focus()
 	_runtime.start()
 	_set_status("Playtesting. Arrows/WASD move, %s, Esc pauses." % ("Space fires" if not _still() else {
@@ -643,6 +645,7 @@ func _stop_playtest() -> void:
 	_playtest_area.visible = false
 	_right_panel.visible = true
 	_playtest_button.text = "Playtest (F5)"
+	_playtest_button.theme_type_variation = "StudioPlay"
 	_set_status("Back in the editor.")
 
 
@@ -1125,17 +1128,15 @@ func _build_ui() -> void:
 	status_bar.add_child(_margin(_status, 4))
 	root.add_child(status_bar)
 	add_child(_guide.marker)
+	# In the host the document buttons sit above the editor.
+	item_rect_changed.connect(func():
+		_guide.marker.offset_top = minf(0, document_bar.global_position.y - global_position.y))
 	_build_dialogs()
 
 
 func _build_top_bar() -> Control:
-	var bar := PanelContainer.new()
-	var row := HBoxContainer.new()
-	bar.add_child(_margin(row, 6))
-	_title_label = Label.new()
-	_title_label.add_theme_font_size_override("font_size", 18)
-	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(_title_label)
+	var row := document_bar.actions
+	_title_label = document_bar.title
 	row.add_child(_button("New", func(): _ask_discard(_show_new_dialog), "Start a new design: a scrolling shooter or Wave Survival"))
 	row.add_child(_button("Open…", _show_open_dialog, "Open a saved design"))
 	_save_button = _button("Save", _save, "Save this design (Ctrl+S)")
@@ -1145,11 +1146,12 @@ func _build_top_bar() -> Control:
 	row.add_child(_button("Import file", _import, "Open a .gwgame file someone shared"))
 	row.add_child(VSeparator.new())
 	_playtest_button = _button("Playtest (F5)", _toggle_playtest, "Play the game right here (F5)")
+	_playtest_button.theme_type_variation = "StudioPlay"
 	_playtest_button.custom_minimum_size.x = 140
 	row.add_child(_playtest_button)
 	row.add_child(VSeparator.new())
 	row.add_child(_button("Help", func(): _welcome.popup_centered(), "Guided start and example games"))
-	return bar
+	return document_bar.finish()
 
 
 func _build_left_panel() -> Control:
@@ -1195,7 +1197,7 @@ func _build_left_panel() -> Control:
 	_hitpoints_grid.columns = 2
 	panel.add_child(_hitpoints_grid)
 	_enemy_count = Label.new()
-	_enemy_count.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	_enemy_count.add_theme_color_override("font_color", StudioTheme.MUTED)
 	panel.add_child(_enemy_count)
 	panel.add_child(HSeparator.new())
 	panel.add_child(_heading("Waves"))
@@ -1209,7 +1211,7 @@ func _build_left_panel() -> Control:
 	_arena_only.append(_arena_waves)
 	var placed_from := panel.get_child_count()
 	_selection_label = Label.new()
-	_selection_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	_selection_label.add_theme_color_override("font_color", StudioTheme.MUTED)
 	_selection_label.autowrap_mode = TextServer.AUTOWRAP_WORD
 	panel.add_child(_selection_label)
 	_make_wave_button = _button("Make wave from selection", _make_wave, "Group the selected enemies into a new wave")
@@ -1290,7 +1292,7 @@ func _build_left_panel() -> Control:
 	panel.add_child(_sound_panel)
 	var hint := Label.new()
 	_controls_hint = hint
-	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
+	hint.add_theme_color_override("font_color", StudioTheme.MUTED)
 	hint.add_theme_font_size_override("font_size", 12)
 	panel.add_child(hint)
 	return panel
@@ -1355,7 +1357,7 @@ func _build_right_panel() -> Control:
 	var hint := Label.new()
 	hint.text = "Rules with the same \"When\" run from top to bottom. Otherwise the order changes nothing."
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	hint.add_theme_color_override("font_color", StudioTheme.MUTED)
 	panel.add_child(hint)
 	var scroll := ScrollContainer.new()
 	_rules_scroll = scroll
@@ -1369,6 +1371,7 @@ func _build_right_panel() -> Control:
 	for b: Button in [_button("+ Add rule", _add_rule, "Add a new rule"),
 			_button("+ Healing rule", _add_healing_rule, "Add a rule that heals enemies on a cooldown, ready to change")]:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_color_override("font_color", StudioTheme.CYAN)
 		add_row.add_child(b)
 	panel.add_child(add_row)
 	panel.add_child(HSeparator.new())
@@ -1378,6 +1381,19 @@ func _build_right_panel() -> Control:
 	_problems.custom_minimum_size.y = 60
 	panel.add_child(_problems)
 	return panel
+
+
+## Frame the actual image, including letterboxing and integer arena scaling.
+func _draw_playtest_frame() -> void:
+	if not _playtest_screen.texture:
+		return
+	var room := _playtest_screen.size
+	var pixels := _playtest_screen.texture.get_size()
+	if pixels.x <= 0 or pixels.y <= 0:
+		return
+	var fit := (pixels * minf(room.x / pixels.x, room.y / pixels.y)).round()
+	var origin := ((room - fit) * 0.5).floor()
+	_playtest_screen.draw_rect(Rect2(origin, fit).grow(0.5), Color("5c8cb8"), false, 1)
 
 
 func _build_playtest_area() -> Control:
@@ -1393,6 +1409,7 @@ func _build_playtest_area() -> Control:
 	_playtest_screen.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_playtest_screen.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	space.add_child(_playtest_screen)
+	_playtest_screen.draw.connect(_draw_playtest_frame)
 	_playtest_side = BoxContainer.new()
 	_playtest_side.vertical = true
 	_playtest_area.add_child(_playtest_side)
@@ -1549,6 +1566,14 @@ func _build_dialogs() -> void:
 	_welcome.example_picked.connect(func(example): _ask_discard(_open_example.bind(example)))
 	_welcome.new_picked.connect(func(): _ask_discard(_show_new_dialog))
 	add_child(_welcome)
+	var shade := ColorRect.new()
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.color = Color("03071c99")
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	item_rect_changed.connect(func(): shade.offset_top = _guide.marker.offset_top)
+	shade.hide()
+	add_child(shade)
+	_welcome.visibility_changed.connect(func(): shade.visible = _welcome.visible)
 	_open_dialog = AcceptDialog.new()
 	_open_dialog.title = "Open design"
 	_open_dialog.ok_button_text = "Open"

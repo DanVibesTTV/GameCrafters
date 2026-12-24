@@ -1,7 +1,6 @@
 class_name PixelSprites
 extends RefCounted
-## Tiny built-in pixel sprites, drawn rect by rect. Placeholder art until the
-## asset manager imports PNG sprite sheets.
+## Tiny built-in sprites. Shading changes only the colors of existing pixels.
 
 const PLAYER := [
 	"...#...",
@@ -84,8 +83,54 @@ const COLORS := {
 }
 
 
+## Highlight and shadow pairs. COLORS stays the base for game effects.
+const TONES := {
+	"player": [Color("dbfbff"), Color("3480cf")],
+	"player_diagonal": [Color("dbfbff"), Color("3480cf")],
+	"grunt": [Color("ffcf90"), Color("cb305e")],
+	"zigzag": [Color("fff5af"), Color("e3713e")],
+	"diver": [Color("f6d5ff"), Color("8948cf")],
+	"tank": [Color("d8ffac"), Color("2baf88")],
+	"boss": [Color("ffb9cf"), Color("b33891")],
+}
+
+static var _shades := {}
 ## The ship in the directions drawn so far.
 static var _ships := {}
+
+
+## Compute once for each built-in. In-game drawing and editor icons share the result.
+static func _colors_for(id: String, rows: Array) -> Array:
+	if not _shades.has(id):
+		var colors := []
+		for y in rows.size():
+			var line := PackedColorArray()
+			for x in rows[y].length():
+				line.append(_shade(id, rows, x, y))
+			colors.append(line)
+		_shades[id] = colors
+	return _shades[id]
+
+
+static func _shade(id: String, rows: Array, x: int, y: int) -> Color:
+	if not TONES.has(id):
+		return COLORS.get(id, Color.WHITE)
+	var high: Color = TONES[id][0]
+	var low: Color = TONES[id][1]
+	if id == "player":
+		if x == 3 and y < 3:
+			return high
+		if y >= 5 or (x == 3 and y == 4):
+			return low
+	if id == "boss":
+		var distance := absi(x - 11) + absi(y - 6)
+		if distance <= 2:
+			return high if distance <= 1 else low
+	if y == 0 or (rows[y - 1][x] == "." and y < rows.size() * 0.55):
+		return high
+	if y == rows.size() - 1 or rows[y + 1][x] == ".":
+		return low
+	return COLORS[id]
 
 
 static func size_of(id: String) -> Vector2:
@@ -97,7 +142,7 @@ static func size_of(id: String) -> Vector2:
 ## [param sideways] turns it by 90 degrees, so what points up points right.
 static func draw(canvas: CanvasItem, id: String, center: Vector2, scale: float = 1.0, tint: Color = Color.WHITE, sideways := false) -> void:
 	var rows: Array = SPRITES.get(id, PLAYER)
-	var color: Color = COLORS.get(id, Color.WHITE) * tint
+	var colors := _colors_for(id, rows)
 	var size := size_of(id)
 	var origin := (center - (Vector2(size.y, size.x) if sideways else size) * scale / 2.0).floor()
 	for y in rows.size():
@@ -105,7 +150,7 @@ static func draw(canvas: CanvasItem, id: String, center: Vector2, scale: float =
 		for x in row.length():
 			if row[x] == "#":
 				var at := Vector2(rows.size() - 1 - y, x) if sideways else Vector2(x, y)
-				canvas.draw_rect(Rect2(origin + at * scale, Vector2(scale, scale)), color)
+				canvas.draw_rect(Rect2(origin + at * scale, Vector2(scale, scale)), colors[y][x] * tint)
 
 
 ## Bakes sprite [param id] into a texture, for editor buttons and lists.
@@ -129,12 +174,12 @@ static func make_image(id: String, scale: int = 3, sideways := false) -> Image:
 	var rows: Array = SPRITES.get(id, PLAYER)
 	var size := size_of(id)
 	var img := Image.create(int(size.x) * scale, int(size.y) * scale, false, Image.FORMAT_RGBA8)
-	var color: Color = COLORS.get(id, Color.WHITE)
+	var colors := _colors_for(id, rows)
 	for y in rows.size():
 		var row: String = rows[y]
 		for x in row.length():
 			if row[x] == "#":
-				img.fill_rect(Rect2i(x * scale, y * scale, scale, scale), color)
+				img.fill_rect(Rect2i(x * scale, y * scale, scale, scale), colors[y][x])
 	if sideways:
 		img.rotate_90(CLOCKWISE)
 	return img

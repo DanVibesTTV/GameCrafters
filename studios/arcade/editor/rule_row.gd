@@ -15,7 +15,7 @@ const GROUPS := ["all", "any", "not"]
 ## The words between the conditions of a group.
 const JOINTS := {"all": "and", "any": "or"}
 const INDENT := 18
-const BACKGROUND := Color("1f2240")
+const BACKGROUND := Color("1a233c")
 const MOVED_BACKGROUND := Color("4a4f8f")
 
 var rule: Dictionary
@@ -111,7 +111,9 @@ static func _condition_known(node, lib: BlockLibrary, depth: int) -> bool:
 func _build() -> void:
 	_style = StyleBoxFlat.new()
 	_style.bg_color = BACKGROUND
-	_style.set_corner_radius_all(4)
+	_style.set_corner_radius_all(6)
+	_style.set_border_width_all(1)
+	_style.border_color = Color("30405e")
 	_style.set_content_margin_all(6)
 	add_theme_stylebox_override("panel", _style)
 	_body = VBoxContainer.new()
@@ -120,7 +122,7 @@ func _build() -> void:
 	_body.add_child(header)
 	_title = Label.new()
 	_title.text = "Rule %d" % (index + 1)
-	_title.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	_title.add_theme_color_override("font_color", Color("b9c9eb"))
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_title)
 	_up = _arrow_button(-1, "Move this rule up")
@@ -382,6 +384,9 @@ func _line(box: VBoxContainer, label_text: String, depth: int) -> HFlowContainer
 	var row := HBoxContainer.new()
 	var label := Label.new()
 	label.text = label_text
+	var colors := {"When": StudioTheme.CYAN, "If": StudioTheme.LILAC, "Do": StudioTheme.GOLD}
+	if colors.has(label_text):
+		label.add_theme_color_override("font_color", colors[label_text])
 	label.custom_minimum_size.x = 44 if depth == 0 else 28
 	label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	row.add_child(label)
@@ -410,6 +415,8 @@ func _small_button(text: String, tip: String) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.flat = true
+	if text.begins_with("+"):
+		b.add_theme_color_override("font_color", StudioTheme.CYAN)
 	b.tooltip_text = tip
 	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	return b

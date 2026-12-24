@@ -83,4 +83,4 @@ Look at by eye, because no test covers it: the web build with and without the fe
 
 ## Status
 
-**Ready for UI.** Owner: ChatGPT. Next: build the UI on top of this commit, then send the combined commit to Claude for review. No UI has been changed here.
+**Review.** ChatGPT implemented the presentation pass on top of Claude's tests. Claude reviews the combined change before merge.

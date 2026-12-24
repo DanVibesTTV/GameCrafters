@@ -60,7 +60,7 @@ func _ready() -> void:
 	add_child(_add_button)
 	_info = Label.new()
 	_info.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_info.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	_info.add_theme_color_override("font_color", StudioTheme.MUTED)
 	_info.add_theme_font_size_override("font_size", 12)
 	add_child(_info)
 	_fill_bases()

@@ -20,6 +20,12 @@ var _discord: Button
 
 func _init() -> void:
 	title = "Welcome"
+	var border := StudioTheme.box("141b30", "45597d", 7)
+	border.expand_margin_top = 32
+	add_theme_stylebox_override("embedded_border", border)
+	var panel := StudioTheme.box("141b30")
+	panel.set_content_margin_all(12)
+	add_theme_stylebox_override("panel", panel)
 	ok_button_text = "Close"
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
@@ -27,6 +33,7 @@ func _init() -> void:
 	box.add_child(_text("Build your own space shooter", 24, Color("ffd166")))
 	box.add_child(_text("Place enemies, set the rules with blocks and play your game right away. No coding needed.", 16, Color.WHITE))
 	var guide := _choice("Show me how", "Build your first changes in seven small steps", load("res://app/branding/icon.png"))
+	guide.add_theme_stylebox_override("normal", StudioTheme.box("154052", "5ae3e8", 7))
 	guide.pressed.connect(_pick.bind(guide_picked.emit))
 	box.add_child(guide)
 	box.add_child(_text("Or open a finished game, play it and change anything", 14, Color("5fd3f3")))
@@ -43,11 +50,12 @@ func _init() -> void:
 	box.add_child(fresh)
 	_discord = Button.new()
 	_discord.text = "Join the Discord: share your games, get help, suggest ideas"
+	_discord.flat = true
 	_discord.tooltip_text = DISCORD_URL
 	_discord.add_theme_color_override("font_color", Color("a5b4ff"))
 	_discord.pressed.connect(_open_discord)
 	box.add_child(_discord)
-	box.add_child(_text("\"Save\" keeps your designs in this browser. Use \"Export file\" for a backup or to share a game.\nVersion %s" % ProjectSettings.get_setting("application/config/version"), 12, Color(1, 1, 1, 0.6)))
+	box.add_child(_text("\"Save\" keeps your designs in this browser. Use \"Export file\" for a backup or to share a game.\nVersion %s" % ProjectSettings.get_setting("application/config/version"), 12, StudioTheme.MUTED))
 
 
 func _pick(then: Callable) -> void:
@@ -75,6 +83,7 @@ static func _choice(head: String, about: String, icon: Texture2D) -> Button:
 	var b := Button.new()
 	b.text = "%s\n%s" % [head, about]
 	b.icon = icon
+	b.add_theme_stylebox_override("normal", StudioTheme.box("232f4b", "435474", 6))
 	b.expand_icon = true
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

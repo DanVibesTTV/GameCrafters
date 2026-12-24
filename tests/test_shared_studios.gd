@@ -241,6 +241,34 @@ func test_guide_can_outline_the_header_buttons() -> void:
 	_close()
 
 
+func test_builder_and_tool_rows_keep_one_document_bar() -> void:
+	var host := await _host()
+	var top := _switch_rect(host, ARCADE)
+	var bottom := _switch_rect(host, TRACKER)
+	check.call(top.end.y <= bottom.position.y, "shared tools sit below game builders")
+	check.call(_switch_rect(host, PINBALL).position.y == top.position.y, "builders share one row")
+	check.call(_switch_rect(host, PIXEL).position.y == bottom.position.y, "tools share one row")
+	var tracker: TrackerStudio = host._studios[TRACKER]
+	var editors := [host._studios[ARCADE], tracker.songs, tracker.sounds, host._studios[PIXEL], host._studios[PINBALL]]
+	for index in [ARCADE, TRACKER, TRACKER, PIXEL, PINBALL, TRACKER]:
+		await _pick(host, index)
+		if index == TRACKER and tracker.songs.visible:
+			tracker.show_page(1)
+		elif index == TRACKER:
+			tracker.show_page(0)
+		await _frames(3)
+		var count := 0
+		for editor in editors:
+			var bar: StudioBar = editor.document_bar
+			check.call(bar.is_visible_in_tree() == editor.is_visible_in_tree(), "only the visible document exposes actions")
+			if bar.is_visible_in_tree():
+				count += 1
+				check.call(bar.global_position.x >= _switch_rect(host, PIXEL).end.x, "actions clear the switcher")
+				check.call(Rect2(Vector2.ZERO, SCREEN).encloses(bar.get_global_rect()), "actions fit the screen")
+		check.call(count == 1, "there is exactly one document bar")
+	_close()
+
+
 func test_built_in_sprites_keep_their_shape() -> void:
 	for id: String in PixelSprites.SPRITES:
 		var rows: Array = PixelSprites.SPRITES[id]

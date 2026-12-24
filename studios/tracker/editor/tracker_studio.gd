@@ -17,7 +17,9 @@ func _ready() -> void:
 	add_child(root)
 	_tabs = TabBar.new()
 	_tabs.focus_mode = Control.FOCUS_NONE
-	root.add_child(_tabs)
+	var strip := PanelContainer.new()
+	strip.add_child(_tabs)
+	root.add_child(strip)
 	var area := Control.new()
 	area.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(area)

@@ -11,7 +11,7 @@ extends Control
 ## A sprite can also have states: extra frames for moving and turning. They are
 ## optional, and what is not drawn shows the idle frames.
 
-const STUDIO_NAME := "GameCrafters: PixelStudio"
+const STUDIO_NAME := "PixelStudio"
 const MAX_UNDO := 100
 const TOOLS := [
 	["pencil", "Pencil (B)", "Draw pixels. Right click erases."],
@@ -44,6 +44,7 @@ var frame := 0
 var dirty := false
 
 var _canvas: PixelCanvas
+var document_bar := StudioBar.new()
 var _title_label: Label
 var _status: Label
 var _title_edit: LineEdit
@@ -65,6 +66,7 @@ var _onion: CheckBox
 var _fps: SpinBox
 var _preview: TextureRect
 var _preview_small: TextureRect
+var _native_label: Label
 var _preview_textures: Array[ImageTexture] = []
 var _preview_time := 0.0
 var _problems: Label
@@ -144,7 +146,7 @@ func _validate() -> PackedStringArray:
 
 
 func _refresh_title() -> void:
-	_title_label.text = "%s  ·  %s%s" % [STUDIO_NAME, sprite["title"], "  *" if dirty else ""]
+	_title_label.text = "%s  ·  %s%s" % [STUDIO_NAME, "* " if dirty else "", sprite["title"]]
 
 
 func has_unsaved() -> bool:
@@ -436,7 +438,7 @@ func _refresh_states() -> void:
 		b.toggle_mode = true
 		b.button_pressed = id == state
 		if not states.has(id):
-			b.add_theme_color_override("font_color", Color(1, 1, 1, 0.45))
+			b.add_theme_color_override("font_color", StudioTheme.MUTED)
 		_states_box.add_child(b)
 	_remove_state_button.disabled = state == SpriteFormat.IDLE
 
@@ -466,6 +468,7 @@ func _refresh_frames() -> void:
 	_add_frame_button.disabled = frames.size() >= SpriteFormat.MAX_FRAMES
 	_delete_frame_button.disabled = frames.size() <= 1
 	_preview_small.custom_minimum_size = frames[0].get_size()
+	_native_label.text = "1×  %d × %d" % [frames[0].get_width(), frames[0].get_height()]
 	_refresh_swatches()
 	_update_preview()
 
@@ -659,14 +662,8 @@ func _build_ui() -> void:
 
 
 func _build_top_bar() -> Control:
-	var bar := PanelContainer.new()
-	var row := HBoxContainer.new()
-	bar.add_child(_margin(row, 6))
-	_title_label = Label.new()
-	_title_label.add_theme_font_size_override("font_size", 18)
-	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_title_label.clip_text = true
-	row.add_child(_title_label)
+	var row := document_bar.actions
+	_title_label = document_bar.title
 	row.add_child(_button("Undo", func(): _undo_step(_undo, _redo, "undo"), "Undo (Ctrl+Z)"))
 	row.add_child(_button("Redo", func(): _undo_step(_redo, _undo, "redo"), "Redo (Ctrl+Y)"))
 	row.add_child(VSeparator.new())
@@ -678,7 +675,7 @@ func _build_top_bar() -> Control:
 	row.add_child(_button("Export file", _export, "Download this sprite as a .gwsprite file to share"))
 	row.add_child(_button("Import file", _import, "Open a .gwsprite file someone shared"))
 	row.add_child(_button(" ? ", func(): _help.open(), "Help: which way to draw, sizes, states and keys"))
-	return bar
+	return document_bar.finish()
 
 
 func _build_left_panel() -> Control:
@@ -821,7 +818,15 @@ func _build_right_panel() -> Control:
 	_preview_small = _preview_rect(Vector2(16, 16))
 	_preview_small.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_preview_small.tooltip_text = "Actual size"
-	previews.add_child(_preview_small)
+	var native := VBoxContainer.new()
+	native.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	previews.add_child(native)
+	_preview_small.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	native.add_child(_preview_small)
+	_native_label = Label.new()
+	_native_label.add_theme_font_size_override("font_size", 12)
+	_native_label.add_theme_color_override("font_color", StudioTheme.MUTED)
+	native.add_child(_native_label)
 	panel.add_child(HSeparator.new())
 	panel.add_child(_heading("Problems"))
 	_problems = Label.new()
@@ -924,7 +929,7 @@ func _dim_label(text: String) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD
-	l.add_theme_color_override("font_color", Color(1, 1, 1, 0.45))
+	l.add_theme_color_override("font_color", StudioTheme.MUTED)
 	l.add_theme_font_size_override("font_size", 12)
 	return l
 
