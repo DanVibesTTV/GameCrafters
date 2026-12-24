@@ -94,12 +94,12 @@ func test_build_nested_conditions() -> void:
 	var labels := []
 	for i in top.item_count:
 		labels.append(top.get_item_text(i))
-	var all_at := labels.find("All of ...")
+	var all_at := labels.find("All of (and) ...")
 	check.call(all_at > 0 and labels.has("Not ...") and labels.has("Variable compare"), "groups and variables offered: %s" % [labels])
 	top.item_selected.emit(all_at)
 	await _settle()
 	check.call(rule["condition"]["block"] == "all" and rule["condition"]["children"].size() == 1, "All of starts with one condition")
-	_buttons(row, "+ Condition")[0].pressed.emit()
+	_buttons(row, "+ And")[0].pressed.emit()
 	await _settle()
 	check.call(rule["condition"]["children"].size() == 2, "second condition added")
 	# Turn the second one into a Not, which holds one condition and can't grow.
@@ -112,12 +112,48 @@ func test_build_nested_conditions() -> void:
 	await _settle()
 	var not_node: Dictionary = rule["condition"]["children"][1]
 	check.call(not_node["block"] == "not" and not_node["children"].size() == 1, "Not holds one condition")
-	check.call(_buttons(row, "+ Condition").size() == 1, "only All of can take more conditions")
+	check.call(_buttons(row, "+ And").size() == 1, "only All of can take more conditions")
 	check.call(_compiles([rule]), "nested rule compiles")
 	# Back to Always.
 	_picks(row)[1].item_selected.emit(0)
 	await _settle()
 	check.call(not rule.has("condition"), "Always removes the condition")
+	row.queue_free()
+
+
+func test_and_or_not_keep_what_is_there() -> void:
+	var chance := {"block": "chance", "params": {"percent": 20}}
+	var rule := {"event": "enemy_destroyed", "condition": chance.duplicate(true), "actions": [{"block": "win_game"}]}
+	var row := _row(rule)
+	_buttons(row, "+ And")[0].pressed.emit()
+	await _settle()
+	check.call(rule["condition"]["block"] == "all" and rule["condition"]["children"][0] == chance and rule["condition"]["children"].size() == 2, "+ And joins a second condition to the first")
+	_buttons(row, "+ Or")[0].pressed.emit()
+	await _settle()
+	var top: Dictionary = rule["condition"]
+	check.call(top["block"] == "any" and top["children"][0]["block"] == "all" and top["children"][0]["children"][0] == chance, "+ Or joins another one to both")
+	check.call(row.find_children("*", "Label", true, false).any(func(l): return l.text == "or") and row.find_children("*", "Label", true, false).any(func(l): return l.text == "and"), "and the words stand between them")
+	check.call(_compiles([rule]), "(a and b) or c compiles")
+	var pick := func(p: OptionButton, text: String):
+		for i in p.item_count:
+			if p.get_item_text(i) == text:
+				p.item_selected.emit(i)
+	pick.call(_picks(row)[1], "All of (and) ...")
+	await _settle()
+	check.call(rule["condition"]["block"] == "all" and rule["condition"]["children"].size() == 2, "or can be changed to and")
+	rule["condition"] = chance.duplicate(true)
+	row._rebuild()
+	await _settle()
+	pick.call(_picks(row)[1], "Not ...")
+	await _settle()
+	check.call(rule["condition"] == {"block": "not", "children": [chance]}, "Not takes the condition inside")
+	var deep := chance.duplicate(true)
+	for i in BlockCompiler.MAX_DEPTH:
+		deep = {"block": "not", "children": [deep]}
+	rule["condition"] = deep
+	row._rebuild()
+	await _settle()
+	check.call(_compiles([rule]) and _buttons(row, "+ And").is_empty(), "the deepest rule still works and can't get deeper")
 	row.queue_free()
 
 

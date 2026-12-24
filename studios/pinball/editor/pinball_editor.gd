@@ -119,6 +119,8 @@ func _refresh_all() -> void:
 	_theme_pick.select(PinballArt.THEMES.keys().find(def["table"]["theme"]))
 	_spins["balls"].set_value_no_signal(def["balls"])
 	_spins["ball_save"].set_value_no_signal(def["ball_save"])
+	_spins["nudge"].set_value_no_signal(def["nudge"]["strength"])
+	_spins["warnings"].set_value_no_signal(def["nudge"]["warnings"])
 	_spins["gravity"].set_value_no_signal(def["table"]["gravity"])
 	_refresh_machine()
 	_music_panel.set_document(store.document)
@@ -376,7 +378,7 @@ func _start_playtest() -> void:
 	_playtest_button.text = "Stop playtest"
 	get_viewport().gui_release_focus()
 	_runtime.start()
-	_set_status("Hold Space and let go to launch. Left and right arrows (or A and D) move the flippers. Esc pauses, R restarts.")
+	_set_status("Hold Space and let go to launch. Left and right arrows (or A and D) move the flippers. Q, E and Up nudge. Esc pauses, R restarts.")
 
 
 ## Shows the game as big as there is room. When a whole number of screen pixels
@@ -413,7 +415,7 @@ func _restart_playtest() -> void:
 
 func _on_game_event(event: GameEvent) -> void:
 	match event.type:
-		&"flipper", &"ramp_entered", &"hole_left", &"sound", &"music":
+		&"flipper", &"nudged", &"ramp_entered", &"hole_left", &"sound", &"music":
 			return
 		&"game_over":
 			_log("GAME OVER with %s points" % PinballView.commas(event.data["score"]))
@@ -456,6 +458,8 @@ func _rule_state(sim: PinballSim) -> String:
 	var timers := sim.timers()
 	for name in timers:
 		lines.append("Timer %s: %.1fs" % [name, timers[name]])
+	if sim.warnings > 0 or sim.tilted:
+		lines.append("TILT" if sim.tilted else "Tilt warnings: %d of %d" % [sim.warnings, _definition()["nudge"]["warnings"]])
 	for name in _watched:
 		lines.append("%s: %s" % [name, str(snappedf(sim.interpreter.variables.get(name, 0.0), 0.01))])
 	if lines.size() > 10:
@@ -645,6 +649,8 @@ func _build_left_panel() -> Control:
 	_plunger_pick = _presets(panel, "Plunger", PinballCabinet.PLUNGERS, _use_plunger, "Where the ball is launched. To put it anywhere else, use the tool \"Shell, plunger\".")
 	_spin(panel, "balls", "Balls per game", 1, 9, 1, "", func(v): _definition()["balls"] = v)
 	_spin(panel, "ball_save", "Ball save (s)", 0, 60, 1, "A ball lost this soon after a launch comes back. 0 turns it off.", func(v): _definition()["ball_save"] = v)
+	_spin(panel, "nudge", "Nudge (%)", 0, 200, 10, "How hard the player can push the table with Q, E and Up. 0 turns it off.", func(v): _definition()["nudge"]["strength"] = v)
+	_spin(panel, "warnings", "Tilt warnings", 0, 5, 1, "Warnings per ball for nudging too much. After the last one the table tilts: flippers and scoring are off until the ball is lost.", func(v): _definition()["nudge"]["warnings"] = v)
 	_spin(panel, "gravity", "Slope (%)", 50, 200, 5, "How steep the table is. A steeper table plays faster.", func(v): _definition()["table"]["gravity"] = v)
 	panel.add_child(HSeparator.new())
 	_music_panel = MusicPanel.new()

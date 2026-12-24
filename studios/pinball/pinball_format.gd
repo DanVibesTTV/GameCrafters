@@ -8,6 +8,7 @@ extends RefCounted
 ##    3  flippers can be turned, slings turned and sized, and holes have "aim"
 ##    4  parts have a "layer", ramps "from" and "to", the parts "floor", "layer_hole" and "one_way",
 ##       lamps "start" and can blink, pictures can be turned, and the light blocks have a state
+##    5  "nudge"
 ##
 ## Definition:
 ##   seed         random seed, so rules with a chance repeat
@@ -16,6 +17,7 @@ extends RefCounted
 ##                  "plunger": { "x", "y": where a ball waits, "top": where its lane ends } }. See PinballCabinet.
 ##   balls        balls per game
 ##   ball_save    seconds after a launch in which a lost ball comes back (0 = off)
+##   nudge        { "strength": percent (0 = the table can't be nudged), "warnings": before a tilt }
 ##   parts        [{ "id", "type", "name", "x", "y", settings..., "group"?, "sprite"?,
 ##                   "sprite_lit"?, "sprite_blinking"?, "sprite_angle"? }]
 ##                Walls, ramps and floors have "points": [[x, y], ...] in place of x and y. See PinballParts.
@@ -27,7 +29,7 @@ extends RefCounted
 ## Pinball counts its format versions apart from the arcade's.
 
 const GENRE := "pinball.table"
-const CURRENT_VERSION := 4
+const CURRENT_VERSION := 5
 const MAX_PARTS := 300
 const MAX_POINTS := 40
 ## Every ramp needs a collision layer of its own.
@@ -40,7 +42,7 @@ const MARGIN := 20
 
 ## Source version -> function, one per step. Add one with every format change.
 static func migrations() -> Dictionary:
-	return {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4}
+	return {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5}
 
 
 ## Every table had this shell and plunger before they could be changed.
@@ -83,6 +85,12 @@ static func _v3_to_v4(document: Dictionary) -> Dictionary:
 			if not now.is_empty() and typeof(block.get("params")) == TYPE_DICTIONARY:
 				block["block"] = now[0]
 				block["params"]["state"] = now[1]
+	return document
+
+
+static func _v4_to_v5(document: Dictionary) -> Dictionary:
+	if typeof(document.get("definition")) == TYPE_DICTIONARY:
+		document["definition"].merge({"nudge": {"strength": 100, "warnings": 2}})
 	return document
 
 
@@ -133,6 +141,7 @@ static func new_document(title: String = "Untitled table") -> Dictionary:
 			"table": table,
 			"balls": 3,
 			"ball_save": 8,
+			"nudge": {"strength": 100, "warnings": 2},
 			"parts": [],
 			"groups": [],
 			"rules": [],
@@ -190,6 +199,9 @@ static func check_shape(definition) -> PackedStringArray:
 		errors.append("A game needs 1 to 9 balls.")
 	if not _in_range(definition.get("ball_save"), 0, 60):
 		errors.append("Balls can be saved for 0 to 60 seconds after a launch.")
+	var nudge = definition.get("nudge")
+	if typeof(nudge) != TYPE_DICTIONARY or not _in_range(nudge.get("strength"), 0, 200) or not _in_range(nudge.get("warnings"), 0, 5):
+		errors.append("The table's nudge settings are broken.")
 	if not _in_range(definition.get("seed"), 0, 0xffffffff):
 		errors.append("The table's random seed is broken.")
 	if definition["parts"].size() > MAX_PARTS:

@@ -11,8 +11,8 @@ extends RefCounted
 
 ## Conditions and actions every studio gets for free. The interpreter implements them.
 const BUILTIN_CONDITIONS := {
-	"all": {"label": "All of", "children": true},
-	"any": {"label": "Any of", "children": true},
+	"all": {"label": "All of (and)", "children": true},
+	"any": {"label": "Any of (or)", "children": true},
 	"not": {"label": "Not", "children": true},
 	"var_compare": {"label": "Variable compare", "params": {
 		"var": {"type": "string"},

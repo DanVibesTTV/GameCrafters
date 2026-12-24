@@ -5,6 +5,9 @@ extends Node2D
 
 const FLASH_TIME := 0.18
 const MESSAGE_TIME := 1.8
+## A nudged table jumps this far, in pixels, and is back after this long.
+const SHAKE := 4.0
+const SHAKE_TIME := 0.16
 const AMBER := Color("ffb02e")
 const DISPLAY := Rect2(0, -PinballRuntime.DISPLAY_HEIGHT, PinballParts.SIZE.x, PinballRuntime.DISPLAY_HEIGHT)
 
@@ -15,6 +18,8 @@ var _definition: Dictionary
 ## Seconds since the view started, and when each part was hit last.
 var _time := 0.0
 var _hit_at := {}
+var _nudged_at := -1.0
+var _nudged_by := Vector2.ZERO
 var _message := ""
 var _message_until := 0.0
 var _font: Font = preload("res://app/intro/VT323-Regular.ttf")
@@ -56,6 +61,7 @@ func setup(definition: Dictionary, assets: Dictionary) -> void:
 func _add_level(level: int) -> void:
 	_add_layer(func(c):
 		if level == 0:
+			c.draw_rect(Rect2(Vector2.ZERO, PinballParts.SIZE).grow(SHAKE), PinballArt.OUTLINE)
 			art.draw_floor(c)
 		_draw_parts(c, func(p): return p["type"] == "floor" and level == 1)
 		_draw_pictures(c, level, false), false)
@@ -94,12 +100,16 @@ func _add_layer(paint: Callable, moving: bool) -> void:
 func restart(p_sim: PinballSim) -> void:
 	sim = p_sim
 	_hit_at.clear()
+	_nudged_at = -1.0
 	_message = ""
 
 
 func on_event(event: GameEvent) -> void:
 	if event.data.has("part"):
 		_hit_at[event.data["part"]] = _time
+	if event.type == &"nudged":
+		_nudged_at = _time
+		_nudged_by = event.data["by"]
 	if event.type == &"message":
 		_message = String(event.data["text"]).to_upper()
 		_message_until = _time + MESSAGE_TIME
@@ -112,6 +122,10 @@ func _process(delta: float) -> void:
 		_time += delta
 	for layer in _moving:
 		layer.queue_redraw()
+	var left := clampf(1.0 - (_time - _nudged_at) / SHAKE_TIME, 0.0, 1.0) if _nudged_at >= 0.0 else 0.0
+	var shake := (_nudged_by * SHAKE * left).round()
+	for layer in get_children():
+		layer.position = shake
 
 
 func _draw_parts(c: CanvasItem, wanted: Callable) -> void:
@@ -124,9 +138,12 @@ func _draw_parts(c: CanvasItem, wanted: Callable) -> void:
 func _state(i: int) -> Dictionary:
 	if sim == null:
 		return PinballArt.IDLE
-	var state := {"lamp": sim.lamps[i], "swing": sim.swing[i] * sim.swing[i],
+	var part: Dictionary = _definition["parts"][i]
+	# A tilted table goes dark. Drop targets that are down stay down.
+	var dark: bool = sim.tilted and not part.get("drop", false)
+	var state := {"lamp": PinballParts.Lamp.OFF if dark else sim.lamps[i], "swing": sim.swing[i] * sim.swing[i],
 		"flash": clampf(1.0 - (_time - _hit_at[i]) / FLASH_TIME, 0.0, 1.0) if _hit_at.has(i) else 0.0}
-	var type: String = _definition["parts"][i]["type"]
+	var type: String = part["type"]
 	if type == "one_way":
 		state["open"] = sim.is_open(i)
 	if type in PinballParts.WITH_DIRECTION:
@@ -156,7 +173,10 @@ func _draw_top(c: CanvasItem) -> void:
 		if not _is_down(ball):
 			PinballArt.draw_ball_shadow(c, ball.body.position)
 			art.draw_ball(c, ball.body.position.round())
+	# The display hangs still while the table shakes.
+	c.draw_set_transform(-(c as Node2D).position)
 	_draw_display(c)
+	c.draw_set_transform(Vector2.ZERO)
 
 
 func _flashes(part: Dictionary) -> bool:
@@ -167,7 +187,9 @@ func _flashes(part: Dictionary) -> bool:
 func _draw_display(c: CanvasItem) -> void:
 	c.draw_rect(DISPLAY, Color("120a04"))
 	var at := DISPLAY.position
-	if _message != "" and _time < _message_until:
+	if sim.tilted and not sim.is_over():
+		c.draw_string(_font, at + Vector2(4, 28), "T I L T", HORIZONTAL_ALIGNMENT_CENTER, DISPLAY.size.x - 8, 32, AMBER)
+	elif _message != "" and _time < _message_until:
 		c.draw_string(_font, at + Vector2(4, 28), _message, HORIZONTAL_ALIGNMENT_CENTER, DISPLAY.size.x - 8, 32 if _message.length() <= 22 else 16, AMBER)
 	elif sim.is_over():
 		c.draw_string(_font, at + Vector2(0, 15), "GAME OVER" if sim.outcome == "lose" else "YOU WIN", HORIZONTAL_ALIGNMENT_CENTER, DISPLAY.size.x, 16, AMBER)

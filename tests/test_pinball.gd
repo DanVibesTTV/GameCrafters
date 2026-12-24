@@ -48,9 +48,12 @@ func _test_format(check: Callable) -> void:
 	check.call(broken.call(func(d): d["groups"].pop_front()).contains("group"), "a missing group is reported")
 	check.call(broken.call(func(d): d["parts"].assign(d["parts"].filter(func(p): return p["name"] != "Hole arrow"))).contains("a light that no longer exists"), "a rule about a removed light is reported")
 	check.call(broken.call(func(d): d["parts"][2]["sprite"] = "gone").contains("missing"), "a missing sprite is reported")
+	check.call(broken.call(func(d): d["nudge"] = {"strength": 900, "warnings": 1}).contains("nudge"), "nudging has limits")
 	check.call(broken.call(func(d): d["table"] = 5) != "" and broken.call(func(d): d["parts"] = [null]) != "", "junk is refused without a crash")
 	var old := PinballFormat.prepare(JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/pinball_v3.json")))
 	check.call(old.ok() and old.was_migrated(), "a table from format 3 still opens: %s" % " ".join(old.errors))
+	var last := PinballFormat.prepare(JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/pinball_v4.json")))
+	check.call(last.ok() and last.document["definition"]["nudge"]["warnings"] == 2, "a table from format 4 can be nudged: %s" % " ".join(last.errors))
 	var used := PinballFormat.rule_blocks(old.document["definition"]["rules"]).map(func(b): return b["block"])
 	check.call("set_light" in used and "light_is" in used and not "light" in used and not "light_on" in used, "its light rules have the new blocks")
 	var with := func(change: Callable) -> String:
@@ -428,6 +431,7 @@ func _test_logic(check: Callable) -> void:
 	sim._raise("sling_hit")
 	sim.step({})
 	check.call(sim.lamps.slice(0, 4) == [BLINKING, BLINKING, BLINKING, BLINKING], "a whole group can blink")
+	_test_tilt(check)
 	var own := {"type": "light", "sprite": "a"}
 	var art := PinballArt.new(PinballFormat.new_document()["definition"])
 	var sprites := {}
@@ -443,6 +447,41 @@ func _test_logic(check: Callable) -> void:
 	check.call(art._lamp_image(own, OFF, false) == ["a", true] and art._lamp_image(own, LIT, true) == ["b", true], "an image for each state")
 	own["sprite_blinking"] = "c"
 	check.call(art._lamp_image(own, BLINKING, false) == ["c", true], "an animated image blinks by itself")
+
+
+func _test_tilt(check: Callable) -> void:
+	var runtime := _table([_part("bumper", "b", Vector2(150, 300))], [
+		_rule("bumper_hit", "add_score", {"amount": 100}), _rule("nudged", "add_score", {"amount": 1}),
+		_rule("tilt_warning", "add_score", {"amount": 10}), _rule("tilted", "set_var", {"var": "t", "value": 1.0})], func(d): d["nudge"] = {"strength": 100, "warnings": 1})
+	var sim := runtime.sim
+	runtime.set_physics_process(false)
+	var press := func(button: String):
+		sim.step({button: true})
+		sim.step({})
+	press.call("nudge_left")
+	check.call(sim.score == 0 and sim.balls[0].in_lane, "a ball on the plunger can't be nudged")
+	var ball := _drop(runtime, Vector2(150, 100))
+	press.call("nudge_left")
+	check.call(ball.body.linear_velocity.x < -100.0 and sim.score == 1, "a nudge pushes the ball")
+	for i in 300:
+		sim.step({"nudge_left": true})
+	check.call(sim.score == 2 and sim.warnings == 0, "holding the button is one nudge")
+	for i in 3:
+		press.call("nudge_right")
+	check.call(sim.warnings == 1 and not sim.tilted and sim.score == 15, "nudging fast gives a warning (score %d)" % sim.score)
+	press.call("nudge_up")
+	press.call("nudge_up")
+	check.call(sim.tilted and sim.interpreter.variables["t"] == 1.0, "and then a tilt")
+	var before := sim.score
+	sim._touches.append([ball, 0])
+	sim.step({"left": true})
+	check.call(sim.score == before and not sim._flipper_down["left"], "a tilted table has no flippers and no scoring")
+	sim._save_until = sim.tick + 9999
+	sim._lose_ball(ball)
+	check.call(sim._to_launch == 0 and sim.balls_left == 2, "and no ball save")
+	for i in 250:
+		sim.step({})
+	check.call(not sim.tilted and sim.warnings == 0 and sim.balls.size() == 1, "the next ball starts fresh")
 
 
 # --- The editor -------------------------------------------------------------------------------------
