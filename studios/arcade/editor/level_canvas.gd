@@ -592,6 +592,19 @@ func _draw_blocks() -> void:
 
 # --- Drawing --------------------------------------------------------------------
 
+## Use the same coordinates as the terrain editor. These guides do not snap enemies.
+func _draw_guides(width: float) -> void:
+	var step := ShooterBlocks.BLOCK_SIZE
+	var end := minf(view_bottom + visible_length(), level_length())
+	var first := ceilf(view_bottom / step) * step
+	for x in range(step, int(width), step):
+		draw_line(level_to_screen(x, view_bottom), level_to_screen(x, end), Color(0.52, 0.75, 1, 0.08))
+		var at := first
+		while at < end:
+			draw_rect(Rect2(level_to_screen(x, at), Vector2(2, 2)), Color(0.52, 0.75, 1, 0.23))
+			at += step
+
+
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("15172b"))
 	if definition.is_empty():
@@ -606,15 +619,16 @@ func _draw() -> void:
 	var shown := level_rect(0, view_bottom, width, minf(visible_length(), level_length() - view_bottom)).intersection(canvas)
 	# Start of the level: the lower left corner, or the upper left one in a side-scroller.
 	art.background.draw(self, shown, level_to_screen(0, 0) - shown.position, Vector2.ZERO, s)
+	_draw_guides(width)
 	# Grid every 80 level pixels, labelled with distance.
 	var line := floorf(view_bottom / 80.0) * 80.0
 	while line <= view_bottom + visible_length():
 		var p := level_to_screen(0, line)
 		draw_line(p, level_to_screen(width, line), Color(1, 1, 1, 0.07))
 		if sideways():
-			draw_string(_font, p + Vector2(-20, -5), str(int(line)), HORIZONTAL_ALIGNMENT_CENTER, 40, 11, Color(1, 1, 1, 0.35))
+			draw_string(_font, p + Vector2(-20, -5), str(int(line)), HORIZONTAL_ALIGNMENT_CENTER, 40, 11, Color("9db2cf"))
 		else:
-			draw_string(_font, p + Vector2(-44, 4), str(int(line)), HORIZONTAL_ALIGNMENT_RIGHT, 40, 11, Color(1, 1, 1, 0.35))
+			draw_string(_font, p + Vector2(-44, 4), str(int(line)), HORIZONTAL_ALIGNMENT_RIGHT, 40, 11, Color("9db2cf"))
 		line += 80.0
 	# Start area and level end.
 	var start_area := level_rect(0, 0, width, start)

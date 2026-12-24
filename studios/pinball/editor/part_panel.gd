@@ -224,14 +224,14 @@ func _sprite_row() -> void:
 			_sprites.append(own[id])
 	var lamps := _parts.all(func(p): return PinballParts.has_lamp(p["type"]))
 	var worn := _parts.all(func(p): return p.get("sprite", "") != "")
-	_sprite_pick("sprite", "Image, off" if lamps and worn else "Look", "Built-in", "Draw your own in PixelStudio (tab at the top). The size the ball hits stays the part's own.")
+	_sprite_pick("sprite", "Image, off" if lamps and worn else "Look", "Built-in", "Draw your own in PixelStudio under Shared Tools. The size the ball hits stays the part's own.")
 	if worn and lamps:
 		_sprite_pick("sprite_lit", "Image, lit", "Brighter", "What the light looks like while it is lit.")
 		_sprite_pick("sprite_blinking", "Image, blinking", "Off, lit, off", "What the light looks like while it blinks. An image with several frames plays them, a still one takes turns with the image for off.")
 	if worn and _parts.all(func(p): return p["type"] != "picture"):
 		_setting_row("sprite_angle", {"type": "int", "min": 0, "max": 359, "step": 5, "default": 0, "label": "Image turned (°)"})
 	if _sprites.is_empty():
-		_note("Draw your own look in PixelStudio (tab at the top) and save it there.")
+		_note("Draw your own look in PixelStudio under Shared Tools and save it there.")
 
 
 func _sprite_pick(key: String, label: String, none: String, tip: String) -> void:

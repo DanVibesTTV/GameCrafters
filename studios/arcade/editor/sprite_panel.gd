@@ -60,7 +60,7 @@ func _ready() -> void:
 	add_child(_add_button)
 	_info = Label.new()
 	_info.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_info.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	_info.add_theme_color_override("font_color", StudioTheme.MUTED)
 	_info.add_theme_font_size_override("font_size", 12)
 	add_child(_info)
 	_fill_bases()
@@ -86,7 +86,7 @@ func refresh() -> void:
 	_sprite_pick.disabled = _saved.is_empty()
 	_add_button.disabled = _saved.is_empty()
 	if _saved.is_empty():
-		_info.text = "No saved sprites yet. Draw one in PixelStudio (tab at the top) and press Save there."
+		_info.text = "No saved sprites yet. Draw one in PixelStudio under Shared Tools and press Save there."
 	else:
 		_info.text = "Blocks are 16 x 16 pixels; other sizes are scaled. The ship keeps its small hit area."
 		if ScrollFrame.is_sideways(document["definition"]):

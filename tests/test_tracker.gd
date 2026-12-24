@@ -418,11 +418,6 @@ func test_app_switches_studios() -> void:
 	var arcade = host._studios[0]
 	check.call(ArcadeFormat.prepare(arcade.document).ok(), "new arcade design with music is valid: %s" % ", ".join(ArcadeFormat.prepare(arcade.document).errors))
 	host.free()
-	host = load("res://app/studio_host.gd").new()
-	host.pinball_locked = true
-	root.add_child(host)
-	check.call(host._tabs.is_tab_disabled(3) and host._tabs.get_tab_tooltip(3) == "Upcoming feature", "the arcade build shows Pinball as upcoming")
-	host.free()
 
 
 func test_tracker_editor_switches_pattern_length() -> void:

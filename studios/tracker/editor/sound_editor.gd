@@ -6,7 +6,7 @@ extends Control
 ## Pick a pre-made sound as a starting point, move the sliders, and hear every
 ## change. Saved sounds show up in the Arcade editor's Sounds panel.
 
-const STUDIO_NAME := "GameCrafters: TrackerStudio"
+const STUDIO_NAME := "TrackerStudio"
 const MAX_UNDO := 100
 ## How far "Change it a bit" moves a slider at most, as a part of its range.
 const NUDGE := 0.08
@@ -16,6 +16,7 @@ var dirty := false
 
 var _preview: SoundPreview
 var _view: SoundView
+var document_bar := StudioBar.new()
 var _title_label: Label
 var _status: Label
 var _title_edit: LineEdit
@@ -135,7 +136,7 @@ func change_a_bit(rng := RandomNumberGenerator.new()) -> void:
 
 
 func _refresh_title() -> void:
-	_title_label.text = "%s  ·  %s%s" % [STUDIO_NAME, sound["title"], "  *" if dirty else ""]
+	_title_label.text = "%s  ·  %s%s" % [STUDIO_NAME, "* " if dirty else "", sound["title"]]
 
 
 func _set_status(text: String) -> void:
@@ -354,14 +355,8 @@ func _build_ui() -> void:
 
 
 func _build_top_bar() -> Control:
-	var bar := PanelContainer.new()
-	var row := HBoxContainer.new()
-	bar.add_child(_margin(row, 6))
-	_title_label = Label.new()
-	_title_label.add_theme_font_size_override("font_size", 18)
-	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_title_label.clip_text = true
-	row.add_child(_title_label)
+	var row := document_bar.actions
+	_title_label = document_bar.title
 	row.add_child(_button("New", func(): _ask_discard(_new_sound), "Start from a plain beep"))
 	row.add_child(_button("Save", _save, "Save this sound (Ctrl+S). Saved sounds can be used in games."))
 	row.add_child(VSeparator.new())
@@ -370,7 +365,7 @@ func _build_top_bar() -> Control:
 	row.add_child(_button("Import file", _import, "Open a .gwsound file someone shared"))
 	row.add_child(VSeparator.new())
 	row.add_child(_button("Help", func(): _help.open(), "What every slider does, and how to make common sounds"))
-	return bar
+	return document_bar.finish()
 
 
 func _build_main() -> Control:

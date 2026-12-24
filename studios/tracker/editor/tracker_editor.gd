@@ -8,7 +8,7 @@ extends Control
 ## every edit is heard right away. Saved songs show up in every studio's music
 ## picker (the Arcade editor's Music panel), where games pre-render them.
 
-const STUDIO_NAME := "GameCrafters: TrackerStudio"
+const STUDIO_NAME := "TrackerStudio"
 const MAX_UNDO := 100
 const VIEWS := ["Tracker", "Piano roll"]
 ## The short list of keys for each view.
@@ -28,6 +28,7 @@ var _roll: PianoRoll
 var _note_bar: NoteBar
 var _views: TabBar
 var _keys: Label
+var document_bar := StudioBar.new()
 var _title_label: Label
 var _status: Label
 var _title_edit: LineEdit
@@ -136,7 +137,7 @@ func _validate() -> PackedStringArray:
 
 
 func _refresh_title() -> void:
-	_title_label.text = "%s  ·  %s%s" % [STUDIO_NAME, song.get("title", ""), "  *" if dirty else ""]
+	_title_label.text = "%s  ·  %s%s" % [STUDIO_NAME, "* " if dirty else "", song.get("title", "")]
 
 
 func _set_status(text: String) -> void:
@@ -826,6 +827,18 @@ func _build_views() -> Control:
 	for v in VIEWS:
 		_views.add_tab(v)
 	box.add_child(_views)
+	# Keep the hint above the cells, even when all eight channels are visible.
+	var hint := Label.new()
+	hint.text = "Click the pattern to type notes."
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.add_theme_color_override("font_color", StudioTheme.MUTED)
+	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_views.add_child(hint)
+	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	var refresh_hint := func(): hint.visible = _grid.visible and not _grid.has_focus()
+	_grid.focus_entered.connect(refresh_hint)
+	_grid.focus_exited.connect(refresh_hint)
+	_grid.visibility_changed.connect(refresh_hint)
 	box.add_child(_grid)
 	_roll = PianoRoll.new(_grid)
 	_roll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -867,14 +880,8 @@ func _toggle_mute(c: int) -> void:
 
 
 func _build_top_bar() -> Control:
-	var bar := PanelContainer.new()
-	var row := HBoxContainer.new()
-	bar.add_child(_margin(row, 6))
-	_title_label = Label.new()
-	_title_label.add_theme_font_size_override("font_size", 18)
-	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_title_label.clip_text = true
-	row.add_child(_title_label)
+	var row := document_bar.actions
+	_title_label = document_bar.title
 	row.add_child(_button("New", func(): _ask_discard(_new_song), "Start a new song"))
 	row.add_child(_button("Open…", _show_open_dialog, "Open a saved or pre-made song"))
 	row.add_child(_button("Save", _save, "Save this song (Ctrl+S). Saved songs can be used in games."))
@@ -884,7 +891,7 @@ func _build_top_bar() -> Control:
 	row.add_child(_button("Import MIDI…", _import_midi, "Put one track of a .mid file into a channel of this song"))
 	row.add_child(VSeparator.new())
 	row.add_child(_button("Help", _show_help, "What the effects do, how to read their numbers, and all keys"))
-	return bar
+	return document_bar.finish()
 
 
 ## Opens the help. With the cursor on an effect, it explains that one.
@@ -900,8 +907,10 @@ func _build_transport_bar() -> Control:
 	var bar := PanelContainer.new()
 	var row := HBoxContainer.new()
 	bar.add_child(_margin(row, 4))
-	row.add_child(_button("Play pattern", _play_pattern, "Loop the pattern you are editing (Space)"))
-	row.add_child(_button("Play song", func(): _play_section(0), "Play from the first section"))
+	for play: Button in [_button("Play pattern", _play_pattern, "Loop the pattern you are editing (Space)"),
+			_button("Play song", func(): _play_section(0), "Play from the first section")]:
+		play.theme_type_variation = "StudioPlay"
+		row.add_child(play)
 	row.add_child(_button("Stop", _stop, "Stop (Space)"))
 	row.add_child(VSeparator.new())
 	_bpm = _spin(row, "Tempo (BPM)", SongFormat.MIN_BPM, SongFormat.MAX_BPM, 1, func(v):
@@ -1011,7 +1020,7 @@ func _build_right_panel() -> Control:
 	var hint := Label.new()
 	hint.text = "Games switch between sections with music blocks, for example to \"boss\"."
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD
-	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	hint.add_theme_color_override("font_color", StudioTheme.MUTED)
 	panel.add_child(hint)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1029,7 +1038,7 @@ func _build_right_panel() -> Control:
 	panel.add_child(_problems)
 	_keys = Label.new()
 	_keys.text = KEYS[0]
-	_keys.add_theme_color_override("font_color", Color(1, 1, 1, 0.4))
+	_keys.add_theme_color_override("font_color", StudioTheme.MUTED)
 	_keys.add_theme_font_size_override("font_size", 12)
 	panel.add_child(_keys)
 	return panel

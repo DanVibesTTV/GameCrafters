@@ -46,7 +46,7 @@ const C_NOTE := Color("e8ecff")
 const C_INST := Color("f5c26b")
 const C_FX := Color("b48cf2")
 const C_DIM := Color(1, 1, 1, 0.22)
-const C_ROWNUM := Color(1, 1, 1, 0.4)
+const C_ROWNUM := Color("9cabcb")
 
 var song: Dictionary
 var pattern_index := 0
@@ -172,8 +172,6 @@ func _draw() -> void:
 				fx_text = "%s%02X" % [SongFormat.EFFECTS.get(cell[2], "?"), cell[3]]
 			_draw_text(Vector2(x + 7 * CHAR_W, y + asc + 1), fx_text,
 				C_DIM if cell[2] == "" else (C_BG if on_cursor_note and cursor_field == 2 else C_FX))
-	if not has_focus():
-		draw_string(_font, Vector2(8, size.y - 6), "Click the pattern to type notes.", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.35))
 
 
 ## Draws one character per fixed-width slot, so columns line up with any font.

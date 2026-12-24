@@ -29,12 +29,13 @@ const TOOLS := {
 }
 const HINT := "Click: place, select, drag\nShift+click or drag a box: select several\nRound grip: turn the selected part\nArrow keys: move by one pixel\nAlt while dragging: no grid\nRight click: erase\n1 and 2: work on layer 1 or 2\nCtrl+D: duplicate, Ctrl+Z: undo"
 const MACHINE_TIP := "Drag the points of the shell, the plunger, or the round grip where its lane ends. Click the shell's line for a new point, right click removes one."
-const DIM := Color(1, 1, 1, 0.5)
+const DIM := StudioTheme.MUTED
 
 var store := DesignStore.new("pinball", PinballFormat.prepare, _can_edit)
 
 var _canvas: TableCanvas
 var _runtime: PinballRuntime
+var document_bar := StudioBar.new()
 var _title_label: Label
 var _status: Label
 var _tool_buttons := {}
@@ -193,7 +194,7 @@ func _validate() -> void:
 
 
 func _refresh_title() -> void:
-	_title_label.text = "GameCrafters: Pinball  ·  %s%s" % [store.title(), "  *" if store.dirty else ""]
+	_title_label.text = "Pinball  ·  %s%s" % ["* " if store.dirty else "", store.title()]
 
 
 func _set_status(text: String) -> void:
@@ -381,6 +382,7 @@ func _start_playtest() -> void:
 	_right_panel.visible = false
 	_fit_screen()
 	_playtest_button.text = "Stop playtest"
+	_playtest_button.theme_type_variation = "StudioStop"
 	get_viewport().gui_release_focus()
 	_runtime.start()
 	_set_status("Hold Space and let go to launch. Left and right arrows (or A and D) move the flippers. Q, E and Up nudge. Esc pauses, R restarts.")
@@ -409,6 +411,7 @@ func _stop_playtest() -> void:
 	_playtest_area.visible = false
 	_right_panel.visible = true
 	_playtest_button.text = "Playtest (F5)"
+	_playtest_button.theme_type_variation = "StudioPlay"
 	_set_status("Back in the editor.")
 
 
@@ -562,14 +565,8 @@ func _on_table_changed(done: bool) -> void:
 
 
 func _build_top_bar() -> Control:
-	var bar := PanelContainer.new()
-	var row := HBoxContainer.new()
-	bar.add_child(_margin(row, 6))
-	_title_label = Label.new()
-	_title_label.add_theme_font_size_override("font_size", 18)
-	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_title_label.clip_text = true
-	row.add_child(_title_label)
+	var row := document_bar.actions
+	_title_label = document_bar.title
 	_undo_button = _button("Undo", undo, "Take back the last change (Ctrl+Z)")
 	row.add_child(_undo_button)
 	_redo_button = _button("Redo", redo, "Bring it back (Ctrl+Y)")
@@ -583,9 +580,10 @@ func _build_top_bar() -> Control:
 	row.add_child(_button("Import file", func(): store.import_file(), "Open a .gwgame file someone shared"))
 	row.add_child(VSeparator.new())
 	_playtest_button = _button("Playtest (F5)", _toggle_playtest, "Play the table right here (F5)")
+	_playtest_button.theme_type_variation = "StudioPlay"
 	_playtest_button.custom_minimum_size.x = 140
 	row.add_child(_playtest_button)
-	return bar
+	return document_bar.finish()
 
 
 func _build_left_panel() -> Control:
