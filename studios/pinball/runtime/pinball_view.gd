@@ -22,7 +22,7 @@ var _nudged_at := -1.0
 var _nudged_by := Vector2.ZERO
 var _message := ""
 var _message_until := 0.0
-var _font: Font = preload("res://app/intro/VT323-Regular.ttf")
+var _font := PinballText.FONT
 
 
 ## Draws through a function of the view, so each depth redraws on its own.
@@ -111,7 +111,7 @@ func on_event(event: GameEvent) -> void:
 		_nudged_at = _time
 		_nudged_by = event.data["by"]
 	if event.type == &"message":
-		_message = String(event.data["text"]).to_upper()
+		_message = event.data["text"]
 		_message_until = _time + MESSAGE_TIME
 
 
@@ -144,6 +144,8 @@ func _state(i: int) -> Dictionary:
 	var state := {"lamp": PinballParts.Lamp.OFF if dark else sim.lamps[i], "swing": sim.swing[i] * sim.swing[i],
 		"flash": clampf(1.0 - (_time - _hit_at[i]) / FLASH_TIME, 0.0, 1.0) if _hit_at.has(i) else 0.0}
 	var type: String = part["type"]
+	if type == "text":
+		state["text"] = "" if part["hide_zero"] and PinballText.is_all_zero(part["text"], sim) else PinballText.fill(part["text"], sim)
 	if type == "one_way":
 		state["open"] = sim.is_open(i)
 	if type in PinballParts.WITH_DIRECTION:
@@ -190,7 +192,8 @@ func _draw_display(c: CanvasItem) -> void:
 	if sim.tilted and not sim.is_over():
 		c.draw_string(_font, at + Vector2(4, 28), "T I L T", HORIZONTAL_ALIGNMENT_CENTER, DISPLAY.size.x - 8, 32, AMBER)
 	elif _message != "" and _time < _message_until:
-		c.draw_string(_font, at + Vector2(4, 28), _message, HORIZONTAL_ALIGNMENT_CENTER, DISPLAY.size.x - 8, 32 if _message.length() <= 22 else 16, AMBER)
+		var message := PinballText.fill(_message, sim).to_upper()
+		c.draw_string(_font, at + Vector2(4, 28), message, HORIZONTAL_ALIGNMENT_CENTER, DISPLAY.size.x - 8, 32 if message.length() <= 22 else 16, AMBER)
 	elif sim.is_over():
 		c.draw_string(_font, at + Vector2(0, 15), "GAME OVER" if sim.outcome == "lose" else "YOU WIN", HORIZONTAL_ALIGNMENT_CENTER, DISPLAY.size.x, 16, AMBER)
 		c.draw_string(_font, at + Vector2(0, 36), commas(sim.score), HORIZONTAL_ALIGNMENT_CENTER, DISPLAY.size.x, 32, AMBER)

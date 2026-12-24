@@ -118,9 +118,11 @@ static func _add_decks(def: Dictionary) -> void:
 	_add(def, "layer_hole", "Jackpot hole", Vector2(174, 166))
 	up.call("light", "Jackpot light", Vector2(174, 192), {"shape": "star"})
 
+	up.call("text", "Jackpot time", Vector2(105, 222), {"text": "{time.Jackpot}", "hide_zero": true})
+
 	_rule(def, PinballBlocks.EVENT_TARGET, [_score(500)])
 	_rule(def, PinballBlocks.EVENT_ROLLOVER, [_score(500)])
-	_rule(def, PinballBlocks.EVENT_RAMP, [_score(3000), _message("Sky deck"), _do("start_timer", {"timer": "Jackpot", "seconds": 20.0}),
+	_rule(def, PinballBlocks.EVENT_RAMP, [_score(3000), _message("Jackpot open: {time.Jackpot}"), _do("start_timer", {"timer": "Jackpot", "seconds": 20.0}),
 		_do("set_light", {"part": _id(def, "Jackpot light"), "state": "blinking"})])
 	_rule(def, PinballBlocks.EVENT_LAYER_HOLE, [_score(25000), _message("Jackpot"), _do("stop_timer", {"timer": "Jackpot"}),
 		_do("set_light", {"part": _id(def, "Jackpot light"), "state": "lit"})],

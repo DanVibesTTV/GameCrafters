@@ -36,7 +36,7 @@ var sideways := false
 ## What a studio's own parameter types can name: type -> [{"id", "label"}], for
 ## example the parts of a pinball table. Set before setup().
 var choices := {}
-## Names offered beside a text setting: its name or its type -> [text].
+## Names offered beside a text setting: its name or its type -> [text]. See name_menu().
 var suggestions := {}
 ## Turns an enum value into its label. The arcade's labels by default.
 var value_label := Callable()
@@ -537,16 +537,18 @@ func _build_params(container: Control, spec: Dictionary, block: Dictionary) -> v
 				var edit := LineEdit.new()
 				edit.text = String(values.get(name, ""))
 				edit.custom_minimum_size.x = 140
-				edit.max_length = 40
+				edit.max_length = 60 if name == "text" else 40
 				edit.text_changed.connect(func(t): values[name] = t; changed.emit())
 				container.add_child(edit)
 				var names: Array = suggestions.get(name, suggestions.get(p.get("type"), []))
 				if not names.is_empty():
-					container.add_child(_name_menu(names, edit))
+					container.add_child(name_menu(names, edit, "Nice!"))
 
 
-## A button that lists names to put into a text field.
-func _name_menu(names: Array, edit: LineEdit) -> MenuButton:
+## A button that lists names to put into a text field. Names in braces are
+## added to the text, others replace it. So does the first one in a new block or
+## part, whose text is still [param start_text].
+static func name_menu(names: Array, edit: LineEdit, start_text: String = "") -> MenuButton:
 	var menu := MenuButton.new()
 	menu.icon = _arrow_icon(1)
 	menu.tooltip_text = "Pick a name"
@@ -556,8 +558,13 @@ func _name_menu(names: Array, edit: LineEdit) -> MenuButton:
 		menu.get_popup().add_item(n)
 	menu.get_popup().max_size.y = 360
 	menu.get_popup().index_pressed.connect(func(i):
-		edit.text = names[i]
-		edit.text_changed.emit(names[i]))
+		if names[i].begins_with("{") and edit.text != start_text:
+			if edit.caret_column == 0:
+				edit.caret_column = edit.text.length()
+			edit.insert_text_at_caret(names[i])
+		else:
+			edit.text = names[i]
+		edit.text_changed.emit(edit.text))
 	return menu
 
 

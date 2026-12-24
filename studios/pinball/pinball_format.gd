@@ -9,6 +9,7 @@ extends RefCounted
 ##    4  parts have a "layer", ramps "from" and "to", the parts "floor", "layer_hole" and "one_way",
 ##       lamps "start" and can blink, pictures can be turned, and the light blocks have a state
 ##    5  "nudge"
+##    6  the part "text", and values in braces in messages (PinballText)
 ##
 ## Definition:
 ##   seed         random seed, so rules with a chance repeat
@@ -29,7 +30,7 @@ extends RefCounted
 ## Pinball counts its format versions apart from the arcade's.
 
 const GENRE := "pinball.table"
-const CURRENT_VERSION := 5
+const CURRENT_VERSION := 6
 const MAX_PARTS := 300
 const MAX_POINTS := 40
 ## Every ramp needs a collision layer of its own.
@@ -42,7 +43,7 @@ const MARGIN := 20
 
 ## Source version -> function, one per step. Add one with every format change.
 static func migrations() -> Dictionary:
-	return {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5}
+	return {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5, 5: func(document): return document}
 
 
 ## Every table had this shell and plunger before they could be changed.
@@ -354,12 +355,29 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 	for name in rule_names(definition["rules"], "timer", ["timer_is", "timer_running"]):
 		if not name in started:
 			out.append("Rules wait for the timer \"%s\", but no rule starts it." % name)
+	var known := rule_names(definition["rules"], "var") + PinballText.GAME
+	for p in definition["parts"]:
+		known.append_array(PinballParts.variables(p).keys())
+	for timer in started:
+		known.append(PinballText.TIME + timer)
+	for p in definition["parts"]:
+		if p["type"] == "text":
+			_text_hints("\"%s\"" % p["name"], p["text"], known, out)
+	for i in definition["rules"].size():
+		for text in rule_names([definition["rules"][i]], "text", ["show_message"]):
+			_text_hints("Rule %d" % (i + 1), text, known + PinballText.FROM_RULE, out)
 	for p in definition["parts"]:
 		if p["type"] == "hole" and p["aim"] == "variable" and not p["variable"] in changed:
 			out.append("\"%s\" throws by the variable \"%s\", but no rule changes it." % [p["name"], p["variable"]])
 		if p["type"] == "picture" and p.get("sprite", "") == "":
 			out.append("\"%s\" has no sprite yet." % p["name"])
 	return out
+
+
+static func _text_hints(who: String, text: String, known: Array, out: PackedStringArray) -> void:
+	for name in PinballText.names(text):
+		if not name in known:
+			out.append("%s shows {%s}, but no rule sets it, so it stays 0." % [who, name])
 
 
 static func _layer_hints(definition: Dictionary, out: PackedStringArray) -> void:

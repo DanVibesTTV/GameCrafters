@@ -88,11 +88,16 @@ const TYPES := {
 	"light": {"label": "Light", "tip": "A lamp in the table. Rules turn it off, on, or make it blink.", "lamp": true,
 		"settings": {"shape": {"type": "enum", "values": ["round", "arrow", "star"], "default": "round", "label": "Shape"},
 			"angle": {"type": "int", "min": 0, "max": 359, "default": 0, "step": 5, "label": "Angle", "when": {"shape": "arrow"}}, "color": "yellow"}},
+	"text": {"label": "Text", "tip": "Words or a value on the table, such as {score} or {time.Timer 1}. The arrow beside the text lists what can be shown.",
+		"settings": {"text": {"type": "string", "default": "TEXT", "label": "Text", "max_length": 60, "values_in_braces": true},
+			"size": {"type": "enum", "values": ["small", "medium", "large"], "default": "medium", "label": "Size"}, "angle": _TURN,
+			"hide_zero": {"type": "bool", "default": false, "label": "Hide while its value is 0"}, "color": "yellow"}},
 	"picture": {"label": "Picture", "tip": "A sprite from PixelStudio, painted on the table.", "settings": {"angle": _TURN}},
 }
 ## Parts that can wear a PixelStudio sprite.
 const WITH_SPRITE := ["bumper", "target", "rollover", "hole", "layer_hole", "post", "light", "picture"]
 ## The images a part can have. The last two are for lamps, and only used with the first.
+const TEXT_SIZES := {"small": 16, "medium": 32, "large": 48}
 const SPRITE_KEYS := ["sprite", "sprite_lit", "sprite_blinking"]
 
 
@@ -286,6 +291,8 @@ static func turn_grip(part: Dictionary) -> Vector2:
 		"light":
 			if part["shape"] == "arrow":
 				return position(part) + Vector2.from_angle(deg_to_rad(part["angle"])) * 26.0
+		"text":
+			return position(part) + Vector2.from_angle(deg_to_rad(float(part["angle"]) - 90.0)) * (text_size(part).y / 2.0 + 18.0)
 		"picture":
 			return position(part) + Vector2.from_angle(deg_to_rad(float(part["angle"]) - 90.0)) * 26.0
 	if part.get("sprite", "") != "":
@@ -294,7 +301,7 @@ static func turn_grip(part: Dictionary) -> Vector2:
 
 
 static func _has_own_angle(part: Dictionary) -> bool:
-	return part["type"] in ["flipper", "sling", "target", "one_way", "hole", "picture"] or part["type"] == "light" and part["shape"] == "arrow"
+	return part["type"] in ["flipper", "sling", "target", "one_way", "hole", "text", "picture"] or part["type"] == "light" and part["shape"] == "arrow"
 
 
 ## The angle that [method turn] changes.
@@ -325,6 +332,16 @@ static func one_way_line(part: Dictionary) -> PackedVector2Array:
 	return PackedVector2Array([position(part) - along, position(part) + along])
 
 
+## How much room a text takes, with sample values in it.
+static func text_size(part: Dictionary) -> Vector2:
+	return PinballText.size(PinballText.sample(part["text"]), TEXT_SIZES[part["size"]]).max(Vector2(8, 8))
+
+
+static func text_outline(part: Dictionary) -> PackedVector2Array:
+	var half := text_size(part) / 2.0
+	return Transform2D(deg_to_rad(part["angle"]), position(part)) * PackedVector2Array([-half, Vector2(half.x, -half.y), half, Vector2(-half.x, half.y)])
+
+
 static func target_outline(part: Dictionary) -> PackedVector2Array:
 	var along := Vector2.from_angle(deg_to_rad(part["angle"])) * float(part["length"]) / 2.0
 	var across := along.normalized().orthogonal() * TARGET_THICK / 2.0
@@ -339,6 +356,8 @@ static func distance(part: Dictionary, at: Vector2) -> float:
 			return maxf(0.0, to_line(wall_line(part), at) - WALL / 2.0)
 		"one_way":
 			return maxf(0.0, to_line(one_way_line(part), at) - WALL / 2.0)
+		"text":
+			return _to_outline(text_outline(part), at)
 		"floor":
 			return _to_outline(floor_outline(part), at)
 		"ramp":
@@ -368,6 +387,7 @@ static func bounds(part: Dictionary) -> Rect2:
 	match part["type"]:
 		"wall", "ramp": points = wall_line(part)
 		"floor": points = floor_outline(part)
+		"text": points = text_outline(part)
 		"one_way": points = one_way_line(part)
 		"sling": points = sling_points(part)
 		"target": points = target_outline(part)

@@ -10,6 +10,9 @@ signal changed(reshape: bool)
 
 var document: Dictionary
 
+## Values a text can show: "{score}" and so on.
+var values: Array = []
+
 var _parts: Array = []
 ## Sprites that can be picked: saved ones, and those that came with this game.
 var _sprites: Array = []
@@ -79,6 +82,11 @@ func _rename_variables(part: Dictionary, name: String) -> void:
 		var i := from.find(block.get("params", {}).get("var", ""))
 		if i >= 0:
 			block["params"]["var"] = to[i]
+	for block in PinballFormat.rule_blocks(document["definition"]["rules"]) + document["definition"]["parts"]:
+		var holder: Dictionary = block if block.has("type") else block.get("params", {})
+		if typeof(holder.get("text")) == TYPE_STRING:
+			for i in from.size():
+				holder["text"] = holder["text"].replace("{%s}" % from[i], "{%s}" % to[i])
 
 
 func _setting_row(key: String, spec: Dictionary) -> void:
@@ -103,14 +111,20 @@ func _setting_row(key: String, spec: Dictionary) -> void:
 		"string":
 			var edit := LineEdit.new()
 			edit.text = value
-			edit.max_length = PinballFormat.MAX_NAME
+			edit.max_length = spec.get("max_length", PinballFormat.MAX_NAME)
 			edit.custom_minimum_size.x = 120
-			edit.tooltip_text = "Rules change it with \"Set variable\" and \"Add to variable\". It starts at 0."
+			edit.tooltip_text = "Names in braces show a value." if spec.has("values_in_braces") else "Rules change it with \"Set variable\" and \"Add to variable\". It starts at 0."
 			edit.text_changed.connect(func(t):
 				if t.strip_edges() != "":
 					_set_all(key, t)
 					changed.emit(false))
-			_row(spec["label"], edit)
+			if not spec.has("values_in_braces"):
+				_row(spec["label"], edit)
+				return
+			var both := HBoxContainer.new()
+			both.add_child(edit)
+			both.add_child(RuleRow.name_menu(values, edit, spec["default"]))
+			_row(spec["label"], both)
 		_:
 			var spin := SpinBox.new()
 			spin.min_value = spec["min"]

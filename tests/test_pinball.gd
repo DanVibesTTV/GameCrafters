@@ -68,6 +68,7 @@ func _test_format(check: Callable) -> void:
 	check.call(with.call(func(d): d["parts"].erase(named.call(d, "Sky deck"))).contains("no upper floor under"), "parts of layer 2 without a floor are pointed out")
 	check.call(with.call(func(d): named.call(d, "Deck ramp")["to"] = "lower").contains("never get up there"), "and so is a floor no ramp leads to")
 	check.call(with.call(func(d): d["rules"].append(_rule("timer_done", "add_score", {"amount": 1}, {"block": "timer_is", "params": {"timer": "x"}}))).contains("no rule starts it"), "and a timer nobody starts")
+	check.call(with.call(func(d): named.call(d, "Jackpot time")["text"] = "{time.gone}").contains("shows {time.gone}"), "and a text with a value nobody sets")
 	check.call(with.call(func(d): named.call(d, "Deck lane 1")["sprite_lit"] = "gone").contains("missing"), "a missing image for the lit state is reported")
 	var deck := PinballParts.make_line("floor", "f", "F", [Vector2(20, 100), Vector2(200, 100), Vector2(200, 200), Vector2(20, 200)])
 	var rail := PinballParts.floor_rails(deck)
@@ -432,6 +433,7 @@ func _test_logic(check: Callable) -> void:
 	sim.step({})
 	check.call(sim.lamps.slice(0, 4) == [BLINKING, BLINKING, BLINKING, BLINKING], "a whole group can blink")
 	_test_tilt(check)
+	_test_text(check)
 	var own := {"type": "light", "sprite": "a"}
 	var art := PinballArt.new(PinballFormat.new_document()["definition"])
 	var sprites := {}
@@ -447,6 +449,33 @@ func _test_logic(check: Callable) -> void:
 	check.call(art._lamp_image(own, OFF, false) == ["a", true] and art._lamp_image(own, LIT, true) == ["b", true], "an image for each state")
 	own["sprite_blinking"] = "c"
 	check.call(art._lamp_image(own, BLINKING, false) == ["c", true], "an animated image blinks by itself")
+
+
+func _test_text(check: Callable) -> void:
+	var runtime := _table([_part("bumper", "b", Vector2(150, 300)), _part("text", "x", Vector2(150, 200), {"text": "{time.T}", "hide_zero": true})], [
+		_rule("game_start", "start_timer", {"timer": "T", "seconds": 5.0}), _rule("bumper_hit", "show_message", {"text": "{part}: {time.T} s, {n}"}),
+		_rule("timer_done", "show_message", {"text": "{timer} is over"}), _rule("game_start", "set_var", {"var": "n", "value": 2.5})])
+	var sim := runtime.sim
+	runtime.set_physics_process(false)
+	sim.step({})
+	sim.score = 1234567
+	check.call(PinballText.fill("{score} / {balls} / x{multiplier} / {nothing} / {", sim) == "1,234,567 / 3 / x1 / 0 / {", "a text shows the game's numbers")
+	var said := func() -> String:
+		var last := ""
+		for e in sim.events:
+			if e.type == &"message":
+				last = e.data["text"]
+		return last
+	sim._part_event(&"bumper_hit", "bumper_hit", 0)
+	sim.step({})
+	check.call(PinballText.fill(said.call(), sim) == "b: 5 s, 2.5", "a message shows the part, a timer and a variable (%s)" % PinballText.fill(said.call(), sim))
+	for i in 480:
+		sim.step({})
+	check.call(PinballText.fill(said.call(), sim) == "b: 3 s, 2.5", "and keeps counting")
+	check.call(runtime.view._state(1)["text"] == "3", "a text on the table counts along")
+	for i in 750:
+		sim.step({})
+	check.call(said.call() == "T is over" and runtime.view._state(1)["text"] == "", "a message can name the timer that ran out, and the text hides at 0")
 
 
 func _test_tilt(check: Callable) -> void:
@@ -572,11 +601,22 @@ func _test_editor(check: Callable) -> void:
 	var hole: Dictionary = parts.call()[-1]
 	editor._definition()["rules"].append(_rule("ball_lost", "set_var", {"var": "kick.%s" % hole["name"], "value": 50.0}))
 	var name_edit: LineEdit = editor._part_panel.get_children().filter(func(c): return c is LineEdit)[0]
+	editor._definition()["rules"].append(_rule("ball_lost", "show_message", {"text": "Kick {kick.%s}" % hole["name"]}))
 	name_edit.text_changed.emit("Kicker")
+	check.call(editor._definition()["rules"].pop_back()["actions"][0]["params"]["text"] == "Kick {kick.Kicker}", "messages follow a part to its new name")
 	check.call(hole["name"] == "Kicker" and editor._definition()["rules"][-1]["actions"][0]["params"]["var"] == "kick.Kicker", "rules follow a part to its new name")
 	name_edit.text_changed.emit("Left flipper")
 	check.call(hole["name"] == "Kicker", "a name that is taken is refused")
 	check.call("hold.Kicker" in editor._suggestions()["var"], "rules offer the part's settings as variables")
+
+	var field := LineEdit.new()
+	field.text = "TEXT"
+	var menu := RuleRow.name_menu(["{score}", "{balls}"], field, "TEXT")
+	menu.get_popup().index_pressed.emit(0)
+	menu.get_popup().index_pressed.emit(1)
+	check.call(field.text == "{score}{balls}", "picked values take the place of the first text, then add to it (%s)" % field.text)
+	field.free()
+	menu.free()
 
 	editor._pick_tool("floor")
 	check.call(canvas.level == 1 and editor._level_buttons[1].button_pressed, "the floor tool switches to layer 2")

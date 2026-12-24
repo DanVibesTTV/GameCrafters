@@ -22,6 +22,7 @@ const TOOLS := {
 	"drop": ["Drop target", "target", {"drop": true}],
 	"rollover": ["Rollover", "rollover", {}],
 	"light": ["Light", "light", {}],
+	"text": ["Text", "text", {}],
 	"picture": ["Picture", "picture", {}],
 	"floor": ["Upper floor", "floor", {}],
 	"layer_hole": ["Layer hole", "layer_hole", {}],
@@ -125,8 +126,8 @@ func _refresh_all() -> void:
 	_refresh_machine()
 	_music_panel.set_document(store.document)
 	_sound_panel.set_document(store.document)
-	_part_panel.show_parts(store.document, _canvas.selected_parts())
 	_rebuild_rules()
+	_part_panel.show_parts(store.document, _canvas.selected_parts())
 	_validate()
 	_refresh_title()
 
@@ -280,6 +281,7 @@ func _rebuild_rules() -> void:
 		"group": def["groups"].map(named),
 	}
 	var suggestions := _suggestions()
+	_part_panel.values = suggestions["table_text"]
 	var sounds := SoundPanel.choices(store.document)
 	var rules: Array = def["rules"]
 	for i in rules.size():
@@ -311,7 +313,10 @@ func _suggestions() -> Dictionary:
 	for p in def["parts"]:
 		live.append_array(PinballParts.variables(p).keys())
 	live.sort()
-	return {"var": own + live, "timer": PinballFormat.rule_names(def["rules"], "timer")}
+	var timers := PinballFormat.rule_names(def["rules"], "timer")
+	var shown := PinballText.GAME + timers.map(func(t): return PinballText.TIME + t) + own + live
+	var braced := func(name): return "{%s}" % name
+	return {"var": own + live, "timer": timers, "text": (PinballText.FROM_RULE + shown).map(braced), "table_text": shown.map(braced)}
 
 
 ## Swaps a rule with the one above (-1) or below (1).
@@ -429,7 +434,7 @@ func _on_game_event(event: GameEvent) -> void:
 			if g["id"] == event.data["group"]:
 				what = g["name"]
 	elif event.data.has("text"):
-		what = event.data["text"]
+		what = PinballText.fill(event.data["text"], _runtime.sim)
 	_log("%s %s" % [String(event.type).capitalize(), what])
 
 
