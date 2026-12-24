@@ -40,4 +40,23 @@ No new rule blocks were needed. The table format is still 6.
 
 ## Checks
 
-`tests/test_storm_relay.gd` covers the format, the rules above, the music sections and the player. BALANCE_LINE
+`tests/test_storm_relay.gd` covers the format, the rules above, the music sections and the player.
+
+Balance, with `tools/pinball_bot.gd`, 16 games with seeds 1 to 16, stopped after 180 seconds:
+
+| | Codex's last log (6 games, 160 s) | Now |
+| --- | --- | --- |
+| Finished games | 1 of 6 | 9 of 16 |
+| Storm multiballs per game | 5.5 | 0.7 |
+| Reactor hits per breaker bank | 1.0 | 0.9 |
+| Median length | over 160 s | 147 s |
+
+The bot flips at everything and does not aim. What changed on the way:
+
+- Breaker banks and jackpots no longer light bolts. Only ramps and the top lanes do.
+- The reactor has a roof, and its breakers close after the ball has left. Before, the ball could drop in from the bumpers, and it knocked the closing breakers down again from behind.
+- A wall over the top lanes stops the launch. Before, a strong launch went around the arch and straight to the flippers.
+- Balls dropped from 600 places (no flippers moving) don't get stuck any more, except behind the side guards, where a ball can't get.
+- The flippers are 2 longer than usual, because balls almost only drain in the middle.
+
+In Chromium: start by key and tap, launch, both flippers by touch, pause, game over, restart, best score kept after a reload, the zip inside a frame from another address, wide and phone windows. Not tested: a real graphics card, Safari, Firefox, a real phone, the sound by ear.

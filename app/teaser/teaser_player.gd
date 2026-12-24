@@ -106,7 +106,7 @@ func _show_title() -> void:
 	if _pinball:
 		_overlay.color.a = 0.66
 		_show(Screen.TITLE, _title.to_upper(), "%s\n\nPRESS SPACE OR TAP TO START" % tagline)
-		_hint.text = "Launch: hold and release Space\nFlippers: left and right arrows, or A and D\nNudge: Q, W and E   Pause: P or Esc\nTouch: hold to launch, tap left or right to flip"
+		_hint.text = "Launch: hold and release Space\nFlippers: left and right arrows, or A and D\nNudge: Q, W and E   Pause: P or Esc\nTouch: hold to launch, tap a side to flip"
 		return
 	_overlay.color.a = 0.9
 	_show(Screen.TITLE, _title.to_upper(), "%s\n\nPRESS SPACE OR ENTER TO START" % tagline)
@@ -164,7 +164,7 @@ func _show(s: Screen, big: String, small: String) -> void:
 func _refresh_side() -> void:
 	if _pinball:
 		_guide.text = guide
-		_side.text = "BEST\n%s\n\n\nThis whole table was\nbuilt in the upcoming\n\nGameCrafters: Pinball\n\nBuild your own: place\nthe parts, set the rules,\ndraw the art, compose\nthe music.\n\nComing soon" % PinballView.commas(best)
+		_side.text = "BEST\n%s\n\n\nThis whole table was\nbuilt in the upcoming\n\nGameCrafters: Pinball\n\nBuild your own table:\nplace parts, set rules,\ndraw art and compose\nthe music.\n\nComing soon" % PinballView.commas(best)
 	elif _side:
 		_side.text = "%s\n\nBEST\n%d\n\n\nMade with\nGameCrafters: Arcade\n\nEvery wave, power-up\nand boss phase is\nbuilt from editor blocks." % [_title.to_upper(), best]
 
