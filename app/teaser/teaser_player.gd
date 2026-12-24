@@ -1,5 +1,5 @@
 extends Control
-## Standalone player for a teaser game: one Arcade design or pinball table
+## Standalone player for a teaser or an exported game: one Arcade design or pinball table
 ## (.gwgame), played through [ShooterRuntime] or [PinballRuntime] the same way
 ## the editor's playtest plays it. Adds what a published game needs around it: a
 ## title screen, pause, results with a best score kept in user storage, and play
@@ -15,6 +15,8 @@ extends Control
 @export var tagline := ""
 ## What to do in the game, on the left of a pinball table. Wide windows only.
 @export_multiline var guide := ""
+## Teasers advertise the editor. An exported game shows its maker and guide instead.
+@export var teaser := true
 
 enum Screen { LOADING, TITLE, PLAYING, PAUSED, RESULTS, ERROR }
 
@@ -79,6 +81,8 @@ func _load() -> void:
 		return
 	_game_id = String(result.document["manifest"]["game_id"])
 	_title = String(result.document["manifest"]["title"])
+	if not teaser:
+		_show_maker(result.document["manifest"])
 	runtime = PinballRuntime.new() if _pinball else ShooterRuntime.new()
 	add_child(runtime)
 	runtime.assets = result.document.get("assets", {})
@@ -96,6 +100,13 @@ func _load() -> void:
 	_show_title()
 
 
+func _show_maker(manifest: Dictionary) -> void:
+	get_window().title = _title
+	var author := str(manifest.get("author", ""))
+	tagline = "BY %s" % author.to_upper() if author != "" else ""
+	guide = str(manifest.get("guide", ""))
+
+
 func _fail(errors: PackedStringArray) -> void:
 	_show(Screen.ERROR, "CANNOT START", "\n".join(errors))
 
@@ -105,11 +116,11 @@ func _fail(errors: PackedStringArray) -> void:
 func _show_title() -> void:
 	if _pinball:
 		_overlay.color.a = 0.66
-		_show(Screen.TITLE, _title.to_upper(), "%s\n\nPRESS SPACE OR TAP TO START" % tagline)
+		_show(Screen.TITLE, _title.to_upper(), ("%s\n\nPRESS SPACE OR TAP TO START" % tagline).strip_edges())
 		_hint.text = "Launch: hold and release Space\nFlippers: left and right arrows, or A and D\nNudge: Q, W and E   Pause: P or Esc\nTouch: hold to launch, tap a side to flip"
 		return
 	_overlay.color.a = 0.9
-	_show(Screen.TITLE, _title.to_upper(), "%s\n\nPRESS SPACE OR ENTER TO START" % tagline)
+	_show(Screen.TITLE, _title.to_upper(), ("%s\n\nPRESS SPACE OR ENTER TO START" % tagline).strip_edges())
 	_hint.text = "Move: arrows or WASD   Fire: Space   Pause: P or Esc\nGamepad: D-pad, A, Start"
 
 
@@ -163,7 +174,9 @@ func _show(s: Screen, big: String, small: String) -> void:
 
 func _refresh_side() -> void:
 	if _pinball:
-		_guide.text = guide
+		if not teaser:
+			_side.text = "BEST\n%s\n\n\nMade with\nGameCrafters: Pinball" % PinballView.commas(best)
+			return
 		_side.text = "BEST\n%s\n\n\nThis whole table was\nbuilt in the upcoming\n\nGameCrafters: Pinball\n\nBuild your own table:\nplace parts, set rules,\ndraw art and compose\nthe music.\n\nComing soon" % PinballView.commas(best)
 	elif _side:
 		_side.text = "%s\n\nBEST\n%d\n\n\nMade with\nGameCrafters: Arcade\n\nEvery wave, power-up\nand boss phase is\nbuilt from editor blocks." % [_title.to_upper(), best]
@@ -303,6 +316,9 @@ func _dress_for_pinball() -> void:
 	_view.material = sharp
 	_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_guide = _label(18, Color("bce8ff"))
+	_guide.text = guide
+	# Or it keeps the height its text needed while the label was still narrow.
+	_guide.clip_text = true
 	_guide.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_guide.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	add_child(_guide)
@@ -322,6 +338,10 @@ func _layout_pinball() -> void:
 		label.visible = room >= 180.0
 		label.size = Vector2(maxf(0.0, room - 40.0), size.y)
 		label.add_theme_font_size_override("font_size", font_size)
+	# A long guide gets smaller letters until all of it fits.
+	while _guide.visible and font_size > 10 and _guide.get_line_count() * _guide.get_line_height() > size.y:
+		font_size -= 1
+		_guide.add_theme_font_size_override("font_size", font_size)
 	_guide.position = Vector2(20, 0)
 	_side.position = Vector2(room + _view.size.x + 24.0, 0)
 	_big.add_theme_font_size_override("font_size", int(zoom * 56))

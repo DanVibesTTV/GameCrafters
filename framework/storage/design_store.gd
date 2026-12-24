@@ -213,13 +213,13 @@ func ask_discard(then: Callable) -> void:
 
 func export_file() -> void:
 	var bytes := GamePackage.to_bytes(document)
-	var file_name := "%s.%s" % [_file_name(title()), GamePackage.EXTENSION]
+	var export_name := "%s.%s" % [file_name(title()), GamePackage.EXTENSION]
 	if OS.has_feature("web"):
-		JavaScriptBridge.download_buffer(bytes, file_name, "application/zip")
-		status.emit("Exported %s to your downloads." % file_name)
+		JavaScriptBridge.download_buffer(bytes, export_name, "application/zip")
+		status.emit("Exported %s to your downloads." % export_name)
 		return
 	_files.file_mode = FileDialog.FILE_MODE_SAVE_FILE
-	_files.current_file = file_name
+	_files.current_file = export_name
 	_files.set_meta("bytes", bytes)
 	_files.popup_centered_ratio(0.6)
 
@@ -282,7 +282,7 @@ func _pick_in_browser() -> void:
 	""", true)
 
 
-static func _file_name(text: String) -> String:
+static func file_name(text: String) -> String:
 	var out := ""
 	for ch in text.to_lower():
 		out += ch if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") else "-"
