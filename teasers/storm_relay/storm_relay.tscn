@@ -1,0 +1,34 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://app/teaser/teaser_player.gd" id="1"]
+
+[node name="StormRelay" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+design_path = "res://teasers/storm_relay/storm_relay.gwgame"
+tagline = "A GAMECRAFTERS: PINBALL TEASER"
+guide = "RESTORE THE GRID
+
+1  Hit the 3 orange
+breakers. The core is
+open for 25 seconds.
+Shoot it to light
+a tower.
+
+2  Ride the ramps for
+bolts. 3 bolts start
+multiball, and the big
+shots pay more.
+
+3  Light all 3 towers
+for a big bonus and
+an extra ball.
+
+TIP  Launch with half
+strength to drop into
+the middle lane."

@@ -23,10 +23,12 @@ config/icon="res://app/branding/icon.png"
 run/main_scene.tracker_bench="res://experiments/tracker_bench/tracker_bench.tscn"
 run/main_scene.teaser_comet_crown="res://teasers/comet_crown/comet_crown.tscn"
 run/main_scene.teaser_static_hive="res://teasers/static_hive/static_hive.tscn"
+run/main_scene.teaser_storm_relay="res://teasers/storm_relay/storm_relay.tscn"
 run/main_scene.pinball="res://app/main.tscn"
 config/name.pinball="GameCrafters: Pinball"
 config/name.teaser_comet_crown="Comet Crown"
 config/name.teaser_static_hive="Static Hive"
+config/name.teaser_storm_relay="Storm Relay"
 
 [autoload]
 
@@ -40,6 +42,7 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/stretch/mode.teaser_comet_crown="disabled"
 window/stretch/mode.teaser_static_hive="disabled"
+window/stretch/mode.teaser_storm_relay="disabled"
 
 [rendering]
 
