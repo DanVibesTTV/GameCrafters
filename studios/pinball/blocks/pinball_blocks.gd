@@ -10,6 +10,7 @@ const EVENT_TARGET := "target_hit"
 const EVENT_ROLLOVER := "rollover"
 const EVENT_HOLE := "hole_entered"
 const EVENT_RAMP := "ramp_made"
+const EVENT_ONE_WAY := "one_way_passed"
 const EVENT_LAYER_HOLE := "layer_hole"
 const EVENT_FELL := "fell_down"
 const EVENT_LEFT := "left_pressed"
@@ -28,7 +29,7 @@ const VALUE_LABELS := {
 const SOUND_MOMENTS := {
 	"flipper": "Flipper moves", "launched": "Ball is launched", "bumper_hit": "Bumper hit", "sling_hit": "Slingshot hit",
 	"target_hit": "Target hit", "rollover": "Rollover", "hole_entered": "Ball falls in a hole", "hole_left": "Hole throws the ball out",
-	"ramp_made": "Ramp made", "layer_hole": "Ball drops through a layer hole", "fell_down": "Ball rolls off the upper floor", "timer_done": "Timer runs out", "group_complete": "Group complete", "ball_saved": "Ball saved", "extra_ball": "Extra ball", "ball_lost": "Ball lost",
+	"ramp_made": "Ramp made", "one_way_passed": "Ball passes a one-way wall", "layer_hole": "Ball drops through a layer hole", "fell_down": "Ball rolls off the upper floor", "timer_done": "Timer runs out", "group_complete": "Group complete", "ball_saved": "Ball saved", "extra_ball": "Extra ball", "ball_lost": "Ball lost",
 	"win": "Game won", "lose": "Game over",
 }
 const DEFAULT_SOUNDS := {
@@ -61,6 +62,7 @@ static func library() -> BlockLibrary:
 	lib.add_event(EVENT_ROLLOVER, "Ball rolls over a rollover", part)
 	lib.add_event(EVENT_HOLE, "Ball falls in a hole", part)
 	lib.add_event(EVENT_RAMP, "Ball makes a ramp", part)
+	lib.add_event(EVENT_ONE_WAY, "Ball passes a one-way wall", part)
 	lib.add_event(EVENT_LAYER_HOLE, "Ball drops through a layer hole", part)
 	lib.add_event(EVENT_FELL, "Ball rolls off the upper floor")
 	lib.add_event(EVENT_LEFT, "Left flipper button is pressed")

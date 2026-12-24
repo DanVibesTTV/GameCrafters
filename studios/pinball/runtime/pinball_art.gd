@@ -132,7 +132,8 @@ static func is_flat(part: Dictionary) -> bool:
 
 
 ## [param state]: "lamp" (PinballParts.Lamp), "flash" (1 right after a hit, fading
-## to 0) and "swing" (flippers), and "angle" for a part that has turned. [param tick]: 60 a second, for animated sprites.
+## to 0) and "swing" (flippers), "angle" for a part that has turned,
+## and "open" for a one-way wall that a ball passes. [param tick]: 60 a second, for animated sprites.
 func draw_part(c: CanvasItem, part: Dictionary, state: Dictionary = IDLE, tick: int = 0) -> void:
 	var at := PinballParts.position(part)
 	var lamp: int = state["lamp"]
@@ -154,6 +155,7 @@ func draw_part(c: CanvasItem, part: Dictionary, state: Dictionary = IDLE, tick: 
 		"bumper": _draw_bumper(c, part, at, color, flash)
 		"sling": _draw_sling(c, part, color, flash)
 		"target": _draw_target(c, part, color, lit, flash)
+		"one_way": _draw_one_way(c, part, at, color, state.get("open", false))
 		"rollover": _draw_rollover(c, at, color, lit)
 		"hole": _draw_hole(c, part, at, color, flash, angle)
 		"floor": draw_upper_floor(c, part)
@@ -314,6 +316,24 @@ func _draw_target(c: CanvasItem, part: Dictionary, color: Color, lit: bool, flas
 	c.draw_polyline(p, OUTLINE, 1.0)
 	if part["drop"]:
 		c.draw_line(p[0].lerp(p[3], 0.5), p[1].lerp(p[2], 0.5), Color("f2f4ff"), 1.0)
+
+
+## A thin wall with an arrow through it. It fades while a ball passes.
+func _draw_one_way(c: CanvasItem, part: Dictionary, at: Vector2, color: Color, open: bool) -> void:
+	var line := PinballParts.one_way_line(part)
+	var out := Vector2.from_angle(deg_to_rad(part["angle"]))
+	var side := out.orthogonal()
+	if not open:
+		c.draw_line(line[0] + SHADOW_BY, line[1] + SHADOW_BY, SHADOW, PinballParts.WALL)
+		c.draw_line(line[0], line[1], OUTLINE, PinballParts.WALL + 2.0)
+	c.draw_line(line[0], line[1], Color(color, 0.4 if open else 1.0), PinballParts.WALL - 1.0)
+	for end in line:
+		c.draw_circle(end, 3.5, OUTLINE)
+		c.draw_circle(end, 2.5, theme["shine"])
+	c.draw_line(at - out * 10.0, at + out * 8.0, OUTLINE, 5.0)
+	c.draw_colored_polygon(PackedVector2Array([at + out * 16.0, at + out * 5.0 + side * 8.0, at + out * 5.0 - side * 8.0]), OUTLINE)
+	c.draw_line(at - out * 9.0, at + out * 7.0, theme["shine"], 2.0)
+	c.draw_colored_polygon(PackedVector2Array([at + out * 13.5, at + out * 6.5 + side * 5.0, at + out * 6.5 - side * 5.0]), theme["shine"])
 
 
 func _draw_rollover(c: CanvasItem, at: Vector2, color: Color, lit: bool) -> void:

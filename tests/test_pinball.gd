@@ -312,6 +312,23 @@ func _test_play(check: Callable) -> void:
 	_drop(pass_over, Vector2(150, 150))
 	var pass_under := _table([deck.duplicate(true), _part("bumper", "b", Vector2(150, 220), {"layer": "upper"})], [score.call("bumper_hit", 1)])
 	_drop(pass_under, Vector2(150, 80))
+	# One-way walls: with the arrow a ball passes, against it none does, however fast or slow.
+	var one_way := func(angle: int, from: Vector2, velocity: Vector2) -> PinballRuntime:
+		var t := _table([_part("one_way", "o", Vector2(150, 300), {"angle": angle, "length": 200})], [score.call("one_way_passed", 1)])
+		_drop(t, from, velocity)
+		return t
+	var let_in: Array[PinballRuntime] = [one_way.call(90, Vector2(150, 250), Vector2.ZERO), one_way.call(90, Vector2(150, 200), Vector2(0, 1900)), one_way.call(45, Vector2(150, 250), Vector2.ZERO), one_way.call(270, Vector2(150, 340), Vector2(0, -900))]
+	var kept_out: Array[PinballRuntime] = []
+	for speed in [0.0, 200.0, 600.0, 1200.0, 1900.0]:
+		kept_out.append(one_way.call(270, Vector2(150, 250), Vector2(0, speed)))
+		kept_out.append(one_way.call(270, Vector2(150, 289.5), Vector2(0, speed)))
+	var deepest := [0.0]
+	for t in kept_out:
+		t.controls_provider = func():
+			for b in t.sim.balls:
+				if absf(b.body.position.x - 150.0) < 95.0 and b.body.position.y < 400.0:
+					deepest[0] = maxf(deepest[0], b.body.position.y)
+			return {}
 	# Two balls on different layers don't meet.
 	var apart := _table([deck.duplicate(true)])
 	_drop(apart, Vector2(150, 260), Vector2.ZERO)
@@ -340,6 +357,8 @@ func _test_play(check: Callable) -> void:
 	check.call(top[1] == 0.0, "letting go of the plunger launches the ball")
 	await _wait(0.6)
 	check.call(up.sim.score >= 10 and up.sim.score < 1000, "a ramp leads onto the upper floor, where only its parts are hit (score %d, level %d)" % [up.sim.score, riser.level])
+	check.call(let_in.all(func(t): return t.sim.score == 1), "a one-way wall lets balls through, at any speed (%s)" % str(let_in.map(func(t): return t.sim.score)))
+	check.call(kept_out.all(func(t): return t.sim.score == 0) and deepest[0] < 300.0, "and none the other way (lowest at y %.1f)" % deepest[0])
 	check.call(through.sim.score == 100 and fell_at[1] and fell_at[0].distance_to(Vector2(150, 200)) < 6.0, "a layer hole drops the ball straight down (%s)" % fell_at[0])
 	check.call(off.sim.score == 7, "a ball rolls off the open side")
 	check.call(kept.level == 1 and kept.body.position.y < 300.0 and kept.body.position.x < 240.0, "a closed rail keeps it up")

@@ -68,6 +68,8 @@ class Ball:
 	var ramp := -1
 	var progress := 0.0
 	var ramp_since := 0
+	## One-way walls it may pass now: part index -> true.
+	var open := {}
 	## 0 on the table, 1 on the upper floor.
 	var level := 0
 	## Dropped off a ramp or a floor, but not down yet, because something is in the way.
@@ -109,6 +111,7 @@ var _groups := {}  # group id -> indices of its lamps
 var _floors: Array[PackedVector2Array] = []
 ## Per part index: "kick", "hold" and "direction" -> the variable that holds it.
 var _live: Array[Dictionary] = []
+var _one_ways: Array[int] = []
 var _timers := {}  # name -> tick it runs out
 ## Lamps that rules set while they handle one event.
 var _set_by_rules := {}
@@ -181,6 +184,9 @@ func _build_part(i: int) -> void:
 			_add_line(PinballParts.wall_line(part), i)
 		"ramp":
 			_build_ramp(i)
+		"one_way":
+			_add_line(PinballParts.one_way_line(part), i)
+			_one_ways.append(i)
 		"floor":
 			_floors.append(PinballParts.floor_outline(part))
 			for rail in PinballParts.floor_rails(part):
@@ -301,6 +307,8 @@ func _serve_ball(auto := false) -> void:
 			_touches.append([ball, int(other.get_meta("part"))]))
 	ball.body = body
 	add_child(body)
+	for i in _one_ways:
+		_open_one_way(ball, i, _beyond(i, cabinet.launch).x < 0.0)
 	balls.append(ball)
 
 
@@ -314,7 +322,50 @@ func place_ball(ball: Ball, at: Vector2, velocity: Vector2) -> void:
 	ball.in_lane = ball.level == 0 and cabinet.in_lane(at)
 	ball.ramp = -1
 	ball.flying = false
+	for i in _one_ways:
+		_open_one_way(ball, i, _beyond(i, at).x < 0.0)
 	_set_layers(ball)
+
+
+## Where a place is, seen from a one-way wall: x is how far beyond it in the
+## direction it lets balls through, y how far from its middle to the side.
+func _beyond(i: int, at: Vector2) -> Vector2:
+	return (at - PinballParts.position(parts[i])).rotated(-deg_to_rad(parts[i]["angle"]))
+
+
+func _open_one_way(ball: Ball, i: int, open: bool) -> void:
+	if ball.open.has(i) == open:
+		return
+	if open:
+		ball.open[i] = true
+		ball.body.add_collision_exception_with(_bodies[i])
+	else:
+		ball.open.erase(i)
+		ball.body.remove_collision_exception_with(_bodies[i])
+
+
+## A one-way wall is not there for a ball behind it, and closes once the ball is
+## all the way through. One that only touches the front never opens it.
+func _pass_one_ways(ball: Ball, at: Vector2) -> void:
+	for i in _one_ways:
+		var seen := _beyond(i, at)
+		if not ball.open.has(i):
+			_open_one_way(ball, i, seen.x < 0.0)
+			continue
+		var room := PinballParts.BALL_RADIUS + PinballParts.WALL / 2.0
+		var beside := absf(seen.y) - float(parts[i]["length"]) / 2.0
+		if seen.x < room and (seen.x < 0.0 or beside < room):
+			continue
+		_open_one_way(ball, i, false)
+		if beside < 0.0 and PinballParts.level(parts[i]) == ball.level and not ball.flying and ball.ramp < 0:
+			_part_event(&"one_way_passed", PinballBlocks.EVENT_ONE_WAY, i)
+
+
+## True while a ball is on its way through a one-way wall.
+func is_open(i: int) -> bool:
+	return balls.any(func(b):
+		var seen := _beyond(i, b.body.position)
+		return b.open.has(i) and b.level == PinballParts.level(parts[i]) and b.ramp < 0 and seen.x > -PinballParts.BALL_RADIUS - 4.0 and absf(seen.y) < float(parts[i]["length"]) / 2.0)
 
 
 ## What a ball collides with: the table or the upper floor, or only the ramp it is on. The gate is
@@ -491,6 +542,7 @@ func _step_ball(ball: Ball) -> void:
 		return
 	if body.linear_velocity.length() > MAX_SPEED:
 		body.linear_velocity = body.linear_velocity.limit_length(MAX_SPEED)
+	_pass_one_ways(ball, at)
 	if ball.flying:
 		_land(ball)
 	elif ball.ramp >= 0:

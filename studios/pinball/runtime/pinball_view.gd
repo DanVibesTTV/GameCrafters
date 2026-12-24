@@ -127,6 +127,8 @@ func _state(i: int) -> Dictionary:
 	var state := {"lamp": sim.lamps[i], "swing": sim.swing[i] * sim.swing[i],
 		"flash": clampf(1.0 - (_time - _hit_at[i]) / FLASH_TIME, 0.0, 1.0) if _hit_at.has(i) else 0.0}
 	var type: String = _definition["parts"][i]["type"]
+	if type == "one_way":
+		state["open"] = sim.is_open(i)
 	if type in PinballParts.WITH_DIRECTION:
 		state["angle"] = sim.hole_angle(i) if type == "hole" else sim.value_of(i, "direction")
 	return state

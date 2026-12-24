@@ -11,6 +11,7 @@ const TOOLS := {
 	"wall": ["Wall", "wall", {}],
 	"ramp": ["Ramp", "ramp", {}],
 	"post": ["Post", "post", {}],
+	"one_way": ["One-way wall", "one_way", {}],
 	"flipper_left": ["Flipper left", "flipper", {"side": "left"}],
 	"flipper_right": ["Flipper right", "flipper", {"side": "right"}],
 	"sling_left": ["Sling left", "sling", {"side": "left"}],
@@ -272,7 +273,7 @@ func _rebuild_rules() -> void:
 	var def := _definition()
 	var named := func(p): return {"id": p["id"], "label": p["name"]}
 	var choices := {
-		"part": def["parts"].filter(func(p): return p["type"] in ["bumper", "sling", "target", "rollover", "hole", "layer_hole", "ramp"]).map(named),
+		"part": def["parts"].filter(func(p): return p["type"] in ["bumper", "sling", "target", "one_way", "rollover", "hole", "layer_hole", "ramp"]).map(named),
 		"lamp": def["parts"].filter(func(p): return PinballParts.has_lamp(p["type"])).map(named),
 		"group": def["groups"].map(named),
 	}

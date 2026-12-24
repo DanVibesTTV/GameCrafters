@@ -71,6 +71,9 @@ const TYPES := {
 		"settings": {"angle": {"type": "int", "min": 0, "max": 359, "default": 90, "step": 5, "label": "Angle"},
 			"length": {"type": "int", "min": 10, "max": 40, "default": 20, "label": "Length"},
 			"drop": {"type": "bool", "default": false, "label": "Drops when hit"}, "color": "orange"}},
+	"one_way": {"label": "One-way wall", "tip": "Balls pass it the way the arrow points, and bounce off the other side.",
+		"settings": {"angle": {"type": "int", "min": 0, "max": 359, "default": 270, "step": 5, "label": "Lets through to"},
+			"length": {"type": "int", "min": 20, "max": 200, "default": 50, "step": 5, "label": "Length"}, "color": "pink"}},
 	"rollover": {"label": "Rollover", "tip": "Lights up when the ball rolls over it.", "lamp": true, "settings": {"color": "green"}},
 	"hole": {"label": "Hole", "tip": "Catches the ball, holds it, and throws it out again: one way, at random, or turned by a variable that your rules change.",
 		"settings": {"angle": {"type": "int", "min": 0, "max": 359, "default": 90, "step": 5, "label": "Throws to"},
@@ -278,7 +281,7 @@ static func turn_grip(part: Dictionary) -> Vector2:
 			return position(part) + sling_out(part) * (20.0 + 14.0 * float(part["size"]) / 100.0)
 		"target":
 			return position(part) + Vector2.from_angle(deg_to_rad(part["angle"])) * (float(part["length"]) / 2.0 + 14.0)
-		"hole":
+		"hole", "one_way":
 			return position(part) + Vector2.from_angle(deg_to_rad(part["angle"])) * 32.0
 		"light":
 			if part["shape"] == "arrow":
@@ -291,7 +294,7 @@ static func turn_grip(part: Dictionary) -> Vector2:
 
 
 static func _has_own_angle(part: Dictionary) -> bool:
-	return part["type"] in ["flipper", "sling", "target", "hole", "picture"] or part["type"] == "light" and part["shape"] == "arrow"
+	return part["type"] in ["flipper", "sling", "target", "one_way", "hole", "picture"] or part["type"] == "light" and part["shape"] == "arrow"
 
 
 ## The angle that [method turn] changes.
@@ -316,6 +319,12 @@ static func image_angle(part: Dictionary, angle: float) -> float:
 	return float(part.get("sprite_angle", 0)) + angle - float(part.get("angle", 0))
 
 
+## A one-way wall from end to end, across the way it lets balls through.
+static func one_way_line(part: Dictionary) -> PackedVector2Array:
+	var along := Vector2.from_angle(deg_to_rad(part["angle"])).orthogonal() * float(part["length"]) / 2.0
+	return PackedVector2Array([position(part) - along, position(part) + along])
+
+
 static func target_outline(part: Dictionary) -> PackedVector2Array:
 	var along := Vector2.from_angle(deg_to_rad(part["angle"])) * float(part["length"]) / 2.0
 	var across := along.normalized().orthogonal() * TARGET_THICK / 2.0
@@ -328,6 +337,8 @@ static func distance(part: Dictionary, at: Vector2) -> float:
 	match part["type"]:
 		"wall":
 			return maxf(0.0, to_line(wall_line(part), at) - WALL / 2.0)
+		"one_way":
+			return maxf(0.0, to_line(one_way_line(part), at) - WALL / 2.0)
 		"floor":
 			return _to_outline(floor_outline(part), at)
 		"ramp":
@@ -357,6 +368,7 @@ static func bounds(part: Dictionary) -> Rect2:
 	match part["type"]:
 		"wall", "ramp": points = wall_line(part)
 		"floor": points = floor_outline(part)
+		"one_way": points = one_way_line(part)
 		"sling": points = sling_points(part)
 		"target": points = target_outline(part)
 		"flipper":
@@ -367,7 +379,7 @@ static func bounds(part: Dictionary) -> Rect2:
 	for p in points:
 		box = box.expand(p)
 	match part["type"]:
-		"wall": return box.grow(WALL / 2.0)
+		"wall", "one_way": return box.grow(WALL / 2.0)
 		"ramp": return box.grow(float(part["width"]) / 2.0 + WALL)
 	return box
 

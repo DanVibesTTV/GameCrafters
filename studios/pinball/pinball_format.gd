@@ -6,7 +6,7 @@ extends RefCounted
 ##    1  the first version
 ##    2  "table.shell" and "table.plunger", and the part "ramp"
 ##    3  flippers can be turned, slings turned and sized, and holes have "aim"
-##    4  parts have a "layer", ramps "from" and "to", the parts "floor" and "layer_hole",
+##    4  parts have a "layer", ramps "from" and "to", the parts "floor", "layer_hole" and "one_way",
 ##       lamps "start" and can blink, pictures can be turned, and the light blocks have a state
 ##
 ## Definition:
