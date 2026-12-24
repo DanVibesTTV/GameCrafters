@@ -8,6 +8,7 @@ extends SceneTree
 const TEASERS := {
 	"res://teasers/comet_crown/comet_crown_design.gd": "res://teasers/comet_crown/comet_crown",
 	"res://teasers/static_hive/static_hive_design.gd": "res://teasers/static_hive/static_hive",
+	"res://teasers/storm_relay/storm_relay_design.gd": "res://teasers/storm_relay/storm_relay",
 	"res://showcase/rule_showcase_design.gd": "res://showcase/rule_showcase",
 }
 
@@ -19,7 +20,8 @@ func _initialize() -> void:
 		if not only.is_empty() and not TEASERS[script_path].get_file() in only:
 			continue
 		var doc: Dictionary = load(script_path).build()
-		var result := ArcadeFormat.prepare(doc)
+		var pinball := GamePackage.genre_of(doc) == PinballFormat.GENRE
+		var result := PinballFormat.prepare(doc) if pinball else ArcadeFormat.prepare(doc)
 		if not result.ok():
 			printerr("%s is not valid:\n  %s" % [script_path, "\n  ".join(result.errors)])
 			failed = true
@@ -32,6 +34,10 @@ func _initialize() -> void:
 			printerr("Could not write %s (%d, %d)" % [base, err, err2])
 			failed = true
 		else:
-			print("Wrote %s.%s and .%s (%d enemies, %d waves, %d rules)" % [base, GamePackage.EXTENSION, SongFormat.EXTENSION,
-				doc["definition"]["enemies"].size(), doc["definition"]["waves"].size(), doc["definition"]["rules"].size()])
+			var def: Dictionary = doc["definition"]
+			var size := "%d parts" % def["parts"].size() if pinball else "%d enemies, %d waves" % [def["enemies"].size(), def["waves"].size()]
+			print("Wrote %s.%s and .%s (%s, %d rules)" % [base, GamePackage.EXTENSION, SongFormat.EXTENSION, size, def["rules"].size()])
+			if pinball:
+				for hint in PinballFormat.hints(def):
+					print("  Hint: ", hint)
 	quit(1 if failed else 0)

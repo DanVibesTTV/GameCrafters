@@ -214,7 +214,7 @@ The sim stays silent and deterministic: it only sends events (`enemy_fired` and 
 
 ## Teasers
 
-A teaser is a design file plus a scene that sets `app/teaser/teaser_player.gd`'s `design_path`. Each teaser has an export preset with its own feature tag (for Comet Crown, `teaser_comet_crown`), which picks the main scene (`run/main_scene.<tag>`), the page title (`config/name.<tag>`) and turns off canvas stretching so the player can scale by whole numbers. The preset's `include_filter` adds the `.gwgame` to the pack, because the exporter only packs Godot resources by default.
+The player picks the runtime by the design's genre, so a pinball table works the same way (`Storm Relay`). Pinball gets its own layout, sharp scaling and touch controls there. A teaser is a design file plus a scene that sets `app/teaser/teaser_player.gd`'s `design_path`. Each teaser has an export preset with its own feature tag (for Comet Crown, `teaser_comet_crown`), which picks the main scene (`run/main_scene.<tag>`), the page title (`config/name.<tag>`) and turns off canvas stretching so the player can scale by whole numbers. The preset's `include_filter` adds the `.gwgame` to the pack, because the exporter only packs Godot resources by default.
 
 The rule showcase (`showcase/`) hosts the same `ShooterRuntime`, but steps it itself, so it can hold the game still when a rule fires. It shows the rule with the editor's own `RuleRow`.
 

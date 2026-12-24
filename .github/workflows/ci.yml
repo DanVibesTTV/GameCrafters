@@ -87,3 +87,14 @@ jobs:
         with:
           name: static-hive-itch-web
           path: build/static_hive
+
+      - name: Export Storm Relay teaser
+        run: |
+          mkdir -p build/storm_relay
+          godot --headless --path . --export-release "Web (Storm Relay teaser)" build/storm_relay/index.html
+
+      - name: Upload Storm Relay teaser
+        uses: actions/upload-artifact@v4
+        with:
+          name: storm-relay-itch-web
+          path: build/storm_relay

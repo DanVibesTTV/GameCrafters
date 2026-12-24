@@ -1,23 +1,42 @@
 extends Control
-## Standalone player for a teaser game: one Arcade design (.gwgame), played
-## through [ShooterRuntime] the same way the editor's playtest plays it. Adds
-## what a published game needs around it: a title screen, pause, results with
-## a best score kept in user storage, and play again.
+## Standalone player for a teaser game: one Arcade design or pinball table
+## (.gwgame), played through [ShooterRuntime] or [PinballRuntime] the same way
+## the editor's playtest plays it. Adds what a published game needs around it: a
+## title screen, pause, results with a best score kept in user storage, and play
+## again. Pinball also gets touch controls, and a guide beside the table.
 ##
-## The game screen is scaled by whole numbers so the pixels stay crisp.
+## The arcade screen is scaled by whole numbers so the pixels stay crisp. A
+## pinball table is too tall for that, so it fills the height and a shader keeps
+## its pixels sharp.
 
 ## The design this teaser plays. Set it in the teaser's scene.
 @export_file("*.gwgame") var design_path := ""
 ## Line under the title.
 @export var tagline := ""
+## What to do in the game, on the left of a pinball table. Wide windows only.
+@export_multiline var guide := ""
 
 enum Screen { LOADING, TITLE, PLAYING, PAUSED, RESULTS, ERROR }
 
 const BEST_FILE := "user://teaser_best.cfg"
 ## Results ignore input this long, so a held fire key doesn't skip them.
 const RESULTS_LOCK_MS := 1200
+const PINBALL_FONT := preload("res://app/intro/VT323-Regular.ttf")
+## Every pixel keeps its size to within the screen's own, with a soft seam in
+## between, so a table can be scaled by any amount without uneven pixels.
+const SHARP_PIXELS := """
+shader_type canvas_item;
+uniform sampler2D screen : source_color, filter_linear;
+void fragment() {
+	vec2 size = vec2(textureSize(screen, 0));
+	vec2 at = UV * size;
+	vec2 seam = floor(at + 0.5);
+	at = seam + clamp((at - seam) / fwidth(at), -0.5, 0.5);
+	COLOR = vec4(texture(screen, at / size).rgb, 1.0);
+}
+"""
 
-var runtime: ShooterRuntime
+var runtime: GameRuntime
 var screen := Screen.LOADING
 var best := 0
 
@@ -29,6 +48,10 @@ var _big: Label
 var _small: Label
 var _hint: Label
 var _side: Label
+var _guide: Label
+var _pinball := false
+## Fingers on the screen: index -> "left", "right" or "launch".
+var _touches := {}
 var _results_at := 0
 ## Counts games started, so a late results screen never covers a new game.
 var _run := 0
@@ -49,13 +72,14 @@ func _load() -> void:
 	if not errors.is_empty():
 		_fail(errors)
 		return
-	var result := ArcadeFormat.prepare(doc)
+	_pinball = GamePackage.genre_of(doc) == PinballFormat.GENRE
+	var result := PinballFormat.prepare(doc) if _pinball else ArcadeFormat.prepare(doc)
 	if not result.ok():
 		_fail(result.errors)
 		return
 	_game_id = String(result.document["manifest"]["game_id"])
 	_title = String(result.document["manifest"]["title"])
-	runtime = ShooterRuntime.new()
+	runtime = PinballRuntime.new() if _pinball else ShooterRuntime.new()
 	add_child(runtime)
 	runtime.assets = result.document.get("assets", {})
 	errors = runtime.load_game(result.document["definition"], GameSession.new(_game_id, false))
@@ -65,6 +89,8 @@ func _load() -> void:
 	runtime.finished.connect(_on_finished)
 	runtime.lifecycle_changed.connect(_on_lifecycle)
 	_view.texture = runtime.get_screen_texture()
+	if _pinball:
+		_dress_for_pinball()
 	_layout()
 	best = _load_best()
 	_show_title()
@@ -77,6 +103,11 @@ func _fail(errors: PackedStringArray) -> void:
 # --- Screens ---------------------------------------------------------------------
 
 func _show_title() -> void:
+	if _pinball:
+		_overlay.color.a = 0.66
+		_show(Screen.TITLE, _title.to_upper(), "%s\n\nPRESS SPACE OR TAP TO START" % tagline)
+		_hint.text = "Launch: hold and release Space\nFlippers: left and right arrows, or A and D\nNudge: Q, W and E   Pause: P or Esc\nTouch: hold to launch, tap left or right to flip"
+		return
 	_overlay.color.a = 0.9
 	_show(Screen.TITLE, _title.to_upper(), "%s\n\nPRESS SPACE OR ENTER TO START" % tagline)
 	_hint.text = "Move: arrows or WASD   Fire: Space   Pause: P or Esc\nGamepad: D-pad, A, Start"
@@ -87,6 +118,7 @@ func _start() -> void:
 		runtime.restart()
 	runtime.start()
 	_overlay.color.a = 0.72
+	_touches.clear()
 	_run += 1
 	_show(Screen.PLAYING, "", "")
 	_hint.text = ""
@@ -94,7 +126,8 @@ func _start() -> void:
 
 func _on_lifecycle(_from: GameLifecycle.State, to: GameLifecycle.State) -> void:
 	if to == GameLifecycle.State.PAUSED:
-		_show(Screen.PAUSED, "PAUSED", "PRESS P, ESC OR SPACE TO GO ON")
+		_touches.clear()
+		_show(Screen.PAUSED, "PAUSED", "PRESS SPACE OR TAP TO GO ON" if _pinball else "PRESS P, ESC OR SPACE TO GO ON")
 	elif to == GameLifecycle.State.RUNNING and screen == Screen.PAUSED:
 		_show(Screen.PLAYING, "", "")
 
@@ -107,6 +140,8 @@ func _on_finished(results: Dictionary) -> void:
 		_save_best()
 	var head := "STAGE CLEAR" if results.get("outcome") == "win" else "GAME OVER"
 	var lines := "SCORE %d\n%s\n\nPRESS SPACE OR ENTER TO PLAY AGAIN" % [score, "NEW BEST!" if new_best else "BEST %d" % best]
+	if _pinball:
+		lines = "SCORE %s\n%s\n\nPRESS SPACE OR TAP TO PLAY AGAIN" % [PinballView.commas(score), "NEW BEST!" if new_best else "BEST %s" % PinballView.commas(best)]
 	_results_at = Time.get_ticks_msec()
 	var run := _run
 	# Let the last explosion and message play out before the overlay covers them.
@@ -127,11 +162,40 @@ func _show(s: Screen, big: String, small: String) -> void:
 
 
 func _refresh_side() -> void:
-	if _side:
+	if _pinball:
+		_guide.text = guide
+		_side.text = "BEST\n%s\n\n\nThis whole table was\nbuilt in the upcoming\n\nGameCrafters: Pinball\n\nBuild your own: place\nthe parts, set the rules,\ndraw the art, compose\nthe music.\n\nComing soon" % PinballView.commas(best)
+	elif _side:
 		_side.text = "%s\n\nBEST\n%d\n\n\nMade with\nGameCrafters: Arcade\n\nEvery wave, power-up\nand boss phase is\nbuilt from editor blocks." % [_title.to_upper(), best]
 
 
 # --- Input -----------------------------------------------------------------------
+
+## Touch for pinball: the left and the right half are the flipper buttons. While
+## a ball waits on the plunger, a finger anywhere pulls it back, and lifting it
+## launches. A tap on the score display pauses.
+func _input(event: InputEvent) -> void:
+	if not _pinball or screen != Screen.PLAYING or not event is InputEventScreenTouch:
+		return
+	get_viewport().set_input_as_handled()
+	if not event.pressed:
+		_touches.erase(event.index)
+		return
+	var zoom := _view.size.y / PinballRuntime.SCREEN.y
+	if event.position.y < _view.position.y + PinballRuntime.DISPLAY_HEIGHT * zoom:
+		runtime.pause()
+	elif (runtime as PinballRuntime).sim.ball_ready():
+		_touches[event.index] = "launch"
+	else:
+		_touches[event.index] = "left" if event.position.x < size.x / 2.0 else "right"
+
+
+func _pinball_controls() -> Dictionary:
+	var controls := PinballRuntime.read_controls()
+	for control: String in _touches.values():
+		controls[control] = true
+	return controls
+
 
 func _unhandled_input(event: InputEvent) -> void:
 	var go: bool = event.is_action_pressed("arcade_fire") or event.is_action_pressed("ui_accept") \
@@ -177,6 +241,8 @@ func _save_best() -> void:
 # --- Layout ----------------------------------------------------------------------
 
 func _build_ui() -> void:
+	# Or clicks and taps would end here, and never reach _unhandled_input.
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	var bg := ColorRect.new()
 	bg.color = Color("05060f")
@@ -226,9 +292,50 @@ func _label(font_size: int, color: Color) -> Label:
 	return l
 
 
+## The pinball look: the font of the score display, sharp pixels at any size, and
+## the guide on the left.
+func _dress_for_pinball() -> void:
+	(runtime as PinballRuntime).controls_provider = _pinball_controls
+	var sharp := ShaderMaterial.new()
+	sharp.shader = Shader.new()
+	sharp.shader.code = SHARP_PIXELS
+	sharp.set_shader_parameter("screen", _view.texture)
+	_view.material = sharp
+	_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_guide = _label(18, Color("bce8ff"))
+	_guide.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_guide.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	add_child(_guide)
+	for label in [_big, _small, _hint, _side, _guide]:
+		label.add_theme_font_override("font", PINBALL_FONT)
+
+
+## A table as tall as the window, with text on both sides if there is room.
+func _layout_pinball() -> void:
+	var field := Vector2(PinballRuntime.SCREEN)
+	var zoom := minf(size.x / field.x, size.y / field.y)
+	_view.size = (field * zoom).floor()
+	_view.position = ((size - _view.size) / 2.0).floor()
+	var room := _view.position.x
+	var font_size := clampi(int(minf(room / 11.5, size.y / 30.0)), 16, 40)
+	for label: Label in [_guide, _side]:
+		label.visible = room >= 180.0
+		label.size = Vector2(maxf(0.0, room - 40.0), size.y)
+		label.add_theme_font_size_override("font_size", font_size)
+	_guide.position = Vector2(20, 0)
+	_side.position = Vector2(room + _view.size.x + 24.0, 0)
+	_big.add_theme_font_size_override("font_size", int(zoom * 56))
+	_small.add_theme_font_size_override("font_size", int(zoom * 20))
+	_hint.add_theme_font_size_override("font_size", int(zoom * 15))
+	_hint.offset_top = -zoom * 86.0
+
+
 ## Biggest whole-number scale that fits, centred. A side panel shows in wide windows.
 func _layout() -> void:
-	var field := runtime.frame.screen_size() if runtime else ScrollFrame.FIELD
+	if _guide:
+		_layout_pinball()
+		return
+	var field := (runtime as ShooterRuntime).frame.screen_size() if runtime is ShooterRuntime else ScrollFrame.FIELD
 	var scale := maxf(1.0, floorf(minf(size.x / field.x, size.y / field.y)))
 	if size.x < field.x or size.y < field.y:
 		scale = minf(size.x / field.x, size.y / field.y)

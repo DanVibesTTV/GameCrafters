@@ -1,6 +1,6 @@
 extends SceneTree
 ## Plays a pinball table by itself, many games at once, and prints how it went:
-##   godot --headless --fixed-fps 60 --path . --script res://tools/pinball_bot.gd -- [games=8] [seconds=120] [classic, decks or a file.gwgame]
+##   godot --headless --fixed-fps 60 --path . --script res://tools/pinball_bot.gd -- [games=8] [seconds=120] [first=1] [classic, decks or a file.gwgame]
 ## "--fixed-fps 60" makes it run as fast as it can. The bot flips when a ball is
 ## over a flipper, a bit late or not at all now and then, like a casual player.
 
@@ -9,14 +9,20 @@ var _counts := {}
 
 
 func _initialize() -> void:
+	# The scene tree is live from the first frame on.
+	await process_frame
 	var games := 8
 	var seconds := 120
+	# The first game's random seed, to split many games over several processes.
+	var first := 1
 	var doc := StarterTable.new_document("classic")
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("games="):
 			games = a.trim_prefix("games=").to_int()
 		elif a.begins_with("seconds="):
 			seconds = a.trim_prefix("seconds=").to_int()
+		elif a.begins_with("first="):
+			first = a.trim_prefix("first=").to_int()
 		elif StarterTable.KINDS.has(a):
 			doc = StarterTable.new_document(a)
 		else:
@@ -33,9 +39,9 @@ func _initialize() -> void:
 		var runtime := PinballRuntime.new()
 		root.add_child(runtime)
 		var own := def.duplicate(true)
-		own["seed"] = i + 1
+		own["seed"] = first + i
 		print(" ".join(runtime.load_game(own, GameSession.new("bot", true))))
-		runtime.controls_provider = play.bind(runtime, i)
+		runtime.controls_provider = play.bind(runtime, first + i - 1)
 		runtime.game_event.connect(count.bind(runtime))
 		runtime.start()
 		_runtimes.append(runtime)
