@@ -260,7 +260,7 @@ func _draw() -> void:
 	var top := field_origin()
 	var high := BrawlerFormat.SCREEN.y * s
 	var shown := minf(size.x, (level_length() - view_bottom) * s)
-	StageArt.draw(self, definition["segments"], view_bottom, Rect2(0, top, shown, high), s)
+	StageArt.draw(self, definition["segments"], view_bottom, Rect2(0, top, shown, high), s, art)
 	# The floor everyone walks on.
 	for y in [BrawlerFormat.FLOOR_TOP, BrawlerFormat.FLOOR_BOTTOM]:
 		draw_dashed_line(Vector2(0, top + y * s), Vector2(shown, top + y * s), Color(1, 1, 1, 0.25), 1.0, 6.0)
@@ -274,9 +274,18 @@ func _draw() -> void:
 		_draw_prop(i)
 	var start := stage_to_screen(Vector2(definition["player"]["x"], definition["player"]["y"]))
 	art.draw_fighter(self, "", "idle", 0, start, 1.0, Color.WHITE, s)
+	StageArt.draw_front(self, definition["segments"], view_bottom, Rect2(0, top, shown, high), s, art, _placed())
 	_label(start + Vector2(-40, 12), "PLAYER", Color("5fd3f3"), 80)
 	draw_rect(Rect2(0, top, shown, high), Color(1, 1, 1, 0.25), false, 1.0)
 	_draw_minimap()
+
+
+## Where the player, crates and barrels stand. The foreground fades there.
+func _placed() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	for p in [definition["player"]] + definition["props"]:
+		out.append(Rect2(p["x"] - view_bottom - 12, p["y"] - 40, 24, 40))
+	return out
 
 
 func _label(at: Vector2, text: String, color: Color, width := -1.0, font_size := 11) -> void:

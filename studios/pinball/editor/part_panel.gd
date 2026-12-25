@@ -225,7 +225,7 @@ func _new_group() -> void:
 
 
 func _sprite_row() -> void:
-	_sprites = SpriteLibrary.list_saved()
+	_sprites = SpriteLibrary.list_saved().filter(func(s): return not SpriteFormat.is_stage(s))
 	var own: Dictionary = document.get("assets", {}).get("sprites", {})
 	for id in own:
 		if not _sprites.any(func(s): return s["sprite_id"] == id) and SpriteFormat.prepare(own[id]).ok():

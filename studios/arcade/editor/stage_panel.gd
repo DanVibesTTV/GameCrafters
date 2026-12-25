@@ -8,8 +8,13 @@ extends ArenaWavesPanel
 signal segment_opened(index: int)
 ## Segments were added, removed or moved.
 signal segments_changed
+## A segment gets a stage from PixelStudio as its look, or with {} a built-in one.
+signal stage_picked(segment: Dictionary, stage: Dictionary)
 
 const ON_CUE := "Only with \"Send wave\""
+
+## Stages from PixelStudio that a segment can show.
+var stages: Array = []
 
 ## Ids of the segments that are unfolded.
 var _open_segments := {}
@@ -173,11 +178,24 @@ func _segment_box(index: int) -> Control:
 	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for look in looks:
 		pick.add_item(BrawlerBlocks.LOOKS[look])
+	pick.fit_to_longest_item = false
+	pick.clip_text = true
 	pick.select(looks.find(segment["look"]))
-	pick.tooltip_text = "Segments with the same look in a row join into one longer street. Into another look, the player walks off the screen and comes in from the left."
+	pick.add_separator("My stages")
+	if stages.is_empty():
+		pick.add_item("Draw one in PixelStudio")
+		pick.set_item_disabled(pick.item_count - 1, true)
+	for s in stages:
+		pick.add_item(s["title"])
+		if s["sprite_id"] == segment.get("picture", ""):
+			pick.select(pick.item_count - 1)
+	pick.tooltip_text = "Segments with the same look in a row join into one longer street. Into another look, the player walks off the screen and comes in from the left.\nFor a look of your own, draw a stage in PixelStudio."
 	pick.item_selected.connect(func(i):
-		segment["look"] = looks[i]
-		_edited())
+		if i < looks.size():
+			segment["look"] = looks[i]
+			stage_picked.emit.call_deferred(segment, {})
+		else:
+			stage_picked.emit.call_deferred(segment, stages[i - looks.size() - 1]))
 	grid.add_child(pick)
 	_label(grid, "Length")
 	grid.add_child(_spin(BrawlerFormat.SCREEN.x, BrawlerFormat.MAX_LENGTH, 20, segment["length"], "In pixels. One screen is 320. You can also drag the yellow line on the map.", func(v):

@@ -142,7 +142,7 @@ func _draw() -> void:
 	# Never a look past the end of this part of the stage.
 	var part := s.part_range()
 	frame.camera = clampf(floorf(s.distance) + shake, part.x, maxf(part.x, part.y - screen.x))
-	StageArt.draw(self, s.definition["segments"], frame.camera, Rect2(Vector2.ZERO, screen))
+	StageArt.draw(self, s.definition["segments"], frame.camera, Rect2(Vector2.ZERO, screen), 1.0, art)
 	for m in _marks:
 		if m["kind"] == "ring":
 			_draw_ring(m)
@@ -152,6 +152,7 @@ func _draw() -> void:
 			_draw_flash(m)
 	for p in _particles:
 		draw_rect(Rect2(p["pos"].floor(), Vector2(2, 2) if p.get("falls", false) else Vector2.ONE), p["color"])
+	StageArt.draw_front(self, s.definition["segments"], frame.camera, Rect2(Vector2.ZERO, screen), 1.0, art, _bodies(s))
 	for f in _floaters:
 		_text(f["pos"] - Vector2(20, 0), f["text"], f.get("color", Color("ffd166")), HORIZONTAL_ALIGNMENT_CENTER, 40)
 	var dark := _darkness(s)
@@ -196,6 +197,21 @@ func _draw_everyone(s: BrawlerSim) -> void:
 	all.sort_custom(func(a, b): return a[0] < b[0])
 	for one in all:
 		one[1].call()
+
+
+## Where fighters are on the screen. The stage's foreground fades there.
+func _bodies(s: BrawlerSim) -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	if s.player_lives > 0:
+		out.append(_body_at(s.player_pos, s.player_z, 10.0))
+	for e in s.enemies:
+		if _visible(e["pos"]):
+			out.append(_body_at(e["pos"], e["z"], maxf(10.0, s.enemy_types[e["type"]]["radius"])))
+	return out
+
+
+func _body_at(pos: Vector2, z: float, half: float) -> Rect2:
+	return Rect2(frame.to_screen(pos) - Vector2(half, 46 + z), Vector2(half * 2, 46))
 
 
 func _visible(pos: Vector2) -> bool:

@@ -11,16 +11,20 @@ extends Control
 ## A sprite can also have states, shown as "frame types": extra frames for moving
 ## and turning, or for the moves of a fighter. They are optional, and what is not
 ## drawn shows the idle frames.
+##
+## A stage is a big picture for the background of a beat 'em up. Its frame types
+## are layers, which are shown together.
 
 const STUDIO_NAME := "PixelStudio"
 const MAX_UNDO := 100
 const TOOLS := [
 	["pencil", "Pencil (B)", "Draw pixels. Right click erases."],
 	["eraser", "Eraser (E)", "Make pixels see-through"],
+	["box", "Box (R)", "Drag a filled rectangle. Right button erases one."],
 	["fill", "Fill (G)", "Fill an area of one color. Right click clears it."],
 	["pick", "Color picker (I)", "Take a color from the drawing"],
 ]
-const TOOL_KEYS := {KEY_B: "pencil", KEY_E: "eraser", KEY_G: "fill", KEY_I: "pick"}
+const TOOL_KEYS := {KEY_B: "pencil", KEY_E: "eraser", KEY_R: "box", KEY_G: "fill", KEY_I: "pick"}
 const STATE_TIPS := {
 	"idle": "What the sprite shows when it stands still, and whenever another type is missing",
 	"forward": "Optional: moving forward. Ships fly up, or to the right in a side-scroller. Enemies there come towards the ship.",
@@ -41,6 +45,13 @@ const STATE_TIPS := {
 	"rise": "Getting back up",
 	"win": "The player's pose after winning the game",
 }
+const STAGE_TIPS := {
+	"sky": "Far away: the sky, and a skyline or the sea. It passes slowly. Optional.",
+	"wall": "The houses or walls right behind the fighters. Leave gaps where the background should show. Optional.",
+	"idle": "The floor everyone walks on, below the upper line. Fighters stay between the lines. Every stage has it.",
+	"front": "In front of the fighters: lamps, railings, plants. It fades where someone is behind it. Optional.",
+}
+const BRUSHES := [1, 2, 4, 8, 16]
 const FIGHTER_IDLE_TIP := "Standing still. The game shows this for every frame type you leave out, and leans it into the moves."
 const SIZES := [8, 16, 24, 32, 48, 64]
 const MAX_SWATCHES := 32
@@ -74,6 +85,7 @@ var _height_pick: OptionButton
 var _frames_box: HBoxContainer
 var _add_frame_button: Button
 var _states_box: HFlowContainer
+var _states_label: Label
 var _state_tip: Label
 var _use_pick: OptionButton
 var _new_menu: PopupMenu
@@ -92,6 +104,16 @@ var _open_list: ItemList
 var _help: PixelHelp
 var _confirm: ConfirmationDialog
 var _file_dialog: FileDialog
+var _zoom_label: Label
+## Shown for animated sprites only, and for stages only.
+var _sprite_only: Array[Control] = []
+var _stage_only: Array[Control] = []
+var _other_layers: CheckBox
+var _repeats: CheckBox
+## The last picture data of each frame, so undo steps share what did not change.
+var _last_data := {}
+## Pictures already turned into text: [state, frame] -> [data, text].
+var _texts := {}
 var _undo: Array = []
 var _redo: Array = []
 var _before_stroke: Dictionary
@@ -126,6 +148,18 @@ func _new_from_template() -> void:
 	_open_sprite(FighterTemplate.build(), "The built-in fighter, with every frame type. Repaint it, or remove what you don't need.")
 
 
+func _new_stage() -> void:
+	_open_sprite(StageTemplate.empty(), "New stage. Draw the street first, then add the other layers.")
+
+
+func _new_stage_from(look: String) -> void:
+	_open_sprite(StageTemplate.build(look), "The built-in look \"%s\" in layers. Repaint what you like." % BrawlerBlocks.LOOKS[look])
+
+
+func is_stage() -> bool:
+	return sprite["use"] == SpriteFormat.STAGE
+
+
 func _open_sprite(p_sprite: Dictionary, status: String) -> void:
 	sprite = p_sprite.duplicate(true)
 	states = {SpriteFormat.IDLE: SpriteFormat.images(sprite)}
@@ -137,6 +171,9 @@ func _open_sprite(p_sprite: Dictionary, status: String) -> void:
 	frame = 0
 	_undo.clear()
 	_redo.clear()
+	_last_data.clear()
+	_texts.clear()
+	_canvas.fit()
 	_title_edit.text = sprite["title"]
 	_tags_edit.text = ", ".join(PackedStringArray(sprite.get("tags", [])))
 	_load_into_ui()
@@ -150,12 +187,26 @@ func _open_sprite(p_sprite: Dictionary, status: String) -> void:
 ## The whole sprite as it is saved.
 func to_document() -> Dictionary:
 	var doc := sprite.duplicate(true)
-	SpriteFormat.set_images(doc, states[SpriteFormat.IDLE])
+	doc["frames"] = _to_text(doc, SpriteFormat.IDLE)
 	doc["states"] = {}
 	for s: String in SpriteFormat.STATES:
 		if states.has(s):
-			SpriteFormat.set_state_images(doc, s, states[s])
+			doc["states"][s] = _to_text(doc, s)
 	return doc
+
+
+## The frames of a state as they are saved. Only what changed is packed again:
+## this runs after every stroke, and a stage has big pictures.
+func _to_text(doc: Dictionary, of: String) -> Array:
+	var out := []
+	for i in states[of].size():
+		var data: PackedByteArray = states[of][i].get_data()
+		var known: Array = _texts.get([of, i], [])
+		if known.is_empty() or known[0] != data:
+			known = [data, SpriteFormat.frame_text(doc, states[of][i])]
+			_texts[[of, i]] = known
+		out.append(known[1])
+	return out
 
 
 func _load_into_ui() -> void:
@@ -163,7 +214,17 @@ func _load_into_ui() -> void:
 	_palette_pick.select(maxi(0, _palette_pick.get_item_index(SpritePalettes.PALETTES.keys().find(sprite["palette"]) + 1)))
 	_select_size(_width_pick, int(sprite["width"]))
 	_select_size(_height_pick, int(sprite["height"]))
+	_height_pick.disabled = is_stage()
 	_use_pick.select(SpriteFormat.USES.keys().find(sprite["use"]))
+	# A stage is much bigger than the others, so neither turns into the other.
+	_use_pick.disabled = is_stage()
+	_use_pick.set_item_disabled(SpriteFormat.USES.keys().find(SpriteFormat.STAGE), not is_stage())
+	for c in _sprite_only:
+		c.visible = not is_stage()
+	for c in _stage_only:
+		c.visible = is_stage()
+	_canvas.repeats = is_stage() and _repeats.button_pressed
+	_canvas.guides = {StageArt.WALL: "Wall meets street", BrawlerFormat.FLOOR_BOTTOM: "Fighters stay above"} if is_stage() else {}
 	_refresh_frames()
 
 
@@ -185,7 +246,9 @@ func _changed() -> void:
 
 func _validate() -> PackedStringArray:
 	var errors := SpriteFormat.validate(to_document())
-	_problems.text = "\n".join(errors) if not errors.is_empty() else "No problems. Saved sprites can be used in the Arcade editor under My sprites."
+	_problems.text = "\n".join(errors) if not errors.is_empty() \
+		else "No problems. Save it, then pick it as the look of a segment in a Beat 'em up." if is_stage() \
+		else "No problems. Saved sprites can be used in the Arcade editor under My sprites."
 	_problems.add_theme_color_override("font_color", Color("7ae582") if errors.is_empty() else Color("ff7b7b"))
 	return errors
 
@@ -206,13 +269,20 @@ func _set_status(text: String) -> void:
 
 func _state() -> Dictionary:
 	return {"use": sprite["use"], "width": sprite["width"], "height": sprite["height"], "fps": sprite["fps"], "palette": sprite["palette"],
-		"frame": frame, "state": state, "states": _map_states(func(img): return img.get_data())}
+		"frame": frame, "state": state, "states": _shared_data()}
 
 
-func _map_states(change: Callable) -> Dictionary:
+## The pixels of all frames. Those that are as before share their memory.
+func _shared_data() -> Dictionary:
 	var out := {}
 	for s in states:
-		out[s] = states[s].map(change)
+		out[s] = []
+		for i in states[s].size():
+			var data: PackedByteArray = states[s][i].get_data()
+			if _last_data.get([s, i]) == data:
+				data = _last_data[[s, i]]
+			_last_data[[s, i]] = data
+			out[s].append(data)
 	return out
 
 
@@ -298,14 +368,17 @@ func _on_palette_selected(i: int) -> void:
 ## Colors in the drawing, in the order they appear.
 func _used_colors() -> Array[Color]:
 	var seen := {}
-	for img in _all_frames():
-		for y in img.get_height():
-			for x in img.get_width():
-				var c := img.get_pixel(x, y)
-				if c.a > 0.0:
-					seen[c.to_rgba32()] = c
+	# Of a stage, the colors of the layer come first: there are only so many swatches.
+	for img in frames + _all_frames() if is_stage() else _all_frames():
+		var last := 0
+		for v in img.get_data().to_int32_array():
+			if v != last:
+				seen[v] = true
+				last = v
 	var out: Array[Color] = []
-	out.assign(seen.values())
+	for v: int in seen:
+		if (v >> 24) & 255 > 0:
+			out.append(Color8(v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >> 24) & 255))
 	return out
 
 
@@ -361,6 +434,9 @@ func _fit_to_palette() -> void:
 # --- Size and frames -------------------------------------------------------------------
 
 func _select_size(pick: OptionButton, value: int) -> void:
+	pick.clear()
+	for s in SpriteFormat.STAGE_WIDTHS if is_stage() else SIZES:
+		pick.add_item(str(s), s)
 	# A sprite from elsewhere can have a size that is not in the list.
 	if pick.get_item_index(value) < 0:
 		pick.add_item(str(value), value)
@@ -381,14 +457,18 @@ func resize_canvas(width: int, height: int) -> void:
 		for i in states[s].size():
 			var old: Image = states[s][i]
 			var img := SpriteFormat.new_image(width, height)
-			var shift := (Vector2i(width, height) - old.get_size()) / 2
-			img.blit_rect(old, Rect2i(Vector2i.ZERO, old.get_size()), shift)
+			if is_stage():  # it repeats, so a wider one goes on with the same picture
+				for x in range(0, width, old.get_width()):
+					img.blit_rect(old, Rect2i(Vector2i.ZERO, old.get_size()), Vector2i(x, 0))
+			else:
+				img.blit_rect(old, Rect2i(Vector2i.ZERO, old.get_size()), (Vector2i(width, height) - old.get_size()) / 2)
 			states[s][i] = img
 	sprite["width"] = width
 	sprite["height"] = height
+	_canvas.fit()
 	_load_into_ui()
 	_changed()
-	var cut := art.has_area() and SpriteFormat.art_rect(_all_frames()).size != art.size
+	var cut := art.has_area() and (SpriteFormat.art_rect(_all_frames()).size.x < art.size.x or SpriteFormat.art_rect(_all_frames()).size.y < art.size.y)
 	_set_status("Canvas is now %d x %d.%s" % [width, height, " Part of the drawing was cut off; Ctrl+Z brings it back." if cut else ""])
 
 
@@ -453,10 +533,10 @@ func _show_state(id: String) -> void:
 		_snapshot()
 		var copy: Array[Image] = []
 		for img in frames:
-			copy.append(img.duplicate())
+			copy.append(SpriteFormat.new_image(img.get_width(), img.get_height()) if is_stage() else img.duplicate())
 		states[id] = copy
 		_changed()
-		_set_status("\"%s\" starts as a copy. Change it. Games show it by themselves when the %s." % [SpriteFormat.STATES[id],
+		_set_status("A new layer: %s. Draw something on it, or remove it again." % SpriteFormat.STATES[id] if is_stage() else "\"%s\" starts as a copy. Change it. Games show it by themselves when the %s." % [SpriteFormat.STATES[id],
 			"fighter does that" if sprite["use"] == SpriteFormat.FIGHTER else "sprite moves that way"])
 	state = id
 	frame = 0
@@ -480,8 +560,8 @@ func _refresh_states() -> void:
 		c.queue_free()
 	var offered: Array = SpriteFormat.STATES_OF[sprite["use"]]
 	# Frames drawn for another use stay in reach.
-	for id: String in [SpriteFormat.IDLE] + offered + SpriteFormat.STATES.keys().filter(func(s): return states.has(s) and not s in offered):
-		var label: String = SpriteFormat.STATES.get(id, "Idle")
+	for id: String in SpriteFormat.STAGE_LAYERS if is_stage() else [SpriteFormat.IDLE] + offered + SpriteFormat.STATES.keys().filter(func(s): return states.has(s) and not s in offered):
+		var label := _name_of(id)
 		var b := _button(label if states.has(id) else "+ " + label, func(): _show_state.call_deferred(id), _tip_of(id))
 		b.toggle_mode = true
 		b.button_pressed = id == state
@@ -489,25 +569,33 @@ func _refresh_states() -> void:
 			b.add_theme_color_override("font_color", StudioTheme.MUTED)
 		_states_box.add_child(b)
 	_remove_state_button.disabled = state == SpriteFormat.IDLE
-	_state_tip.text = "%s: %s" % [SpriteFormat.STATES.get(state, "Idle"), _tip_of(state)]
+	_state_tip.text = "%s: %s" % [_name_of(state), _tip_of(state)]
+	_states_label.text = "Layers" if is_stage() else "Frame types"
+
+
+func _name_of(id: String) -> String:
+	return SpriteFormat.STATES.get(id, "Street" if is_stage() else "Idle")
 
 
 func _tip_of(id: String) -> String:
+	if is_stage():
+		return STAGE_TIPS[id]
 	return FIGHTER_IDLE_TIP if id == SpriteFormat.IDLE and sprite["use"] == SpriteFormat.FIGHTER else STATE_TIPS[id]
 
 
 ## Rebuilds everything that shows the pictures: canvas, strips, preview, swatches.
 func _refresh_frames() -> void:
+	_canvas.layers = _layers_around()
 	_canvas.show_frame(frames[frame], frames[frame - 1] if _onion.button_pressed and frames.size() > 1 else null)
 	_refresh_states()
 	_preview_textures.clear()
-	for img in frames:
+	for img in [_whole_stage()] if is_stage() else frames:
 		_preview_textures.append(ImageTexture.create_from_image(img))
 	for c in _frames_box.get_children():
 		_frames_box.remove_child(c)
 		c.queue_free()
 	var group := ButtonGroup.new()
-	for i in frames.size():
+	for i in 0 if is_stage() else frames.size():
 		var b := Button.new()
 		b.icon = SpriteSet.icon(frames[i], 64)
 		b.text = str(i + 1)
@@ -520,10 +608,30 @@ func _refresh_frames() -> void:
 		_frames_box.add_child(b)
 	_add_frame_button.disabled = frames.size() >= SpriteFormat.MAX_FRAMES
 	_delete_frame_button.disabled = frames.size() <= 1
-	_preview_small.custom_minimum_size = frames[0].get_size()
+	_preview_small.custom_minimum_size = Vector2.ZERO if is_stage() else Vector2(frames[0].get_size())
 	_native_label.text = "1×  %d × %d" % [frames[0].get_width(), frames[0].get_height()]
 	_refresh_swatches()
 	_update_preview()
+
+
+## The other layers of a stage, for the canvas. Those in front are faint, so
+## they do not hide what is being drawn.
+func _layers_around() -> Array:
+	var out := []
+	if is_stage() and _other_layers.button_pressed:
+		var here := SpriteFormat.STAGE_LAYERS.find(state)
+		for i in SpriteFormat.STAGE_LAYERS.size():
+			var s: String = SpriteFormat.STAGE_LAYERS[i]
+			if i != here and states.has(s):
+				out.append([states[s][0], 0.3 if i > here else 0.6, i > here])
+	return out
+
+
+func _whole_stage() -> Image:
+	var layers := {}
+	for s in states:
+		layers[s] = states[s][0]
+	return SpriteFormat.stack(layers)
 
 
 func _process(delta: float) -> void:
@@ -554,7 +662,7 @@ func _save() -> void:
 	sprite["version"] = doc["version"]
 	dirty = false
 	_refresh_title()
-	_set_status("Saved \"%s\". Use it in Arcade under My sprites." % sprite["title"])
+	_set_status("Saved \"%s\". %s" % [sprite["title"], "In Arcade, pick it as the look of a segment in a Beat 'em up." if is_stage() else "Use it in Arcade under My sprites."])
 
 
 ## Goes on with a copy, so the saved sprite stays as it is.
@@ -570,7 +678,7 @@ func _make_copy() -> void:
 func _show_open_dialog() -> void:
 	_open_list.clear()
 	for s in SpriteLibrary.list_saved():
-		_open_list.add_item("%s   (%d x %d)" % [s["title"], s["width"], s["height"]], SpriteSet.icon(SpriteFormat.images(s)[0], 32))
+		_open_list.add_item("%s   (%d x %d)" % [s["title"], s["width"], s["height"]], SpriteSet.icon(SpriteFormat.cover(s), 32))
 		_open_list.set_item_metadata(_open_list.item_count - 1, s)
 	if _open_list.item_count == 0:
 		_open_list.add_item("No saved sprites yet.")
@@ -703,6 +811,7 @@ func _build_ui() -> void:
 	var middle := VBoxContainer.new()
 	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	middle.add_child(_canvas)
+	_canvas.add_child(_build_zoom_buttons())
 	middle.add_child(_build_state_strip())
 	middle.add_child(_build_frame_strip())
 	body.add_child(middle)
@@ -721,13 +830,19 @@ func _build_top_bar() -> Control:
 	row.add_child(_button("Redo", func(): _undo_step(_redo, _undo, "redo"), "Redo (Ctrl+Y)"))
 	row.add_child(VSeparator.new())
 	_new_menu = PopupMenu.new()
-	var new_button := _button("New", _show_new_menu, "Start a new sprite or fighter")
+	var new_button := _button("New", _show_new_menu, "Start a new sprite, fighter or stage")
 	new_button.name = "New"
 	row.add_child(new_button)
 	_new_menu.add_item("Empty sprite: ship, enemy or block")
 	_new_menu.add_item("Empty fighter for a Beat 'em up")
 	_new_menu.add_item("Fighter with every frame type drawn")
-	_new_menu.index_pressed.connect(func(i): _ask_discard([_new_sprite, _new_fighter, _new_from_template][i]))
+	_new_menu.add_separator("Stage for a Beat 'em up")
+	_new_menu.add_item("Empty stage")
+	for look in BrawlerBlocks.LOOKS:
+		_new_menu.add_item("From \"%s\"" % BrawlerBlocks.LOOKS[look])
+	_new_menu.index_pressed.connect(func(i):
+		var starts: Array[Callable] = [_new_sprite, _new_fighter, _new_from_template, Callable(), _new_stage]
+		_ask_discard(starts[i] if i < starts.size() else _new_stage_from.bind(BrawlerBlocks.LOOKS.keys()[i - starts.size()])))
 	add_child(_new_menu)
 	row.add_child(_button("Open…", _show_open_dialog, "Open a saved sprite"))
 	row.add_child(_button("Copy", _make_copy, "Turn this into a copy with its own name, for a variation"))
@@ -755,6 +870,18 @@ func _build_left_panel() -> Control:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_child(b)
 		_tool_buttons[t[0]] = b
+	var brush_row := HBoxContainer.new()
+	panel.add_child(brush_row)
+	var brush_label := _dim_label("Brush")
+	brush_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	brush_row.add_child(brush_label)
+	var brush_pick := OptionButton.new()
+	brush_pick.focus_mode = Control.FOCUS_NONE
+	brush_pick.tooltip_text = "Size of the pencil and the eraser"
+	for b in BRUSHES:
+		brush_pick.add_item("%d px" % b)
+	brush_pick.item_selected.connect(func(i): _canvas.brush = BRUSHES[i])
+	brush_row.add_child(brush_pick)
 	panel.add_child(_heading("Color"))
 	_wheel = ColorPicker.new()
 	_wheel.picker_shape = ColorPicker.SHAPE_HSV_WHEEL
@@ -788,13 +915,28 @@ func _build_left_panel() -> Control:
 	return panel
 
 
+## Over the corner of the canvas: smaller, the zoom, bigger, and fit.
+func _build_zoom_buttons() -> Control:
+	var row := HBoxContainer.new()
+	row.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 6)
+	row.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	row.add_child(_button("-", func(): _canvas.zoom_by(-1), "Smaller (mouse wheel, or the - key)"))
+	_zoom_label = Label.new()
+	_zoom_label.custom_minimum_size.x = 34
+	_zoom_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	row.add_child(_zoom_label)
+	row.add_child(_button("+", func(): _canvas.zoom_by(1), "Bigger (mouse wheel, or the + key)"))
+	row.add_child(_button("Fit", func(): _canvas.fit(), "Show the whole picture (0 key). Drag with the middle mouse button, or hold Space and drag, to move around."))
+	_canvas.draw.connect(func(): _zoom_label.text = "%dx" % _canvas.zoom() if _canvas.image else "")
+	return row
+
+
 func _build_state_strip() -> Control:
 	var row := HBoxContainer.new()
-	var l := Label.new()
-	l.text = "Frame types"
-	l.tooltip_text = "Optional pictures for moving, or for the moves of a fighter"
-	l.mouse_filter = Control.MOUSE_FILTER_STOP
-	row.add_child(l)
+	_states_label = Label.new()
+	_states_label.tooltip_text = "Optional pictures for moving, or for the moves of a fighter. A stage has layers instead."
+	_states_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.add_child(_states_label)
 	_states_box = HFlowContainer.new()
 	_states_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(_states_box)
@@ -817,8 +959,10 @@ func _build_frame_strip() -> Control:
 	box.add_child(buttons)
 	_add_frame_button = _button("+ Frame", _add_frame, "Add a copy of this frame, up to %d frames" % SpriteFormat.MAX_FRAMES)
 	buttons.add_child(_add_frame_button)
-	buttons.add_child(_button("<", _move_frame.bind(-1), "Move this frame earlier"))
-	buttons.add_child(_button(">", _move_frame.bind(1), "Move this frame later"))
+	var earlier := _button("<", _move_frame.bind(-1), "Move this frame earlier")
+	buttons.add_child(earlier)
+	var later := _button(">", _move_frame.bind(1), "Move this frame later")
+	buttons.add_child(later)
 	buttons.add_child(_button("Flip", _flip_frames, "Mirror all frames of this type, for example to make \"Right\" from \"Left\""))
 	buttons.add_child(_button("Clear", _clear_frame, "Empty this frame"))
 	_delete_frame_button = _button("Delete", _delete_frame, "Delete this frame")
@@ -836,6 +980,12 @@ func _build_frame_strip() -> Control:
 		sprite["fps"] = int(v)
 		_changed())
 	options.add_child(_fps)
+	_other_layers = _check(buttons, "Show other layers", true, "Shows the layers behind this one, and faintly those in front of it", func(_on): _refresh_frames())
+	_repeats = _check(buttons, "Repeat sideways", true, "Shows how the stage goes on at its left and right, as the game repeats it. You can draw across the edges.", func(on):
+		_canvas.repeats = on and is_stage()
+		_canvas.queue_redraw())
+	_stage_only = [_other_layers, _repeats]
+	_sprite_only = [_frames_box, _add_frame_button, earlier, later, _delete_frame_button, options]
 	_onion = _check(options, "Show previous frame", false, "Shows the frame before this one faintly behind it", func(_on): _refresh_frames())
 	return bar
 
@@ -908,7 +1058,7 @@ func _build_right_panel() -> Control:
 	_problems = Label.new()
 	_problems.autowrap_mode = TextServer.AUTOWRAP_WORD
 	panel.add_child(_problems)
-	panel.add_child(_dim_label("Left click: draw\nRight click: erase\nB, E, G, I: tools\nCtrl+Z, Ctrl+Y: undo, redo\nCtrl+S: save"))
+	panel.add_child(_dim_label("Left click: draw\nRight click: erase\nWheel: zoom, middle button: move\nB, E, R, G, I: tools\nCtrl+Z, Ctrl+Y: undo, redo\nCtrl+S: save"))
 	return panel
 
 
@@ -916,8 +1066,6 @@ func _size_pick(row: Control, tip: String) -> OptionButton:
 	var pick := OptionButton.new()
 	pick.tooltip_text = tip
 	pick.focus_mode = Control.FOCUS_NONE
-	for s in SIZES:
-		pick.add_item(str(s), s)
 	pick.item_selected.connect(func(_i): _on_size_selected())
 	row.add_child(pick)
 	return pick
@@ -964,6 +1112,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_Z: _undo_step(_undo, _redo, "undo")
 			KEY_Y: _undo_step(_redo, _undo, "redo")
 			_: return
+	elif event.unicode == 43 or event.keycode == KEY_KP_ADD:  # +
+		_canvas.zoom_by(1)
+	elif event.unicode == 45 or event.keycode == KEY_KP_SUBTRACT:  # -
+		_canvas.zoom_by(-1)
+	elif event.keycode in [KEY_0, KEY_KP_0]:
+		_canvas.fit()
 	elif TOOL_KEYS.has(event.keycode):
 		_set_tool(TOOL_KEYS[event.keycode])
 	else:

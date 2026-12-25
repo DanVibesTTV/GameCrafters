@@ -19,6 +19,14 @@ func _init() -> void:
 		table(SpriteFormat.STATES_OF[SpriteFormat.FIGHTER].map(func(s): return [SpriteFormat.STATES[s], PixelEditor.STATE_TIPS[s]])),
 		"Keep the feet at the same height on the canvas in every frame. The game puts the lower edge of the Idle picture on the floor.",
 	])
+	add_topic("Stages", [
+		"A stage is the look of a segment in a Beat 'em up. Press New and start from a built-in look or an empty stage. Save it, then pick it in the Arcade editor under Stage, as the look of a segment.",
+		"It has up to four layers, from back to front:",
+		table(SpriteFormat.STAGE_LAYERS.map(func(s): return [SpriteFormat.STATES.get(s, "Street"), PixelEditor.STAGE_TIPS[s]])),
+		"The picture repeats sideways for as long as the segment is. \"Repeat sideways\" shows how its right edge meets its left edge, and you can draw across them.",
+		"The background passes slowly and the foreground fast, which makes the street look deep. When the player comes into a segment, all layers begin at their left edge, as you drew them.",
+		"Paint big areas with Box, Fill and a wide brush, then zoom in for the details.",
+	])
 	add_topic("Frame types", [
 		"Frame types are optional pictures for moving. These are the ones for ships and enemies that fly; fighters have a page of their own. Games show them by themselves, and use Idle for every type you leave out. A new one starts as a copy of what you see, so you only draw what changes.",
 		table([
@@ -42,6 +50,7 @@ func _init() -> void:
 			["Fighters", "about 24 x 44, on a canvas of 48 or 64"],
 			["Ships, enemies", "16 to 32 pixels look good. They show at the size you draw them. Empty space around the drawing does not count."],
 			["Bosses", "48 to 64 pixels"],
+			["Stages", "240 high and 80 to 320 wide. One screen is 320 x 240."],
 			["Blocks", "16 x 16. Other sizes are squeezed or stretched to fit."],
 			["Background tiles", "Any size. The tile repeats in all directions, so its left edge should match its right edge, and its top its bottom."],
 		]),
@@ -52,7 +61,10 @@ func _init() -> void:
 		table([
 			["Left click", "use the tool"],
 			["Right click", "erase"],
-			["B, E, G, I", "pencil, eraser, fill, color picker"],
+			["Mouse wheel, + and -", "zoom"],
+			["Middle button, or Space and drag", "move the picture"],
+			["0", "show the whole picture"],
+			["B, E, R, G, I", "pencil, eraser, box, fill, color picker"],
 			["Ctrl+Z, Ctrl+Y, Ctrl+S", "undo, redo, save"],
 		]),
 		"After you save a sprite again, games you have open in the Arcade editor pick up the new version.",

@@ -892,6 +892,7 @@ func _group_row(group: Dictionary, color: Color, kind: String, count: int, on_se
 
 func _rebuild_waves() -> void:
 	if _walking():
+		_stage.stages = _sprite_panel.stages()
 		_stage.show_waves(document["definition"], _canvas.art.enemy_types)
 		return
 	if _still():
@@ -995,6 +996,7 @@ func _wave_settings(wave: Dictionary) -> Control:
 func _on_stage_changed() -> void:
 	_stage_canvas.segment = mini(_stage_canvas.segment, document["definition"]["segments"].size() - 1)
 	_stage_canvas.select_prop(-1)
+	_sprite_panel.drop_unused()
 	_rebuild_rules()
 	_on_changed()
 
@@ -1283,6 +1285,7 @@ func _build_left_panel() -> Control:
 	_stage.changed.connect(_on_changed)
 	_stage.waves_changed.connect(_on_stage_changed)
 	_stage.segments_changed.connect(_on_stage_changed)
+	_stage.stage_picked.connect(func(segment, stage): _sprite_panel.use_stage(segment, stage))
 	_stage.wave_renamed.connect(_rebuild_rules)
 	_stage.segment_opened.connect(func(i): _stage_canvas.show_segment(i))
 	panel.add_child(_stage)

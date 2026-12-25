@@ -16,7 +16,7 @@ func _init(assets: Dictionary = {}) -> void:
 	if typeof(sprites) != TYPE_DICTIONARY:
 		return
 	for id in sprites:
-		if typeof(sprites[id]) != TYPE_DICTIONARY:
+		if typeof(sprites[id]) != TYPE_DICTIONARY or SpriteFormat.is_stage(sprites[id]):  # stages are drawn as a whole
 			continue
 		var result := SpriteFormat.prepare(sprites[id])
 		if not result.ok():

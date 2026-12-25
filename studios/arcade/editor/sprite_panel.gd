@@ -32,6 +32,8 @@ var _info: Label
 var _active_tool := ""
 ## Sprites in _sprite_pick order.
 var _saved: Array = []
+## Saved stages. They are picked as the look of a segment, not here.
+var _saved_stages: Array = []
 
 
 func _ready() -> void:
@@ -77,7 +79,9 @@ func refresh() -> void:
 	if document.is_empty() or _rows == null:
 		return
 	var picked: String = _saved[_sprite_pick.selected]["sprite_id"] if _sprite_pick.selected >= 0 and not _saved.is_empty() else ""
-	_saved = SpriteLibrary.list_saved()
+	var all := SpriteLibrary.list_saved()
+	_saved = all.filter(func(s): return not SpriteFormat.is_stage(s))
+	_saved_stages = all.filter(SpriteFormat.is_stage)
 	_sprite_pick.clear()
 	for i in _saved.size():
 		_sprite_pick.add_icon_item(SpriteSet.icon(SpriteFormat.images(_saved[i])[0]), _saved[i]["title"])
@@ -135,6 +139,33 @@ func add_role(sprite: Dictionary, role: String, base: String) -> String:
 		_pick_tool(id)
 	_rebuild_rows()
 	return id
+
+
+## The stages a segment can show: those saved in PixelStudio, and those that
+## came with the game.
+func stages() -> Array:
+	var out := _saved_stages.duplicate()
+	var own: Dictionary = document.get("assets", {}).get("sprites", {})
+	for id in own:
+		if SpriteFormat.is_stage(own[id]) and not out.any(func(s): return s["sprite_id"] == id):
+			out.append(own[id])
+	return out
+
+
+## Shows [param stage] in a segment of the game, or with {} its built-in look.
+func use_stage(segment: Dictionary, stage: Dictionary) -> void:
+	if stage.is_empty():
+		segment.erase("picture")
+	else:
+		segment["picture"] = stage["sprite_id"]
+		_store(stage)
+	_prune()
+	changed.emit()
+
+
+## Drops sprites that nothing uses any more, for example after a segment is gone.
+func drop_unused() -> void:
+	_prune()
 
 
 ## Takes the ship's sprite off, so it looks like the built-in ship again.

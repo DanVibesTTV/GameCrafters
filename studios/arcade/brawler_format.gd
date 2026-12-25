@@ -5,7 +5,9 @@ extends RefCounted
 ## arcade game; this holds what only beat 'em ups have.
 ##
 ## The stage is a row of segments, from left to right:
-##   "segments": [{"id", "name", "look" (BrawlerBlocks.LOOKS), "length"}]
+##   "segments": [{"id", "name", "look" (BrawlerBlocks.LOOKS), "length",
+##     "picture"}]. "picture" is optional: a stage from PixelStudio to show
+##     instead of the built-in look (a sprite id).
 ## The player walks along it. At the end of each segment the screen stops until
 ## the segment's waves are beaten. Neighbors with the same look join into one
 ## longer street; into another look the player walks off the screen to the right
@@ -62,7 +64,12 @@ static func stage_length(definition: Dictionary) -> int:
 
 ## True if a segment runs on into the next one, because both look the same.
 static func joins_next(segments: Array, index: int) -> bool:
-	return index + 1 < segments.size() and segments[index]["look"] == segments[index + 1]["look"]
+	return index + 1 < segments.size() and look_of(segments[index]) == look_of(segments[index + 1])
+
+
+## What a segment looks like: its own picture, or else the built-in look.
+static func look_of(segment: Dictionary) -> String:
+	return segment["look"] if segment.get("picture", "") == "" else "own:" + segment["picture"]
 
 
 ## Index of the segment at a place of the stage.
@@ -190,6 +197,8 @@ static func check(definition: Dictionary, enemy_types: Dictionary) -> PackedStri
 		segment_names[s["id"]] = s["name"]
 		if not BrawlerBlocks.LOOKS.has(s.get("look")):
 			errors.append("Segment \"%s\" has an unknown look." % s["name"])
+		if typeof(s.get("picture", "")) != TYPE_STRING:
+			errors.append("Segment \"%s\" has a broken picture." % s["name"])
 	var wave_names := {}
 	for w in definition["waves"]:
 		if wave_names.has(w["id"]):

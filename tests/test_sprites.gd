@@ -462,7 +462,7 @@ func test_fighter_sprites() -> void:
 	r.document["use"] = "boat"
 	check.call(not SpriteFormat.validate(r.document).is_empty(), "an unknown use is refused")
 
-	var all: Array = SpriteFormat.STATES_OF["ship"] + SpriteFormat.STATES_OF["fighter"]
+	var all: Array = SpriteFormat.STATES_OF["ship"] + SpriteFormat.STATES_OF["fighter"] + SpriteFormat.STATES_OF["stage"]
 	check.call(all == SpriteFormat.STATES.keys(), "every state belongs to one use")
 	for pose in FighterArt.POSES:
 		check.call(pose == "idle" or FighterStates.FOR_POSE.has(pose), "pose %s has frames of its own" % pose)
@@ -516,3 +516,148 @@ func test_draw_states() -> void:
 	e._open_sprite(doc, "")
 	check.call(e.state == "idle" and e.states.size() == 3 and not e.dirty, "a sprite with states opens")
 	e.free()
+
+
+# --- Stages ---------------------------------------------------------------------------
+
+func test_stage_format() -> void:
+	var errors := PackedStringArray()
+	for look in BrawlerBlocks.LOOKS:
+		var stage := StageTemplate.build(look)
+		var text := SpriteLibrary.to_text(stage)
+		var back := SpriteLibrary.from_text(text, errors)
+		check.call(errors.is_empty() and text.length() < 200000, "%s: a stage of %d KB opens again: %s" % [look, text.length() / 1024, ", ".join(errors)])
+		check.call(SpriteFormat.images(back, "wall")[0].get_data() == SpriteFormat.images(stage, "wall")[0].get_data(), "%s: its pixels are the same" % look)
+	var near := StageArt.make_image("street", "near", 0)
+	var cover := SpriteFormat.cover(StageTemplate.build("street"))
+	check.call(cover.get_pixel(20, 100) == near.get_pixel(20, 100) and cover.get_pixel(20, 200) == near.get_pixel(20, 200), "its layers together look like the built-in one")
+	check.call(not SpriteFormat.prepare(StageTemplate.empty()).ok(), "a stage needs a street")
+	var breaks := {
+		"another height": func(s): s["height"] = 200,
+		"another width": func(s): s["width"] = 100,
+		"a huge width": func(s): s["width"] = 1e12,
+		"text for a height": func(s): s["height"] = "240",
+		"two pictures in a layer": func(s): s["states"]["wall"].append(s["states"]["wall"][0]),
+		"a fighter's state": func(s): s["states"]["walk"] = s["states"]["wall"],
+		"a picture of another size": func(s): s["frames"] = [Marshalls.raw_to_base64(PackedByteArray([1, 2, 3, 4]).compress(FileAccess.COMPRESSION_DEFLATE))],
+		"too many pixels": func(s): s["frames"] = [Marshalls.raw_to_base64(SpriteFormat.new_image(640, 480).get_data().compress(FileAccess.COMPRESSION_DEFLATE))],
+		"no picture": func(s): s["frames"] = [""],
+	}
+	for what in breaks:
+		var stage := StageTemplate.build("street")
+		breaks[what].call(stage)
+		check.call(not SpriteFormat.prepare(stage).ok(), "refused: %s" % what)
+	var big := _sprite("Big")
+	big["width"] = 320
+	big["height"] = 240
+	check.call(not SpriteFormat.prepare(big).ok(), "other sprites stay small")
+
+
+func test_draw_a_stage() -> void:
+	var e := await _pixel_editor()
+	e._new_stage()
+	check.call(e.is_stage() and e.frames[0].get_size() == Vector2i(320, 240) and not e._validate().is_empty(), "an empty stage")
+	check.call(e._use_pick.disabled and e._height_pick.disabled and not e._add_frame_button.visible, "it stays a stage, without frames")
+	e._set_color(Color("00ff00"))
+	e._set_tool("box")
+	_stroke(e._canvas, Vector2i(0, 138), Vector2i(319, 239))
+	check.call(e._validate().is_empty() and e.frames[0].get_used_rect() == Rect2i(0, 138, 320, 102), "a box is a street: %s" % e.frames[0].get_used_rect())
+	e._show_state("wall")
+	check.call(not e.frames[0].get_used_rect().has_area(), "a new layer is empty")
+	check.call(e._canvas.layers.size() == 1 and e._canvas.layers[0][2], "the street shows in front of it")
+	e._set_tool("pencil")
+	e._canvas.brush = 4
+	_stroke(e._canvas, Vector2i(318, 20), Vector2i(318, 20))
+	check.call(e.frames[0].get_pixel(317, 20).a == 1.0 and e.frames[0].get_pixel(0, 20).a == 1.0 and e.frames[0].get_pixel(1, 20).a == 0.0, "a wide brush goes on at the other edge")
+	_stroke(e._canvas, Vector2i(-10, 50), Vector2i(-10, 50))
+	check.call(e.frames[0].get_pixel(310, 50).a == 1.0, "the repeat beside it can be drawn on")
+	e._canvas.brush = 1
+	e._set_color(Color("ff0000"))
+	e._set_tool("fill")
+	_stroke(e._canvas, Vector2i(100, 100), Vector2i(100, 100))
+	check.call(e.frames[0].get_pixel(5, 5) == Color("ff0000") and e.frames[0].get_pixel(317, 20) == Color("00ff00"), "fill leaves other colors")
+	e._undo_step(e._undo, e._redo, "undo")
+	check.call(e.state == "wall" and e.frames[0].get_pixel(5, 5).a == 0.0 and e.states["idle"][0].get_pixel(5, 200).a == 1.0, "undo takes only that back")
+	e.resize_canvas(160, 240)
+	e.resize_canvas(320, 240)
+	check.call(e.states["idle"][0].get_used_rect() == Rect2i(0, 138, 320, 102), "a wider stage goes on with the same picture")
+	e._canvas.zoom_by(1, Vector2(30, 40))
+	var under: Vector2i = e._canvas.pixel_at(Vector2(30, 40))
+	e._canvas.zoom_by(1, Vector2(30, 40))
+	check.call(e._canvas.pixel_at(Vector2(30, 40)) == under, "zooming keeps the pixel under the mouse")
+	e._canvas.pan_by(Vector2(1e6, 1e6))
+	check.call(Rect2(Vector2.ZERO, e._canvas.size).has_point(e._canvas.origin()), "the picture cannot be lost from view")
+	e._canvas.fit()
+	e._new_sprite()
+	check.call(e._add_frame_button.visible and not e._canvas.repeats and not e._use_pick.disabled and e._width_pick.get_item_index(320) < 0, "a small sprite is as before")
+	e.free()
+
+
+func test_stage_in_a_game() -> void:
+	var stage := StageTemplate.build("harbor")
+	stage["title"] = "Test dock"
+	stage["version"] = 1
+	SpriteLibrary.save(stage)
+	var id: String = stage["sprite_id"]
+	var arcade: Control = load("res://studios/arcade/editor/arcade_editor.gd").new()
+	root.add_child(arcade)
+	await root.get_tree().process_frame
+	check.call(not arcade._sprite_panel._saved.any(func(s): return s["sprite_id"] == id), "a stage is not offered as an enemy")
+	var doc := ArcadeFormat.new_document("Dock", ScrollFrame.WALK)
+	StarterStage.fill(doc["definition"])
+	arcade._open_document(doc, PackedStringArray())
+	var def: Dictionary = arcade.document["definition"]
+	var panel: SpritePanel = arcade._sprite_panel
+	check.call(arcade._stage.stages.any(func(s): return s["sprite_id"] == id), "but as the look of a segment")
+	arcade._stage.open_segment(0)
+	await root.get_tree().process_frame
+	var pick: OptionButton = arcade._stage.find_children("*", "OptionButton", true, false).filter(func(o): return o.tooltip_text.contains("PixelStudio"))[0]
+	var at := range(pick.item_count).filter(func(i): return pick.get_item_text(i) == "Test dock")
+	check.call(at.size() == 1, "it is in the list")
+	pick.item_selected.emit(at[0])
+	await root.get_tree().process_frame
+	check.call(def["segments"][0].get("picture") == id and arcade.document["assets"]["sprites"].has(id) and arcade._validate().is_empty(), "the segment shows it: %s" % ", ".join(arcade._validate()))
+	check.call(arcade._canvas.art.stage(def["segments"][0]).layers.size() == 4, "the map draws all layers")
+	stage["version"] = 2
+	SpriteFormat.set_state_images(stage, "wall", [SpriteFormat.new_image(320, 240)])
+	stage["states"].erase("wall")
+	SpriteLibrary.save(stage)
+	arcade.studio_shown()
+	check.call(arcade._canvas.art.stage(def["segments"][0]).layers.size() == 3, "a new version shows up in the game")
+	# A copy of the segment joins it; the same built-in look does not.
+	var other: Dictionary = def["segments"][0].duplicate()
+	check.call(BrawlerFormat.joins_next([def["segments"][0], other], 0), "the same stage goes on")
+	other.erase("picture")
+	check.call(not BrawlerFormat.joins_next([def["segments"][0], other], 0), "but not into the built-in look")
+	arcade._start_playtest()
+	check.call(arcade._runtime != null, "it plays: %s" % arcade._status.text)
+	for i in 3:
+		await root.get_tree().process_frame
+	arcade._stop_playtest()
+	var bad: Dictionary = arcade.document.duplicate(true)
+	bad["definition"]["player"]["sprite"] = id
+	check.call(not ArcadeFormat.prepare(bad).ok(), "a stage cannot be the player")
+	bad = arcade.document.duplicate(true)
+	bad["assets"]["sprites"][id] = _sprite("Small")
+	check.call(not ArcadeFormat.prepare(bad).ok(), "a small sprite cannot be a stage")
+	panel.use_stage(def["segments"][0], {})
+	check.call(not def["segments"][0].has("picture") and not arcade.document["assets"]["sprites"].has(id), "without it, the stage leaves the game")
+	panel.use_stage(def["segments"].back(), stage)
+	arcade._stage.remove_segment(def["segments"].size() - 1)
+	check.call(not arcade.document["assets"]["sprites"].has(id), "as it does with its segment")
+	DirAccess.remove_absolute(SpriteLibrary.saved_path(id))
+	arcade.queue_free()
+	await root.get_tree().process_frame
+
+
+func test_foreground_fades() -> void:
+	var stage := StageTemplate.build("street")
+	var own := StagePicture.of(stage)
+	var none: Array[Rect2] = []
+	var post := 274 / StageArt.STRIP
+	check.call(own.strength(post, 100, none) == 1.0, "a lamp is solid")
+	check.call(is_equal_approx(own.strength(post, 100, [Rect2(90, 150, 20, 46)] as Array[Rect2]), StageArt.FADED), "but fades where someone is behind it")
+	check.call(own.strength(post, 100, [Rect2(200, 150, 20, 46)] as Array[Rect2]) == 1.0, "not where nobody is")
+	var arm := 250 / StageArt.STRIP
+	check.call(own.strength(arm, 100, [Rect2(90, 150, 20, 46)] as Array[Rect2]) == 1.0, "nor high above their heads")
+	check.call(StagePicture.of(_sprite("Small")) == null and StagePicture.of(null) == null, "only stages have layers")

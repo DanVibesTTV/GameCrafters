@@ -25,12 +25,15 @@ var _player_sprite: String
 ## In Wave Survival the ship's own sprite can turn as well.
 var _player_turns := false
 var _tiles := {}
+var _assets: Dictionary
+var _stages := {}
 
 
 func _init(definition: Dictionary = {}, assets: Dictionary = {}) -> void:
 	enemy_types = ShooterBlocks.enemy_catalog(definition)
 	block_types = ShooterBlocks.block_catalog(definition)
 	sprites = SpriteSet.new(assets)
+	_assets = assets
 	background = GameBackground.new(definition, sprites)
 	sideways = ScrollFrame.is_sideways(definition)
 	turns = ScrollFrame.is_still(definition)
@@ -72,6 +75,17 @@ func draw_fighter(canvas: CanvasItem, type: String, pose: String, frame: int, fe
 	sprites.draw(canvas, sprite, Vector2(-art_size.x / 2.0 if absf(lean) > 1.0 else 0.0, -art_size.y / 2.0), 1.0, tint, tick,
 		state if own == "" else own, 0, FighterStates.frame_of(own, pose, sprites.state_frames(sprite, own), part) if own != "" else -1)
 	canvas.draw_set_transform(Vector2.ZERO)
+
+
+## The own picture of a stage segment, or null for the built-in look.
+func stage(segment: Dictionary) -> StagePicture:
+	var id: String = segment.get("picture", "")
+	if id == "":
+		return null
+	if not _stages.has(id):
+		var own = _assets.get("sprites", {})
+		_stages[id] = StagePicture.of(own.get(id) if typeof(own) == TYPE_DICTIONARY else null)
+	return _stages[id]
 
 
 ## The head of a fighter for the health bars. "" is the player.
