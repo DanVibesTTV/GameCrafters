@@ -45,6 +45,11 @@ func frame_count(id: String) -> int:
 	return _sprites[id]["images"].size()
 
 
+## How many frames one of its states has.
+func state_frames(id: String, state: String) -> int:
+	return _sprites[id]["states"][state]["images"].size()
+
+
 ## The optional states this sprite has.
 func states(id: String) -> Array:
 	return _sprites[id]["states"].keys().slice(1)
@@ -79,11 +84,12 @@ func picture(id: String, tick: int) -> Array:
 ## sits on its canvas does not matter. Other states keep their place on the canvas
 ## next to the idle art, so a sprite does not jump when its state changes.
 ## [param eighth]: turned clockwise by this many eighths of a full turn.
-func draw(canvas: CanvasItem, id: String, center: Vector2, scale: float = 1.0, tint: Color = Color.WHITE, tick: int = 0, state: String = SpriteFormat.IDLE, eighth: int = 0) -> void:
+## [param at_frame]: this frame instead of the one for [param tick].
+func draw(canvas: CanvasItem, id: String, center: Vector2, scale: float = 1.0, tint: Color = Color.WHITE, tick: int = 0, state: String = SpriteFormat.IDLE, eighth: int = 0, at_frame: int = -1) -> void:
 	var s: Dictionary = _sprites[id]
 	if not s["states"].has(state):
 		state = SpriteFormat.IDLE
-	var frame := frame_at(id, tick, state)
+	var frame := at_frame if at_frame >= 0 else frame_at(id, tick, state)
 	if eighth != 0:
 		var turned := _turned_texture(id, state, frame, eighth)
 		var size := turned.get_size() * scale

@@ -452,6 +452,43 @@ func test_turned_sprites() -> void:
 	check.call(count == 48, "a quarter turn keeps every pixel: %d" % count)
 
 
+func test_fighter_sprites() -> void:
+	var old := _sprite("Old")
+	_add_state(old, "forward", Color.GREEN)
+	old["format_version"] = 2
+	old.erase("use")
+	var r := SpriteFormat.prepare(old)
+	check.call(r.ok() and r.document["use"] == "ship" and r.document["states"].has("forward"), "a format 2 sprite is one for ships: %s" % r.errors)
+	r.document["use"] = "boat"
+	check.call(not SpriteFormat.validate(r.document).is_empty(), "an unknown use is refused")
+
+	var all: Array = SpriteFormat.STATES_OF["ship"] + SpriteFormat.STATES_OF["fighter"]
+	check.call(all == SpriteFormat.STATES.keys(), "every state belongs to one use")
+	for pose in FighterArt.POSES:
+		check.call(pose == "idle" or FighterStates.FOR_POSE.has(pose), "pose %s has frames of its own" % pose)
+	for pose in FighterStates.FOR_POSE:
+		check.call(FighterStates.FOR_POSE[pose].all(func(s): return s in SpriteFormat.STATES_OF["fighter"]) and FighterArt.POSES.has(pose), "its states exist")
+	check.call(FighterStates.pick("sweep", ["punch", "walk"]) == "punch" and FighterStates.pick("sweep", ["walk"]) == "", "a missing kick shows the punch, and otherwise nothing")
+	check.call([0.0, 0.4, 0.5, 0.8, 1.0].map(func(p): return FighterStates.frame_of("punch", "jab", 3, p)) == [0, 0, 1, 2, 2], "the second frame of an attack is the hit")
+	check.call(FighterStates.frame_of("fall", "fall", 3, 0.99) == 1 and FighterStates.frame_of("fall", "lie", 3, 1.0) == 2 and FighterStates.frame_of("fall", "fall", 1, 0.5) == 0, "the last frame lies on the floor")
+	check.call(FighterStates.frame_of("walk", "walk", 4, -1.0) == -1, "walking repeats")
+
+	var template := FighterTemplate.build()
+	check.call(SpriteFormat.validate(template).is_empty() and template["states"].keys() == SpriteFormat.STATES_OF["fighter"], "the ready fighter has every frame type")
+	var e := await _pixel_editor()
+	check.call(e._states_box.get_child_count() == 6, "ships have five optional types")
+	e._new_fighter()
+	check.call(e._states_box.get_child_count() == 13 and e._state_tip.text.begins_with("Idle"), "a fighter has twelve")
+	e._new_from_template()
+	e._show_state("punch")
+	check.call(e.frames.size() == 3 and e._validate().is_empty() and "Frame 2 is the hit" in e._state_tip.text.replace("frame", "Frame"), "each says what it is for")
+	e._on_use_selected("ship")
+	check.call(e._states_box.get_child_count() == 18 and e.states.has("punch"), "what is drawn stays when the use changes")
+	e._undo_step(e._undo, e._redo, "undo")
+	check.call(e.sprite["use"] == "fighter" and e.to_document()["use"] == "fighter", "undo brings the use back")
+	e.free()
+
+
 func test_draw_states() -> void:
 	var e := await _pixel_editor()
 	e._new_sprite()

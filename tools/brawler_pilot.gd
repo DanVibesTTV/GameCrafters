@@ -28,6 +28,13 @@ func controls(sim: BrawlerSim) -> Dictionary:
 
 func _decide(sim: BrawlerSim) -> Dictionary:
 	var me := sim.player_pos
+	if sim.player_state == "hold":
+		# A knee, then a throw to the side where more enemies are.
+		var side := 0.0
+		for e in sim.enemies:
+			if not is_same(e, sim.held):
+				side += signf(e["pos"].x - me.x)
+		return {"fire": true, "x": (signf(side) if side != 0.0 else sim.player_facing) if _rng.randf() < 0.6 else 0.0}
 	var near := {}
 	var far := INF
 	for e in sim.enemies:
@@ -68,6 +75,8 @@ func _decide(sim: BrawlerSim) -> Dictionary:
 		return _go(me, goal, 8)
 	var to: Vector2 = near["pos"] - me
 	if absf(to.x) < 30 and absf(to.y) < 9:
+		if _mode != "masher" and near["state"] in ["walk", "hurt"] and _rng.randf() < 0.3:
+			return {"x": signf(to.x)}  # into a grab
 		return {"fire": true, "x": signf(to.x) if signf(to.x) != sim.player_facing else 0.0}
 	return _go(me, near["pos"] - Vector2(signf(to.x) * 22, 0), 5)
 

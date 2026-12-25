@@ -8,6 +8,7 @@ signal changed
 var _player: Dictionary = {}
 var _health := SpinBox.new()
 var _special := OptionButton.new()
+var _grab := CheckBox.new()
 var _moves := VBoxContainer.new()
 
 
@@ -27,6 +28,13 @@ func _init() -> void:
 		_player["special"] = BrawlerBlocks.SPECIALS[i]
 		changed.emit())
 	_add_row("Special (C)", _special, "Spin attack: hits everyone around.\nShockwave: runs over the floor and knocks down.\nBoth cost %d health when they hit." % BrawlerBlocks.SPECIAL_COST)
+	_grab.text = "Grabs and throws"
+	_grab.focus_mode = Control.FOCUS_NONE
+	_grab.tooltip_text = "Walk into an enemy to grab it. Then Space is a knee, and Space with left or right throws it.\nBrutes can only be grabbed while they stagger, bosses never."
+	_grab.toggled.connect(func(on):
+		_player["grab"] = on
+		changed.emit())
+	add_child(_grab)
 	var title := Label.new()
 	title.text = "Combo (Space, again and again)"
 	title.tooltip_text = "Each move that hits leads into the next one. After a miss the combo starts again."
@@ -39,6 +47,7 @@ func set_player(player: Dictionary) -> void:
 	_player = player
 	_health.set_value_no_signal(player["health"])
 	_special.select(BrawlerBlocks.SPECIALS.find(player["special"]))
+	_grab.set_pressed_no_signal(player.get("grab", true))
 	_show_moves()
 
 

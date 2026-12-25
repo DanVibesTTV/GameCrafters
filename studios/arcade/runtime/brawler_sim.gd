@@ -48,14 +48,26 @@ const OUTSIDE := 24.0
 ## How far the player walks in by itself.
 const WALK_IN := 56.0
 const DARK_TICKS := 14
+## Walking against an enemy for this long grabs it.
+const GRAB_TICKS := 5
+## An enemy breaks free after this long.
+const HOLD_TICKS := 100
+## Knees in one hold. The next hit throws.
+const HOLD_KNEES := 2
+## How far in front of the fighter a held enemy stands.
+const HOLD_DISTANCE := 17.0
+## How high an enemy is lifted for a throw.
+const LIFT := 26.0
+## What a thrown enemy does to those it flies into.
+const TOSS_DAMAGE := 8
 ## How much light damage makes a tough enemy stagger after all.
 const TOUGHNESS := 24
 
-## "free", "attack", "air", "hurt", "fall", "lie" or "rise".
+## "free", "attack", "air", "hold", "hurt", "fall", "lie" or "rise".
 var player_state := "free"
 ## Ticks in this state.
 var player_tick := 0
-## The move of "attack", or the kick in the "air" ("" before it).
+## The move of "attack", the kick in the "air" or the knee in a "hold" ("" before it).
 var player_move := ""
 ## 1.0: looks to the right, -1.0: to the left.
 var player_facing := 1.0
@@ -64,6 +76,9 @@ var player_health := 100
 var player_max_health := 100
 var combo: Array = []
 var special := "spin"
+var grabs := true
+## The enemy in the player's hands, or {}.
+var held := {}
 ## Ticks left of double damage.
 var power := 0
 ## Swings left with the pipe.
@@ -105,6 +120,11 @@ var _push := 0.0
 var _combo_at := 0
 var _combo_until := 0
 var _connected := false
+var _grab_push := 0
+var _hold_left := 0
+var _knees := 0
+## Where a lifted enemy was when the throw began, seen from the player.
+var _lift_from := 0.0
 var _already_hit := {}
 var _streak_tick := 0
 ## Everything stands still for this many ticks after a hit, which makes it feel heavy.
@@ -122,6 +142,7 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 	player_health = player_max_health
 	combo = p["combo"]
 	special = p["special"]
+	grabs = p.get("grab", true)
 	for item in p_definition["props"]:
 		_props_ahead.append({"id": "prop-%d" % _props_ahead.size(), "type": item["type"], "pos": Vector2(item["x"], item["y"]), "hp": int(BrawlerBlocks.PROPS[item["type"]]["hp"]), "holds": item["holds"], "hit": 0})
 	super.setup(p_definition, program)
@@ -329,7 +350,7 @@ func _bring_in_enemies() -> void:
 		_spawn(next["type"], distance - 16.0 if from_left else distance + SCREEN.x + 16.0, y, next["wave"])
 		var e: Dictionary = enemies.back()
 		e.merge({"state": "walk", "st": 0, "z": 0.0, "vz": 0.0, "push": 0.0, "facing": 1.0 if from_left else -1.0,
-			"rest": rng.randi_range(20, 60), "attack": "", "next": 0, "struck": false, "worn": 0, "thrown": false, "moving": true,
+			"rest": rng.randi_range(20, 60), "attack": "", "next": 0, "struck": false, "worn": 0, "thrown": false, "moving": true, "tossed": 0.0,
 			"strength": float(_waves.get(next["wave"], {}).get("strength", 100)) / 100.0,
 			# A third of them goes around to the player's other side.
 			"side": (1.0 if e["id"] % 3 == 0 else -1.0) * (1.0 if from_left else -1.0)})
@@ -338,6 +359,8 @@ func _bring_in_enemies() -> void:
 # --- The player ----------------------------------------------------------------------
 
 func _set_player(state: String, move := "") -> void:
+	if not held.is_empty() and state != "hold" and move != "toss":
+		_let_go()
 	player_state = state
 	player_tick = 0
 	player_move = move
@@ -364,8 +387,14 @@ func _move_player(controls: Dictionary) -> void:
 			if _act(dir):
 				return
 			motion = _walk(dir)
+			_try_to_grab(dir)
 		"attack":
-			motion.x = _attack(dir)
+			if player_move == "toss":
+				_throw_enemy()
+			else:
+				motion.x = _attack(dir)
+		"hold":
+			_hold(dir)
 		"air":
 			motion = Vector2(dir.x, dir.y * 0.5) * player_speed * DT
 			if player_move == "" and _pressed("fire"):
@@ -475,9 +504,112 @@ func _attack(dir: Vector2) -> float:
 	return player_facing * float(move["step"]) / hit_at if player_tick <= hit_at else 0.0
 
 
+# --- Grabs and throws ------------------------------------------------------------------
+
+## Walking against an enemy long enough takes hold of it. Tough ones have to
+## stagger first, and nobody holds a boss.
+func _try_to_grab(dir: Vector2) -> void:
+	var near := {}
+	if grabs and pipe == 0 and absf(dir.x) > 0.3:
+		for e in enemies:
+			var to: Vector2 = e["pos"] - player_pos
+			var state: String = e["state"]
+			if e["arrived"] and not e["boss"] and _can_be_hit(e) and (state == "hurt" or (state == "walk" and not enemy_types[e["type"]].get("tough", false))) \
+					and to.x * signf(dir.x) > 0.0 and absf(to.x) < HOLD_DISTANCE + 1.0 and absf(to.y) <= 7.0:
+				near = e
+				break
+	_grab_push = _grab_push + 1 if not near.is_empty() else 0
+	if _grab_push < GRAB_TICKS:
+		return
+	_grab_push = 0
+	_set_player("hold")
+	held = near
+	_hold_left = HOLD_TICKS
+	_knees = 0
+	player_moving = false
+	_set_enemy(held, "held")
+	held["facing"] = -player_facing
+	held["thrown"] = false
+	_event(&"player_grabs", {"pos": player_pos, "enemy_type": held["type"], "enemy_id": held["id"]})
+
+
+## One tick with an enemy in the hands: Hit is a knee, and with a direction (or
+## after enough knees) a throw. Jump and special let go of it.
+func _hold(dir: Vector2) -> void:
+	if held.is_empty() or held["hp"] <= 0:
+		held = {}
+		_set_player("free")
+		return
+	# Room for both of them on the screen.
+	var middle := distance + SCREEN.x / 2.0
+	if signf(player_pos.x - middle) == player_facing and absf(player_pos.x - middle) > SCREEN.x / 2.0 - 16.0 - HOLD_DISTANCE:
+		player_pos.x -= player_facing * 2.0
+	held["pos"] = player_pos + Vector2(player_facing * HOLD_DISTANCE, 0)
+	if player_move == "hold_knee":
+		var move := BrawlerBlocks.move(player_move)
+		if player_tick == int(move["hit_at"]):
+			var e := held
+			_hit_with(e, player_move, player_facing)
+			if e["hp"] <= 0:
+				held = {}
+			elif not held.is_empty():
+				_set_enemy(e, "held")
+		elif player_tick >= int(move["ticks"]):
+			_set_player("hold")
+		return
+	_hold_left -= 1
+	if _hold_left <= 0:
+		_set_player("free")
+	elif (special != "none" and _wanted["special"] > 0) or _wanted["jump"] > 0:
+		_set_player("free")
+		_act(dir)
+	elif _pressed("fire"):
+		if absf(dir.x) > 0.3 or _knees >= HOLD_KNEES:
+			_lift_from = held["pos"].x - player_pos.x
+			if absf(dir.x) > 0.3:
+				player_facing = signf(dir.x)
+			_begin_move("toss")
+		else:
+			_knees += 1
+			_set_player("hold", "hold_knee")
+			_event(&"player_swings", {"move": "hold_knee", "pos": player_pos})
+
+
+## One tick of a throw: up over the head, then away.
+func _throw_enemy() -> void:
+	var move := BrawlerBlocks.move("toss")
+	if not held.is_empty():
+		var part := float(player_tick) / float(move["hit_at"])
+		held["pos"] = player_pos + Vector2(lerpf(_lift_from, player_facing * 8.0, part), 0)
+		held["z"] = LIFT * sin(part * PI / 2.0)
+		if player_tick >= int(move["hit_at"]):
+			var e := held
+			held = {}
+			_knock_down(e, player_facing, 2.2, true)
+			e["push"] = player_facing * 3.0
+			e["tossed"] = player_facing
+			_event(&"player_throws", {"pos": player_pos, "enemy_type": e["type"], "enemy_id": e["id"]})
+	if player_tick >= int(move["ticks"]):
+		_set_player("free")
+
+
+## The held enemy is on its own feet again.
+func _let_go() -> void:
+	var e := held
+	held = {}
+	if e["hp"] <= 0 or e["state"] != "held":
+		return
+	if e["z"] > 0.0:
+		_knock_down(e, player_facing, 0.0, false)
+	else:
+		_set_enemy(e, "hurt")
+		e["push"] = player_facing * 1.5
+
+
 ## True while nothing can hurt the player: the start of a spin attack, for example.
 func _is_safe() -> bool:
 	return player_invulnerable > 0 or passage != "" or player_state in ["fall", "lie", "rise"] \
+		or player_move == "toss" \
 		or (player_state == "attack" and player_move in BrawlerBlocks.SPECIALS and player_tick < 22)
 
 
@@ -698,13 +830,20 @@ func _enemy_falls(e: Dictionary) -> void:
 			if other["id"] != e["id"] and other["state"] in ["walk", "wind", "hurt"] and not other["boss"] and _on_screen(other) \
 					and absf(other["pos"].x - e["pos"].x) < 14.0 and absf(other["pos"].y - e["pos"].y) < DEPTH:
 				var dir := signf(e["push"])
-				_event(&"enemy_hurt", {"pos": other["pos"], "z": 0.0, "effect": "down", "amount": 4, "enemy_id": other["id"], "enemy_type": other["type"]})
-				_take(other, 4, "down", dir if dir != 0.0 else 1.0)
+				var amount := TOSS_DAMAGE if e["tossed"] != 0.0 else 4
+				_event(&"enemy_hurt", {"pos": other["pos"], "z": 0.0, "effect": "down", "amount": amount, "enemy_id": other["id"], "enemy_type": other["type"]})
+				_take(other, amount, "down", dir if dir != 0.0 else 1.0)
 	if e["z"] <= 0.0:
 		e["z"] = 0.0
 		e["thrown"] = false
 		_event(&"enemy_lands", {"pos": e["pos"], "enemy_type": e["type"]})
-		_set_enemy(e, "lie")
+		if e["tossed"] != 0.0:
+			# A throw hurts where it ends, and the enemy bounces once more.
+			var dir: float = e["tossed"]
+			e["tossed"] = 0.0
+			_hit_with(e, "toss", dir)
+		else:
+			_set_enemy(e, "lie")
 
 
 ## What an enemy on its feet does: rest, circle, close in or begin an attack.
