@@ -143,6 +143,7 @@ func _draw() -> void:
 	var part := s.part_range()
 	frame.camera = clampf(floorf(s.distance) + shake, part.x, maxf(part.x, part.y - screen.x))
 	StageArt.draw(self, s.definition["segments"], frame.camera, Rect2(Vector2.ZERO, screen), 1.0, art)
+	_draw_decor("behind")
 	for m in _marks:
 		if m["kind"] == "ring":
 			_draw_ring(m)
@@ -152,7 +153,9 @@ func _draw() -> void:
 			_draw_flash(m)
 	for p in _particles:
 		draw_rect(Rect2(p["pos"].floor(), Vector2(2, 2) if p.get("falls", false) else Vector2.ONE), p["color"])
-	StageArt.draw_front(self, s.definition["segments"], frame.camera, Rect2(Vector2.ZERO, screen), 1.0, art, _bodies(s))
+	var bodies := _bodies(s)
+	_draw_decor("front", bodies)
+	StageArt.draw_front(self, s.definition["segments"], frame.camera, Rect2(Vector2.ZERO, screen), 1.0, art, bodies)
 	for f in _floaters:
 		_text(f["pos"] - Vector2(20, 0), f["text"], f.get("color", Color("ffd166")), HORIZONTAL_ALIGNMENT_CENTER, 40)
 	var dark := _darkness(s)
@@ -182,6 +185,8 @@ func _draw_everyone(s: BrawlerSim) -> void:
 	for p in s.props:
 		if _visible(p["pos"]):
 			all.append([p["pos"].y, _draw_prop.bind(p)])
+	for d in _decor_at("between"):
+		all.append([float(d["y"]), _draw_piece.bind(d)])
 	for item in s.pickups:
 		all.append([item["pos"].y - 4.0, _draw_item.bind(item)])
 	for b in _beaten:
@@ -197,6 +202,25 @@ func _draw_everyone(s: BrawlerSim) -> void:
 	all.sort_custom(func(a, b): return a[0] < b[0])
 	for one in all:
 		one[1].call()
+
+
+## The decorations in view that belong to one of BrawlerFormat.DECOR_PLACES.
+func _decor_at(place: String) -> Array:
+	var shown := Rect2(frame.camera, 0, frame.screen_size().x, frame.screen_size().y)
+	return sim.definition.get("decor", []).filter(func(d): return d["place"] == place and shown.intersects(art.decor_rect(d)))
+
+
+func _draw_decor(place: String, behind: Array[Rect2] = []) -> void:
+	for d in _decor_at(place):
+		var strength := 1.0
+		if place == "front":
+			var r := art.decor_rect(d)
+			strength = StagePicture.strength_of(Rect2(r.position - Vector2(frame.camera, 0), r.size), behind)
+		_draw_piece(d, strength)
+
+
+func _draw_piece(d: Dictionary, strength := 1.0) -> void:
+	art.draw_decor(self, d, frame.to_screen(Vector2(d["x"], d["y"])), 1.0, Color(1, 1, 1, strength), sim.tick)
 
 
 ## Where fighters are on the screen. The stage's foreground fades there.

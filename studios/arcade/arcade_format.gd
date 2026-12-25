@@ -219,6 +219,11 @@ static func sprite_uses(definition: Dictionary) -> Array:
 	for s in definition.get("segments", []):
 		if s.get("picture", "") != "":
 			uses.append({"name": "Segment \"%s\"" % s["name"], "sprite": s["picture"], "stage": true})
+	var decor := {}
+	for id in definition.get("decor_sprites", []) + definition.get("decor", []).map(func(d): return d["sprite"]):
+		decor[id] = true
+	for id in decor:
+		uses.append({"name": "A decoration", "sprite": id})
 	return uses
 
 

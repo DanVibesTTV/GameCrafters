@@ -25,6 +25,7 @@ func _init() -> void:
 		table(SpriteFormat.STAGE_LAYERS.map(func(s): return [SpriteFormat.STATES.get(s, "Street"), PixelEditor.STAGE_TIPS[s]])),
 		"The picture repeats sideways for as long as the segment is. \"Repeat sideways\" shows how its right edge meets its left edge, and you can draw across them.",
 		"The background passes slowly and the foreground fast, which makes the street look deep. When the player comes into a segment, all layers begin at their left edge, as you drew them.",
+		"Signs, doors, lamps and other single things are easier as small sprites. In the Arcade editor, add them under My sprites as a Decoration and place them on the stage, as often as you like. That also hides that the wall repeats.",
 		"Paint big areas with Box, Fill and a wide brush, then zoom in for the details.",
 	])
 	add_topic("Frame types", [

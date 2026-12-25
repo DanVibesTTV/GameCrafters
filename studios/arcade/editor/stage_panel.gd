@@ -8,6 +8,8 @@ extends ArenaWavesPanel
 signal segment_opened(index: int)
 ## Segments were added, removed or moved.
 signal segments_changed
+## The selected decoration changed its place in the list.
+signal decor_moved(index: int)
 ## A segment gets a stage from PixelStudio as its look, or with {} a built-in one.
 signal stage_picked(segment: Dictionary, stage: Dictionary)
 
@@ -20,6 +22,8 @@ var stages: Array = []
 var _open_segments := {}
 var _prop := -1
 var _prop_box := HBoxContainer.new()
+var _decor := -1
+var _decor_box := VBoxContainer.new()
 
 
 func _init() -> void:
@@ -29,6 +33,8 @@ func _init() -> void:
 	_add.tooltip_text = "Add a segment at the end of the stage"
 	add_child(_prop_box)
 	move_child(_prop_box, 0)
+	add_child(_decor_box)
+	move_child(_decor_box, 1)
 
 
 func show_waves(definition: Dictionary, types: Dictionary) -> void:
@@ -53,6 +59,7 @@ func show_waves(definition: Dictionary, types: Dictionary) -> void:
 		_rows.add_child(l)
 		_add_wave_rows(_rows, "")
 	show_prop(_prop)
+	show_decor(_decor)
 
 
 ## Unfolds one segment, for example the one clicked on the map.
@@ -91,6 +98,50 @@ func show_prop(index: int) -> void:
 		prop["holds"] = BrawlerBlocks.ITEMS[i - 1] if i > 0 else ""
 		_edited())
 	_prop_box.add_child(pick)
+
+
+## [param index] of the selected decoration, or -1.
+func show_decor(index: int) -> void:
+	var pieces: Array = _definition.get("decor", [])
+	_decor = index if index < pieces.size() else -1
+	for c in _decor_box.get_children():
+		_decor_box.remove_child(c)
+		c.queue_free()
+	_prop_box.visible = _decor < 0
+	if _decor < 0:
+		return
+	var piece: Dictionary = pieces[_decor]
+	_label(_decor_box, "This decoration is")
+	var pick := OptionButton.new()
+	pick.focus_mode = Control.FOCUS_NONE
+	pick.fit_to_longest_item = false
+	pick.clip_text = true
+	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pick.tooltip_text = "Behind: on the wall or the floor, everyone passes in front of it.\nOn the street: fighters pass behind and in front of it, by where they stand. They do not bump into it.\nIn front: it covers the fighters, and fades where someone is behind it."
+	for place in BrawlerFormat.DECOR_PLACES:
+		pick.add_item(BrawlerFormat.DECOR_PLACES[place])
+	pick.select(BrawlerFormat.DECOR_PLACES.keys().find(piece["place"]))
+	pick.item_selected.connect(func(i):
+		piece["place"] = BrawlerFormat.DECOR_PLACES.keys()[i]
+		if piece["place"] == "between":  # it stands on the floor
+			piece["y"] = maxi(piece["y"], BrawlerFormat.FLOOR_TOP)
+		_edited())
+	_decor_box.add_child(pick)
+	var more := HBoxContainer.new()
+	_decor_box.add_child(more)
+	var flip := CheckBox.new()
+	flip.text = "Mirrored"
+	flip.focus_mode = Control.FOCUS_NONE
+	flip.button_pressed = piece["flip"]
+	flip.toggled.connect(func(on):
+		piece["flip"] = on
+		_edited())
+	more.add_child(flip)
+	more.add_child(_button("To the top", "Draw it over the other decorations", func():
+		pieces.erase(piece)
+		pieces.append(piece)
+		decor_moved.emit.call_deferred(pieces.size() - 1)
+		_edited()))
 
 
 # --- Segments --------------------------------------------------------------------

@@ -51,4 +51,18 @@ func strength(strip: int, x: float, behind: Array[Rect2]) -> float:
 		var aside := maxf(r.position.x - x, x - r.end.x)
 		var apart := maxf(r.position.y - high.y, high.x - r.end.y)
 		nearest = minf(nearest, maxf(aside, apart))
-	return lerpf(StageArt.FADED, 1.0, roundf(clampf((nearest - FADE_FROM) / FADE_OVER, 0.0, 1.0) * 8.0) / 8.0)
+	return _faded(nearest)
+
+
+## The same for a single piece in front of the fighters.
+static func strength_of(piece: Rect2, behind: Array[Rect2]) -> float:
+	var nearest := FADE_FROM + FADE_OVER
+	for r in behind:
+		var aside := maxf(r.position.x - piece.end.x, piece.position.x - r.end.x)
+		var apart := maxf(r.position.y - piece.end.y, piece.position.y - r.end.y)
+		nearest = minf(nearest, maxf(aside, apart))
+	return _faded(nearest)
+
+
+static func _faded(distance: float) -> float:
+	return lerpf(StageArt.FADED, 1.0, roundf(clampf((distance - FADE_FROM) / FADE_OVER, 0.0, 1.0) * 8.0) / 8.0)

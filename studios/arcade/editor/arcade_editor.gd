@@ -1179,6 +1179,8 @@ func _build_ui() -> void:
 		_editor_area.add_child(canvas)
 	_level_canvas.selection_changed.connect(_on_selection)
 	_stage_canvas.prop_selected.connect(_stage.show_prop)
+	_stage_canvas.decor_selected.connect(_stage.show_decor)
+	_stage.decor_moved.connect(_stage_canvas.select_decor)
 	_stage_canvas.segment_picked.connect(_stage.open_segment)
 	_canvas = _level_canvas
 	_canvas_scroll = VScrollBar.new()
@@ -1268,6 +1270,7 @@ func _build_left_panel() -> Control:
 	_sprite_panel.changed.connect(_on_types_changed)
 	_sprite_panel.tool_picked.connect(_on_own_tool)
 	_sprite_panel.tool_removed.connect(func(id):
+		_stage_canvas.select_decor(-1)
 		if _canvas.tool == id:
 			_use_select_tool())
 	panel.add_child(_sprite_panel)
@@ -1444,6 +1447,8 @@ func _on_own_tool(id: String) -> void:
 		_set_status("\"%s\" is in the game. Add it to a wave under %s." % [_canvas.art.enemy_types[id]["label"], _waves_title.text])
 		return
 	_canvas.tool = id
+	if id.begins_with(StageCanvas.DECOR):
+		_set_status("Click on the stage to place it, and drag to move it. Delete or right click takes it away.")
 
 
 func _build_right_panel() -> Control:

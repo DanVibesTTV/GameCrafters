@@ -11,19 +11,25 @@ extends LevelCanvas
 
 ## A crate or barrel was picked (its index), or none (-1).
 signal prop_selected(index: int)
+## The same for a decoration.
+signal decor_selected(index: int)
 ## A segment was clicked.
 signal segment_picked(index: int)
 
 ## Pixels next to a segment's end that still grab it.
 const GRAB := 6.0
+## What the tool of a decoration begins with. The sprite's id follows.
+const DECOR := "decor:"
 const EDGE := Color("ffd166")
 
 ## The selected crate or barrel, or -1.
 var prop := -1
+## The selected decoration, or -1.
+var decor := -1
 ## The segment picked last, which the map outlines.
 var segment := 0
 
-enum Hold { NONE, PLAYER, PROP, EDGE }
+enum Hold { NONE, PLAYER, PROP, DECOR, EDGE }
 var _hold := Hold.NONE
 var _hold_offset := Vector2.ZERO
 var _edge := -1
@@ -34,9 +40,11 @@ var _before := {}
 func set_definition(def: Dictionary, assets: Dictionary = {}) -> void:
 	super.set_definition(def, assets)
 	prop = -1
+	decor = -1
 	segment = 0
 	_hold = Hold.NONE
 	prop_selected.emit(-1)
+	decor_selected.emit(-1)
 
 
 func field_size() -> Vector2i:
@@ -77,10 +85,27 @@ func show_segment(index: int) -> void:
 func select_prop(index: int) -> void:
 	prop = index
 	prop_selected.emit(index)
+	if decor >= 0:
+		decor = -1
+		decor_selected.emit(-1)
+	queue_redraw()
+
+
+func select_decor(index: int) -> void:
+	if prop >= 0:
+		prop = -1
+		prop_selected.emit(-1)
+	decor = index
+	decor_selected.emit(index)
 	queue_redraw()
 
 
 func delete_selected() -> void:
+	if decor >= 0:
+		definition["decor"].remove_at(decor)
+		select_decor(-1)
+		changed.emit()
+		return
 	if prop < 0:
 		return
 	definition["props"].remove_at(prop)
@@ -114,7 +139,7 @@ func _gui_input(event: InputEvent) -> void:
 				_jump_minimap(event.position)
 		else:
 			mouse_default_cursor_shape = Control.CURSOR_HSIZE if tool == "select" and _edge_at(event.position) >= 0 else Control.CURSOR_ARROW
-	elif event is InputEventKey and event.pressed and event.keycode in [KEY_DELETE, KEY_BACKSPACE] and prop >= 0:
+	elif event is InputEventKey and event.pressed and event.keycode in [KEY_DELETE, KEY_BACKSPACE] and (prop >= 0 or decor >= 0):
 		delete_selected()
 		accept_event()
 
@@ -136,6 +161,23 @@ func _press(at: Vector2) -> void:
 		_hold = Hold.PROP
 		_hold_offset = pos - p
 		changed.emit()
+	elif tool.begins_with(DECOR):
+		var pieces: Array = definition.get_or_add("decor", [])
+		if pieces.size() >= BrawlerFormat.MAX_DECOR:
+			return
+		# On the street it stands between the fighters, above that it hangs on the wall.
+		var piece := {"sprite": tool.trim_prefix(DECOR), "x": 0, "y": 0, "place": "between" if p.y >= BrawlerFormat.FLOOR_TOP else "behind", "flip": false}
+		pieces.append(piece)
+		_put_decor(piece, p)
+		select_decor(pieces.size() - 1)
+		_hold = Hold.DECOR
+		_hold_offset = Vector2.ZERO
+		changed.emit()
+	elif _decor_hit(p) >= 0:
+		var piece: Dictionary = definition["decor"][_decor_hit(p)]
+		select_decor(_decor_hit(p))
+		_hold = Hold.DECOR
+		_hold_offset = Vector2(piece["x"], piece["y"]) - p
 	else:
 		var hit := _prop_at(p)
 		select_prop(hit)
@@ -148,7 +190,7 @@ func _press(at: Vector2) -> void:
 		elif _edge_at(at) >= 0:
 			_hold = Hold.EDGE
 			_edge = _edge_at(at)
-			_before = {"segments": definition["segments"].duplicate(true), "props": definition["props"].duplicate(true)}
+			_before = {"segments": definition["segments"].duplicate(true), "props": definition["props"].duplicate(true), "decor": definition.get("decor", []).duplicate(true)}
 			_hold_offset = Vector2(BrawlerFormat.segment_start(definition, _edge + 1) - p.x, 0)
 		else:
 			segment = BrawlerFormat.segment_at(definition, p.x)
@@ -165,22 +207,60 @@ func _move_held(at: Vector2) -> void:
 			var pos := _on_floor(p, 12)
 			definition["props"][prop]["x"] = int(pos.x)
 			definition["props"][prop]["y"] = int(pos.y)
+		Hold.DECOR:
+			_put_decor(definition["decor"][decor], p)
 		Hold.EDGE:
 			# Always from what it was, so moving the edge there and back loses nothing.
 			for i in definition["segments"].size():
 				definition["segments"][i]["length"] = _before["segments"][i]["length"]
 			definition["props"].assign(_before["props"].duplicate(true))
+			if definition.has("decor"):
+				definition["decor"].assign(_before["decor"].duplicate(true))
 			BrawlerFormat.set_segment_length(definition, _edge, int(snappedf(p.x, 20)) - BrawlerFormat.segment_start(definition, _edge))
 	changed.emit()
 	queue_redraw()
 
 
 func _erase(at: Vector2) -> void:
+	var piece := _decor_hit(screen_to_stage(at))
+	if piece >= 0:
+		definition["decor"].remove_at(piece)
+		select_decor(-1)
+		changed.emit()
+		return
 	var hit := _prop_at(screen_to_stage(at))
 	if hit >= 0:
 		definition["props"].remove_at(hit)
 		select_prop(-1)
 		changed.emit()
+
+
+func _put_decor(piece: Dictionary, p: Vector2) -> void:
+	var stands: bool = piece["place"] == "between"
+	piece["x"] = int(clampf(roundf(p.x), 0, level_length() - 1))
+	piece["y"] = int(clampf(roundf(p.y), BrawlerFormat.FLOOR_TOP if stands else 1, BrawlerFormat.SCREEN.y))
+
+
+## The decoration to pick at a point: the one in front if several are there. A
+## crate, a barrel or the player wins over one that is behind them.
+func _decor_hit(p: Vector2) -> int:
+	var pieces: Array = definition.get("decor", [])
+	var foot := -1.0
+	var taken := _prop_at(p)
+	if taken >= 0:
+		foot = definition["props"][taken]["y"]
+	elif _is_on(p, Vector2(definition["player"]["x"], definition["player"]["y"]), Vector2(20, 44)):
+		foot = definition["player"]["y"]
+	var best := -1
+	var best_depth := foot
+	for i in pieces.size():
+		if not art.decor_rect(pieces[i]).has_point(p):
+			continue
+		var depth: float = {"behind": 0.0, "between": float(pieces[i]["y"]), "front": 1000.0}[pieces[i]["place"]]
+		if depth >= best_depth:
+			best = i
+			best_depth = depth
+	return best
 
 
 func _on_floor(p: Vector2, margin: float) -> Vector2:
@@ -268,12 +348,21 @@ func _draw() -> void:
 	for i in definition["segments"].size():
 		_draw_segment(i, from)
 		from += float(definition["segments"][i]["length"])
-	var order := range(definition["props"].size())
-	order.sort_custom(func(a, b): return definition["props"][a]["y"] < definition["props"][b]["y"])
-	for i in order:
-		_draw_prop(i)
+	_draw_decor("behind")
+	# Crates, barrels and what stands on the street, from back to front.
+	var standing := []
+	for i in definition["props"].size():
+		standing.append([definition["props"][i]["y"], _draw_prop.bind(i)])
+	var pieces: Array = definition.get("decor", [])
+	for i in pieces.size():
+		if pieces[i]["place"] == "between":
+			standing.append([pieces[i]["y"], _draw_piece.bind(i)])
 	var start := stage_to_screen(Vector2(definition["player"]["x"], definition["player"]["y"]))
-	art.draw_fighter(self, "", "idle", 0, start, 1.0, Color.WHITE, s)
+	standing.append([definition["player"]["y"], func(): art.draw_fighter(self, "", "idle", 0, start, 1.0, Color.WHITE, s)])
+	standing.sort_custom(func(a, b): return a[0] < b[0])
+	for one in standing:
+		one[1].call()
+	_draw_decor("front")
 	StageArt.draw_front(self, definition["segments"], view_bottom, Rect2(0, top, shown, high), s, art, _placed())
 	_label(start + Vector2(-40, 12), "PLAYER", Color("5fd3f3"), 80)
 	draw_rect(Rect2(0, top, shown, high), Color(1, 1, 1, 0.25), false, 1.0)
@@ -292,6 +381,26 @@ func _label(at: Vector2, text: String, color: Color, width := -1.0, font_size :=
 	var align := HORIZONTAL_ALIGNMENT_CENTER if width > 0 else HORIZONTAL_ALIGNMENT_LEFT
 	draw_string_outline(_font, at, text, align, width, font_size, 4, Color(0, 0, 0, 0.8))
 	draw_string(_font, at, text, align, width, font_size, color)
+
+
+func _draw_decor(place: String) -> void:
+	var pieces: Array = definition.get("decor", [])
+	for i in pieces.size():
+		if pieces[i]["place"] == place:
+			_draw_piece(i)
+
+
+func _draw_piece(i: int) -> void:
+	var piece: Dictionary = definition["decor"][i]
+	var r := art.decor_rect(piece)
+	if r.end.x < view_bottom or r.position.x > view_bottom + visible_length():
+		return
+	var strength := 1.0
+	if piece["place"] == "front":
+		strength = StagePicture.strength_of(Rect2(r.position - Vector2(view_bottom, 0), r.size), _placed())
+	art.draw_decor(self, piece, stage_to_screen(Vector2(piece["x"], piece["y"])), pixel_scale(), Color(1, 1, 1, strength))
+	if i == decor:
+		draw_rect(Rect2(stage_to_screen(r.position), r.size * pixel_scale()).grow(1), Color.WHITE, false, 1.0)
 
 
 func _draw_prop(i: int) -> void:

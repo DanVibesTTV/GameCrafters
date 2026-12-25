@@ -77,6 +77,22 @@ func draw_fighter(canvas: CanvasItem, type: String, pose: String, frame: int, fe
 	canvas.draw_set_transform(Vector2.ZERO)
 
 
+## A decoration of a beat 'em up, with the middle of its lower edge on [param foot].
+func draw_decor(canvas: CanvasItem, piece: Dictionary, foot: Vector2, scale := 1.0, tint := Color.WHITE, tick := 0) -> void:
+	var sprite: String = piece["sprite"]
+	if not sprites.has(sprite):
+		return
+	canvas.draw_set_transform(foot.floor(), 0.0, Vector2(-scale if piece["flip"] else scale, scale))
+	sprites.draw(canvas, sprite, Vector2(0, -sprites.art_size(sprite).y / 2.0), 1.0, tint, tick)
+	canvas.draw_set_transform(Vector2.ZERO)
+
+
+## The place a decoration covers on the stage.
+func decor_rect(piece: Dictionary) -> Rect2:
+	var size: Vector2 = sprites.art_size(piece["sprite"]) if sprites.has(piece["sprite"]) else Vector2(16, 16)
+	return Rect2(Vector2(piece["x"], piece["y"]) - Vector2(size.x / 2.0, size.y), size)
+
+
 ## The own picture of a stage segment, or null for the built-in look.
 func stage(segment: Dictionary) -> StagePicture:
 	var id: String = segment.get("picture", "")

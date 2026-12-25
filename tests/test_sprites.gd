@@ -661,3 +661,73 @@ func test_foreground_fades() -> void:
 	var arm := 250 / StageArt.STRIP
 	check.call(own.strength(arm, 100, [Rect2(90, 150, 20, 46)] as Array[Rect2]) == 1.0, "nor high above their heads")
 	check.call(StagePicture.of(_sprite("Small")) == null and StagePicture.of(null) == null, "only stages have layers")
+
+
+func test_decorations() -> void:
+	var sign := _sprite("Neon sign", 32, 16, 2)
+	sign["version"] = 1
+	SpriteLibrary.save(sign)
+	var id: String = sign["sprite_id"]
+	var arcade: Control = load("res://studios/arcade/editor/arcade_editor.gd").new()
+	root.add_child(arcade)
+	await root.get_tree().process_frame
+	var panel: SpritePanel = arcade._sprite_panel
+	check.call(panel._role_pick.is_item_disabled(SpritePanel.ROLES.find("decor")), "a flying game has no decorations")
+	var doc := ArcadeFormat.new_document("Signs", ScrollFrame.WALK)
+	StarterStage.fill(doc["definition"])
+	arcade._open_document(doc, PackedStringArray())
+	check.call(not panel._role_pick.is_item_disabled(SpritePanel.ROLES.find("decor")), "a beat 'em up does")
+	var tool := panel.add_role(sign, "decor", "")
+	var canvas: StageCanvas = arcade._stage_canvas
+	var def: Dictionary = arcade.document["definition"]
+	check.call(canvas.tool == tool and tool == "decor:" + id, "adding it picks its tool")
+	canvas._press(canvas.stage_to_screen(Vector2(200, 80)))
+	canvas._press(canvas.stage_to_screen(Vector2(220, 200)))
+	check.call(def["decor"].size() == 2 and def["decor"][0] == {"sprite": id, "x": 200, "y": 80, "place": "behind", "flip": false}, "a click hangs it on the wall: %s" % str(def["decor"]))
+	check.call(def["decor"][1]["place"] == "between" and canvas.decor == 1, "or puts it on the street, and selects it")
+	check.call(arcade._validate().is_empty(), "the design is valid: %s" % ", ".join(arcade._validate()))
+	arcade._use_select_tool()
+	canvas._press(canvas.stage_to_screen(Vector2(200, 75)))
+	canvas._move_held(canvas.stage_to_screen(Vector2(230, 95)))
+	check.call(canvas.decor == 0 and Vector2(def["decor"][0]["x"], def["decor"][0]["y"]).distance_to(Vector2(230, 100)) < 2.0, "it can be dragged")
+	var place: OptionButton = arcade._stage._decor_box.find_children("*", "OptionButton", true, false)[0]
+	place.item_selected.emit(2)
+	check.call(def["decor"][0]["place"] == "front", "and brought to the front")
+	# It moves along with its segment.
+	var first := int(def["segments"][0]["length"])
+	var second := int(def["segments"][1]["length"])
+	arcade._stage.move_segment(0, 1)
+	check.call(def["decor"][0]["x"] == 230 + second and first > 0, "it moves with its segment")
+	arcade._stage.move_segment(0, 1)
+	arcade._start_playtest()
+	check.call(arcade._runtime != null, "it plays: %s" % arcade._status.text)
+	for i in 3:
+		await root.get_tree().process_frame
+	arcade._stop_playtest()
+	var errors := PackedStringArray()
+	var again := ArcadeFormat.prepare(GamePackage.from_bytes(GamePackage.to_bytes(arcade.document), errors))
+	check.call(again.ok() and again.document["definition"]["decor"].size() == 2, "it is saved with the game")
+	var breaks := {
+		"an unknown place": func(d): d["decor"][0]["place"] = "sky",
+		"a place outside": func(d): d["decor"][0]["y"] = 900,
+		"a missing sprite": func(d): d["decor"][0]["sprite"] = "gone",
+		"a broken list": func(d): d["decor"] = "x",
+		"a broken sprite list": func(d): d["decor_sprites"] = [3],
+	}
+	for what in breaks:
+		var bad: Dictionary = arcade.document.duplicate(true)
+		breaks[what].call(bad["definition"])
+		check.call(not ArcadeFormat.prepare(bad).ok(), "refused: %s" % what)
+	canvas.select_decor(1)
+	canvas.delete_selected()
+	check.call(def["decor"].size() == 1 and canvas.decor == -1, "Delete takes it away")
+	BrawlerFormat.remove_segment(def, 0)
+	check.call(def["decor"].is_empty(), "and so does deleting its segment")
+	canvas.tool = tool
+	canvas._press(canvas.stage_to_screen(Vector2(100, 80)))
+	panel.remove_decor(id)
+	check.call(def["decor"].is_empty() and canvas.decor == -1 and canvas.tool == "select" and arcade.document["assets"]["sprites"].is_empty(), "taking the sprite out takes all of them away")
+	check.call(arcade._validate().is_empty(), "the design is still valid: %s" % ", ".join(arcade._validate()))
+	DirAccess.remove_absolute(SpriteLibrary.saved_path(id))
+	arcade.queue_free()
+	await root.get_tree().process_frame
