@@ -9,7 +9,7 @@ func run(check: Callable, root: Node, name_test: Callable) -> void:
 	_check = check
 	for t in ["test_new_stage_is_valid", "test_old_games_upgrade_unchanged", "test_broken_stages_are_refused", "test_rules_name_segments",
 			"test_blocks_fit_the_genre", "test_combo_chains_only_on_hits", "test_uppercut_throws_enemies_into_others", "test_tough_enemies_do_not_stagger",
-			"test_only_the_same_line_is_hit", "test_jump_kick_and_jumping_over_bottles", "test_special_attacks", "test_props_and_items",
+			"test_only_the_same_line_is_hit", "test_jump_kick_and_jumping_over_bottles", "test_special_attacks", "test_grabs_and_throws", "test_props_and_items",
 			"test_getting_hit_and_losing_lives", "test_enemy_attacks", "test_waves_and_segments", "test_walking_to_the_next_part", "test_on_cue_waves_and_spawns",
 			"test_boss_phases", "test_streaks", "test_same_controls_same_game", "test_starter_stage_can_be_won", "test_editing_segments",
 			"test_every_picture_can_be_drawn", "test_own_sprites_as_fighters"]:
@@ -255,6 +255,70 @@ func test_special_attacks() -> void:
 	_check.call(sim.enemies.all(func(e): return e["hp"] == 14), "a shockwave runs through everyone")
 	sim = _arena([], {"player": _player({"special": "none"})})
 	_check.call(_moves(_press(sim, "special", 20)).is_empty(), "a fighter can do without one")
+
+
+## Walks to the right until the fighter holds someone.
+static func _grab(sim: BrawlerSim) -> Array:
+	return _wait(sim, 20, {"x": 1.0})
+
+
+func test_grabs_and_throws() -> void:
+	var sim := _arena([["thug", 90, 190]])
+	var seen := _grab(sim)
+	_check.call(sim.player_state == "hold" and sim.enemies[0]["state"] == "held" and _count(seen, &"player_grabs") == 1, "walking into an enemy grabs it")
+	seen = _press(sim, "fire", 24)
+	_check.call(_moves(seen) == ["hold_knee"] and sim.enemies[0]["hp"] == 19 and sim.player_state == "hold", "a knee hurts it and keeps the hold")
+	_press(sim, "fire", 24)
+	seen = _press(sim, "fire", 90)
+	_check.call(_moves(seen) == ["toss"] and _count(seen, &"player_throws") == 1 and sim.enemies[0]["hp"] == 4, "after two knees it is thrown (%d)" % sim.enemies[0]["hp"])
+	_check.call(sim.enemies[0]["pos"].x > 150.0 and sim.held.is_empty() and sim.player_state == "free", "it lands further on")
+
+	sim = _arena([["thug", 90, 190], ["thug", 20, 190], ["thug", 24, 215]])
+	_grab(sim)
+	sim.enemies[1]["pos"] = Vector2(30, 190)  # they walked around meanwhile
+	sim.enemies[2]["pos"] = Vector2(30, 215)
+	seen = _press(sim, "fire", 60, {"x": -1.0})
+	_check.call(_count(seen, &"player_throws") == 1 and sim.enemies[0]["pos"].x < sim.player_pos.x and sim.enemies[0]["hp"] == 14, "a throw can go backwards over the head")
+	_check.call(sim.enemies[1]["hp"] == 24 - BrawlerSim.TOSS_DAMAGE and sim.enemies[2]["hp"] == 24, "it takes down who stands in the way, on the same line")
+
+	sim = _arena([["brute", 90, 190], ["boss", 90, 190]])
+	_grab(sim)
+	_check.call(sim.held.is_empty(), "brutes on their feet and bosses cannot be grabbed")
+	sim = _arena([["brute", 86, 190]])
+	sim._set_enemy(sim.enemies[0], "hurt")
+	_grab(sim)
+	_check.call(sim.player_state == "hold", "a staggering brute can be")
+	sim = _arena([["thug", 90, 190]], {"player": _player({"grab": false})})
+	_grab(sim)
+	_check.call(sim.held.is_empty(), "a game can do without grabs")
+
+	sim = _arena([["thug", 90, 190]])
+	_grab(sim)
+	_wait(sim, BrawlerSim.HOLD_TICKS + 5)
+	_check.call(sim.held.is_empty() and sim.enemies[0]["state"] != "held" and sim.player_state == "free", "an enemy breaks free after a while")
+	sim = _arena([["thug", 90, 190]])
+	_grab(sim)
+	sim._hurt_player(5, -1.0, false)
+	_check.call(sim.held.is_empty() and sim.enemies[0]["state"] == "hurt", "a hit from someone else ends the hold")
+	sim = _arena([["thug", 90, 190]])
+	_grab(sim)
+	_press(sim, "special", 16)
+	_check.call(sim.held.is_empty() and sim.enemies[0]["hp"] == 10, "a special attack works out of a hold")
+	sim = _arena([["thug", 90, 190]])
+	_grab(sim)
+	sim.enemies[0]["hp"] = 3
+	_press(sim, "fire", 30)
+	_check.call(sim.enemies.is_empty() and sim.held.is_empty() and sim.player_state == "free", "a knee can beat it")
+	sim = _arena([["thug", 306, 190]])
+	sim.player_pos.x = 290
+	_grab(sim)
+	_wait(sim, 10)
+	_check.call(absf(sim.enemies[0]["pos"].x - sim.player_pos.x) >= 14.0, "at the edge of the screen there is room for both")
+
+	sim = _arena([["thug", 90, 190]], {"rules": [{"event": "move_hits", "condition": {"block": "move_is", "params": {"move": "toss"}}, "actions": [{"block": "add_score", "params": {"amount": 9}}]}]})
+	_grab(sim)
+	_press(sim, "fire", 60, {"x": 1.0})
+	_check.call(sim.score == 9, "rules hear about a throw")
 
 
 func test_props_and_items() -> void:

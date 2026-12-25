@@ -14,7 +14,8 @@ extends RefCounted
 ##   is "on_cue" and comes with "Send wave".
 ##   "props": [{"type" (BrawlerBlocks.PROPS), "x", "y", "holds" (an item or "")}]
 ##   "player": lives, speed, health, combo (a list of BrawlerBlocks.MOVES),
-##   special (BrawlerBlocks.SPECIALS), x, y and sprite.
+##   special (BrawlerBlocks.SPECIALS), grab (whether walking into an enemy grabs
+##   it; true if missing), x, y and sprite.
 ## "x" runs along the stage and "y" is where the feet are, from FLOOR_TOP at
 ## the back to FLOOR_BOTTOM at the front.
 
@@ -30,7 +31,7 @@ static func default_definition() -> Dictionary:
 	var def := {
 		"seed": 1,
 		"field": {"width": SCREEN.x, "height": SCREEN.y, "scroll": ScrollFrame.WALK},
-		"player": {"x": 60, "y": 190, "lives": 3, "speed": 85, "health": 100, "combo": BrawlerBlocks.DEFAULT_COMBO.duplicate(), "special": "spin", "sprite": ""},
+		"player": {"x": 60, "y": 190, "lives": 3, "speed": 85, "health": 100, "combo": BrawlerBlocks.DEFAULT_COMBO.duplicate(), "special": "spin", "grab": true, "sprite": ""},
 		"background": GameBackground.default_settings(),
 		"segments": [BrawlerBlocks.default_segment("segment-1", "Segment 1")],
 		"props": [],
@@ -176,6 +177,8 @@ static func check(definition: Dictionary, enemy_types: Dictionary) -> PackedStri
 		errors.append("The combo needs 1 to %d moves." % BrawlerBlocks.MAX_COMBO)
 	if not player.get("special") in BrawlerBlocks.SPECIALS:
 		errors.append("The special attack is unknown.")
+	if typeof(player.get("grab", true)) != TYPE_BOOL:
+		errors.append("The player's \"grab\" setting is broken.")
 	if not _number(player["x"], 10, SCREEN.x - 10) or not _number(player["y"], FLOOR_TOP, FLOOR_BOTTOM):
 		errors.append("The player starts outside the first screen's floor.")
 	if not definition["enemies"] is Array or not definition["enemies"].is_empty() or not definition["blocks"] is Array or not definition["blocks"].is_empty():

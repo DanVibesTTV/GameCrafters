@@ -42,6 +42,8 @@ const MOVES := {
 const OTHER_MOVES := {
 	"jump_kick": {"label": "Jump kick", "damage": 8, "reach": 24.0, "hit_at": 0, "ticks": 0, "effect": "down", "step": 0.0},
 	"pipe": {"label": "Pipe", "damage": 12, "reach": 38.0, "hit_at": 8, "ticks": 24, "effect": "down", "step": 3.0},
+	"hold_knee": {"label": "Knee in a hold", "damage": 5, "reach": 0.0, "hit_at": 6, "ticks": 16, "effect": "stagger", "step": 0.0},
+	"toss": {"label": "Throw", "damage": 10, "reach": 0.0, "hit_at": 12, "ticks": 26, "effect": "down", "step": 0.0},
 	"spin": {"label": "Spin attack", "damage": 14, "reach": 36.0, "hit_at": 6, "ticks": 34, "effect": "launch", "around": true, "step": 0.0},
 	"shockwave": {"label": "Shockwave", "damage": 10, "reach": 20.0, "hit_at": 10, "ticks": 30, "effect": "down", "step": 0.0},
 }
@@ -71,6 +73,7 @@ const VALUE_LABELS := {
 
 const SOUND_MOMENTS := {
 	"swing": "Attack swings", "hit": "Light hit lands", "heavy_hit": "Heavy hit lands", "jump": "Fighter jumps", "special": "Special attack",
+	"grab": "Enemy is grabbed", "throw": "Enemy is thrown",
 	"enemy_attack": "Enemy attacks", "enemy_down": "Enemy hits the floor", "enemy_destroyed": "Enemy is beaten", "boss_destroyed": "Boss is beaten",
 	"prop_hit": "Crate or barrel is hit", "prop_broken": "Crate or barrel breaks",
 	"player_hit": "Fighter gets hit", "life_lost": "Fighter loses a life", "powerup": "Item picked up", "go": "Segment cleared",
@@ -78,6 +81,7 @@ const SOUND_MOMENTS := {
 }
 const DEFAULT_SOUNDS := {
 	"swing": "builtin-whoosh", "hit": "builtin-punch", "heavy_hit": "builtin-heavy-punch", "jump": "builtin-hop", "special": "builtin-spin-attack",
+	"grab": "builtin-grab", "throw": "builtin-low-whoosh",
 	"enemy_attack": "builtin-low-whoosh", "enemy_down": "builtin-body-fall", "enemy_destroyed": "builtin-knock-out", "boss_destroyed": "builtin-big-explosion",
 	"prop_hit": "builtin-wood-knock", "prop_broken": "builtin-crate-break",
 	"player_hit": "builtin-ouch", "life_lost": "builtin-shield-down", "powerup": "builtin-power-up", "go": "builtin-go",
@@ -191,6 +195,8 @@ static func moment_of(event: GameEvent) -> String:
 	match event.type:
 		&"player_swings": return "special" if event.data["move"] in SPECIALS else "swing"
 		&"player_jumps": return "jump"
+		&"player_grabs": return "grab"
+		&"player_throws": return "throw"
 		&"enemy_hurt": return "hit" if event.data["effect"] == "stagger" else "heavy_hit"
 		&"enemy_attacks": return "enemy_attack"
 		&"enemy_lands": return "enemy_down"

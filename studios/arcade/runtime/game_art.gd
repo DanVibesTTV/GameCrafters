@@ -5,7 +5,7 @@ extends RefCounted
 ## and the running game both draw through this, so they always match.
 
 ## How far a beat 'em up's own sprites lean in some poses (to the front, in radians).
-const SPRITE_LEAN := {"hurt": -0.3, "fall": -1.1, "lie": -PI / 2, "rise": -0.6, "wind": -0.15, "lunge_wind": -0.2, "lunge": 0.5,
+const SPRITE_LEAN := {"held": 0.25, "hurt": -0.3, "fall": -1.1, "lie": -PI / 2, "rise": -0.6, "wind": -0.15, "lunge_wind": -0.2, "lunge": 0.5,
 	"throw_wind": -0.25, "throw": 0.25, "slam_wind": -0.3, "slam": 0.4, "jump_kick": -0.35}
 
 ## The game's enemy and block types, built-in and its own.

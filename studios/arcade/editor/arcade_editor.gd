@@ -667,7 +667,7 @@ func _start_playtest() -> void:
 	get_viewport().gui_release_focus()
 	_runtime.start()
 	if _walking():
-		_set_status("Playtesting. Arrows/WASD walk, Space or J hits, X or K jumps, C or L is the special attack, Esc pauses.")
+		_set_status("Playtesting. Arrows/WASD walk, Space or J hits, X or K jumps, C or L is the special attack. Walk into an enemy to grab it. Esc pauses.")
 		return
 	_set_status("Playtesting. Arrows/WASD move, %s, Esc pauses." % ("Space fires" if not _still() else {
 		"free": "the mouse aims and fires", "move": "Space fires where you fly", "auto": "the ship fires by itself"}[document["definition"]["player"]["aim"]]))

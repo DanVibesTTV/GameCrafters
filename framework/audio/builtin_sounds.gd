@@ -45,6 +45,7 @@ const FIGHTING := {
 	"low-whoosh": ["Low whoosh", "sine", {"volume": 0.18, "noise": 1.0, "pitch": 52, "pitch_end": 68, "slide": 0.12, "attack": 0.03, "hold": 0.03, "fade": 0.12, "bright": 0.45, "bright_end": 0.65, "vary": 1.0}],
 	"punch": ["Punch", "square", {"volume": 0.36, "noise": 0.85, "pitch": 62, "pitch_end": 40, "slide": 0.05, "hold": 0.02, "fade": 0.08, "bright": 0.85, "bright_end": 0.4, "vary": 1.2}],
 	"heavy-punch": ["Heavy punch", "square", {"volume": 0.55, "noise": 0.75, "pitch": 52, "pitch_end": 28, "slide": 0.12, "hold": 0.04, "fade": 0.18, "bright": 0.85, "bright_end": 0.3, "vary": 1.0}],
+	"grab": ["Grab", "triangle", {"volume": 0.36, "noise": 0.9, "pitch": 58, "pitch_end": 66, "slide": 0.05, "attack": 0.01, "hold": 0.02, "fade": 0.09, "bright": 0.7, "bright_end": 0.35, "vary": 1.0}],
 	"knock-out": ["Knock-out", "saw", {"volume": 0.4, "noise": 0.45, "pitch": 67, "pitch_end": 36, "slide": 0.32, "wobble": 1.0, "wobble_speed": 14, "hold": 0.06, "fade": 0.3, "bright": 0.85, "bright_end": 0.35, "vary": 2.0}],
 	"body-fall": ["Body fall", "triangle", {"volume": 0.5, "noise": 0.6, "pitch": 42, "pitch_end": 26, "slide": 0.08, "hold": 0.02, "fade": 0.14, "bright": 0.6, "bright_end": 0.25, "vary": 1.0}],
 	"ouch": ["Ouch", "saw", {"volume": 0.42, "noise": 0.35, "pitch": 64, "pitch_end": 46, "slide": 0.14, "hold": 0.04, "fade": 0.16, "bright": 0.85, "bright_end": 0.5, "vary": 1.0}],

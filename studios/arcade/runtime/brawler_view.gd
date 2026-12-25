@@ -265,6 +265,7 @@ static func enemy_pose(e: Dictionary, tick: int) -> Array:
 		"strike":
 			return ["hook", 1 if e["st"] < 10 else 2] if e["attack"] == "punch" else [e["attack"], 0]
 		"hurt": return ["hurt", 0 if e["st"] < 6 else 1]
+		"held": return ["fall" if e["z"] > 0.0 else "held", 0]
 		"fall", "lie", "rise": return [e["state"], 0]
 	return ["walk", (tick / 7 + int(e["id"])) % 6] if e["moving"] else ["idle", (tick / 24 + int(e["id"])) % 2]
 
@@ -296,6 +297,10 @@ static func player_pose(s: BrawlerSim) -> Array:
 			if s.player_move == "spin":
 				return ["spin", s.player_tick / 4 % 3]
 			return [s.player_move, 0 if s.player_tick < maxi(2, hit_at - 2) else (1 if s.player_tick < hit_at + 7 else 2)]
+		"hold":
+			if s.player_move == "hold_knee":
+				return ["hold_knee", 0 if s.player_tick < 4 else (1 if s.player_tick < 11 else 2)]
+			return ["hold", 0]
 		"air": return ["jump_kick" if s.player_move != "" else "jump", 0]
 		"hurt": return ["hurt", 0 if s.player_tick < 6 else 1]
 		"fall", "lie", "rise": return [s.player_state, 0]
