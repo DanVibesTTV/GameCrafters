@@ -11,6 +11,7 @@ signal waves_changed
 ## A wave has a new name (already reported as a change).
 signal wave_renamed
 
+var _definition: Dictionary = {}
 var _waves: Array = []
 var _types: Dictionary = {}
 var _rows := VBoxContainer.new()
@@ -19,6 +20,8 @@ var _add := Button.new()
 var _open := {}
 ## The open controls hold the newest values, so there is nothing to rebuild.
 var _editing := false
+## Turns a setting's value into its name.
+var _label_of: Callable = ShooterBlocks.value_label
 
 
 func _init() -> void:
@@ -57,6 +60,7 @@ static func _is_number(value) -> bool:
 func show_waves(definition: Dictionary, types: Dictionary) -> void:
 	if _editing:
 		return
+	_definition = definition
 	_waves = definition["waves"]
 	_types = types
 	_add.disabled = _waves.size() >= ArcadeFormat.MAX_WAVES
@@ -70,10 +74,18 @@ func show_waves(definition: Dictionary, types: Dictionary) -> void:
 
 
 func add_wave() -> void:
-	var n := _waves.size() + 1
-	while _waves.any(func(w): return w["id"] == "wave-%d" % n):
+	var n := _free_number(_waves, "wave-%d")
+	_append(ShooterBlocks.default_arena_wave("wave-%d" % n, "Wave %d" % n))
+
+
+static func _free_number(items: Array, pattern: String) -> int:
+	var n := items.size() + 1
+	while items.any(func(item): return item["id"] == pattern % n):
 		n += 1
-	var wave := ShooterBlocks.default_arena_wave("wave-%d" % n, "Wave %d" % n)
+	return n
+
+
+func _append(wave: Dictionary) -> void:
 	_waves.append(wave)
 	_open = {wave["id"]: true}
 	waves_changed.emit()
@@ -129,22 +141,52 @@ func _wave_row(index: int) -> Control:
 			_open[wave["id"]] = true
 		_reshaped_view.call_deferred()))
 	var up := _button("^", "Earlier", func(): move_wave.call_deferred(index, -1))
-	up.disabled = index == 0
+	up.disabled = not _can_move(index, -1)
 	row.add_child(up)
 	var down := _button("v", "Later", func(): move_wave.call_deferred(index, 1))
-	down.disabled = index == _waves.size() - 1
+	down.disabled = not _can_move(index, 1)
 	row.add_child(down)
 	row.add_child(_button("x", "Delete this wave", func(): remove_wave.call_deferred(index)))
 	return row
 
 
+func _can_move(index: int, by: int) -> bool:
+	return index + by >= 0 and index + by < _waves.size()
+
+
 ## Folding a wave is not an edit, so the design stays unchanged.
 func _reshaped_view() -> void:
-	show_waves({"waves": _waves}, _types)
+	show_waves(_definition, _types)
 
 
 func _wave_settings(wave: Dictionary) -> Control:
 	var box := VBoxContainer.new()
+	_group_rows(box, wave)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	box.add_child(grid)
+	_pick_row(grid, wave, "Appear", "spawn", ShooterBlocks.SPAWN_PLACES, "Where the enemies appear. A closing ring shows each place just before.")
+	_pick_row(grid, wave, "Movement", "path", ShooterBlocks.ARENA_PATHS, "How this wave's enemies move")
+	_pick_row(grid, wave, "Shots", "fire", ShooterBlocks.ARENA_FIRE_PATTERNS, "How this wave's enemies shoot")
+	_pick_row(grid, wave, "Blocks", "terrain", ShooterBlocks.TERRAIN_MODES, "Whether this wave's enemies go around blocks or fly over them. Bosses always fly over.")
+	_spin_row(grid, wave, "Speed %", "speed", 25, 300, 5, "Movement speed compared with the enemy type's normal speed")
+	_spin_row(grid, wave, "Shot speed %", "shot_speed", 50, 250, 5, "How fast this wave's shots fly, compared with normal")
+	_spin_row(grid, wave, "Gap (s)", "gap", 0, 10, 0.1, "Seconds between enemies (0 = all at once)")
+	_spin_row(grid, wave, "Break before (s)", "delay", 0, 60, 1, "Seconds between the end of the last wave and this one")
+	_spin_row(grid, wave, "Next after (s)", "next_after", 0, 300, 5, "The next wave comes after this many seconds even if enemies are left (0 = only when all are gone)")
+	var cue := CheckBox.new()
+	cue.text = "Wait for \"Send wave\""
+	cue.tooltip_text = "This wave only comes when a rule uses the \"Send wave\" block on it"
+	cue.button_pressed = wave.get("on_cue", false)
+	cue.toggled.connect(func(on):
+		wave["on_cue"] = on
+		_edited())
+	box.add_child(cue)
+	return box
+
+
+## Which enemies the wave has: "6 x Grunt".
+func _group_rows(box: Control, wave: Dictionary) -> void:
 	var groups: Array = wave["groups"]
 	var ids := _types.keys()
 	for i in groups.size():
@@ -176,27 +218,6 @@ func _wave_settings(wave: Dictionary) -> Control:
 		_reshaped())
 	more.disabled = groups.size() >= ArcadeFormat.MAX_GROUPS
 	box.add_child(more)
-	var grid := GridContainer.new()
-	grid.columns = 2
-	box.add_child(grid)
-	_pick_row(grid, wave, "Appear", "spawn", ShooterBlocks.SPAWN_PLACES, "Where the enemies appear. A closing ring shows each place just before.")
-	_pick_row(grid, wave, "Movement", "path", ShooterBlocks.ARENA_PATHS, "How this wave's enemies move")
-	_pick_row(grid, wave, "Shots", "fire", ShooterBlocks.ARENA_FIRE_PATTERNS, "How this wave's enemies shoot")
-	_pick_row(grid, wave, "Blocks", "terrain", ShooterBlocks.TERRAIN_MODES, "Whether this wave's enemies go around blocks or fly over them. Bosses always fly over.")
-	_spin_row(grid, wave, "Speed %", "speed", 25, 300, 5, "Movement speed compared with the enemy type's normal speed")
-	_spin_row(grid, wave, "Shot speed %", "shot_speed", 50, 250, 5, "How fast this wave's shots fly, compared with normal")
-	_spin_row(grid, wave, "Gap (s)", "gap", 0, 10, 0.1, "Seconds between enemies (0 = all at once)")
-	_spin_row(grid, wave, "Break before (s)", "delay", 0, 60, 1, "Seconds between the end of the last wave and this one")
-	_spin_row(grid, wave, "Next after (s)", "next_after", 0, 300, 5, "The next wave comes after this many seconds even if enemies are left (0 = only when all are gone)")
-	var cue := CheckBox.new()
-	cue.text = "Wait for \"Send wave\""
-	cue.tooltip_text = "This wave only comes when a rule uses the \"Send wave\" block on it"
-	cue.button_pressed = wave.get("on_cue", false)
-	cue.toggled.connect(func(on):
-		wave["on_cue"] = on
-		_edited())
-	box.add_child(cue)
-	return box
 
 
 func _pick_row(grid: Control, wave: Dictionary, label: String, key: String, values: Array, tip: String) -> void:
@@ -206,7 +227,7 @@ func _pick_row(grid: Control, wave: Dictionary, label: String, key: String, valu
 	pick.focus_mode = Control.FOCUS_NONE
 	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for v in values:
-		pick.add_item(ShooterBlocks.value_label(v))
+		pick.add_item(_label_of.call(v))
 	pick.select(maxi(0, values.find(wave.get(key))))
 	pick.item_selected.connect(func(i):
 		wave[key] = values[i]

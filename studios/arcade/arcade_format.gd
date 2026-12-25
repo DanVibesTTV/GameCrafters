@@ -1,6 +1,7 @@
 class_name ArcadeFormat
 extends RefCounted
-## Versioned game definition for the arcade space shooter, with migrations.
+## Versioned game definition for the arcade studio's games (shooters, Wave
+## Survival and beat 'em ups), with migrations.
 ##
 ## Version history:
 ##   1  First draft format: fixed points per enemy type ("points_per_enemy").
@@ -47,6 +48,10 @@ extends RefCounted
 ##      "background" (see [GameBackground], the standard one if missing).
 ##      In Wave Survival "player.turns" and "turns" of an own enemy type let
 ##      their sprite turn to where it faces (false if missing).
+##  15  Beat 'em ups: a third genre (GENRE_BRAWLER) with "field.scroll" "walk".
+##      "segments" are the parts of its stage, each with a look, a length and
+##      waves; "props" are crates and barrels; "player" has health, a combo and
+##      a special attack. See [BrawlerFormat]. Other games are unchanged.
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
@@ -56,7 +61,10 @@ extends RefCounted
 const GENRE := "arcade.shooter"
 ## Wave Survival: enemies come in waves around the ship on a fixed square map.
 const GENRE_SURVIVAL := "arcade.survival"
-const CURRENT_VERSION := 14
+## Beat 'em ups: walk along a stage of segments and fight the waves in each.
+const GENRE_BRAWLER := "arcade.brawler"
+const GENRES := [GENRE, GENRE_SURVIVAL, GENRE_BRAWLER]
+const CURRENT_VERSION := 15
 const MAX_WAVES := 64
 const MAX_BLOCKS := 4000
 const MAX_SECTIONS := 64
@@ -73,20 +81,27 @@ const MAX_GROUP_COUNT := 100
 
 
 static func migrations() -> Dictionary:
-	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10, 10: _migrate_v10_to_v11, 11: _migrate_v11_to_v12, 12: _migrate_v12_to_v13, 13: _migrate_v13_to_v14}
+	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10, 10: _migrate_v10_to_v11, 11: _migrate_v11_to_v12, 12: _migrate_v12_to_v13, 13: _migrate_v13_to_v14, 14: _migrate_v14_to_v15}
 
 
-## [param scroll]: ScrollFrame.UP, ScrollFrame.RIGHT for a side-scroller, or
-## ScrollFrame.NONE for Wave Survival.
+## [param scroll]: ScrollFrame.UP, ScrollFrame.RIGHT for a side-scroller,
+## ScrollFrame.NONE for Wave Survival, or ScrollFrame.WALK for a beat 'em up.
 static func new_document(title: String = "Untitled shooter", scroll: String = ScrollFrame.UP) -> Dictionary:
 	return {
 		"format_version": CURRENT_VERSION,
-		"manifest": GamePackage.new_manifest(GENRE_SURVIVAL if scroll == ScrollFrame.NONE else GENRE, title),
+		"manifest": GamePackage.new_manifest(genre_for(scroll), title),
 		"definition": default_definition(scroll),
 	}
 
 
+## The genre of games with this scroll direction.
+static func genre_for(scroll: String) -> String:
+	return {ScrollFrame.NONE: GENRE_SURVIVAL, ScrollFrame.WALK: GENRE_BRAWLER}.get(scroll, GENRE)
+
+
 static func default_definition(scroll: String = ScrollFrame.UP) -> Dictionary:
+	if scroll == ScrollFrame.WALK:
+		return BrawlerFormat.default_definition()
 	var def := _shooter_definition(scroll)
 	if scroll == ScrollFrame.NONE:
 		def["field"] = {"width": ARENA_SIZE, "height": ARENA_SIZE, "scroll": scroll}
@@ -168,7 +183,7 @@ static func prepare(document: Dictionary) -> FormatMigrator.Result:
 	var other := GamePackage.genre_of(document)
 	if other != "" and not other.begins_with("arcade."):
 		var refused := FormatMigrator.Result.new()
-		refused.errors.append("This is a \"%s\" game, not a space shooter." % other)
+		refused.errors.append("This is a \"%s\" game, not an arcade game." % other)
 		return refused
 	var result := FormatMigrator.upgrade(document, CURRENT_VERSION, migrations())
 	if not result.ok():
@@ -178,15 +193,15 @@ static func prepare(document: Dictionary) -> FormatMigrator.Result:
 		result.errors.append("The design has no manifest.")
 		return result
 	result.errors.append_array(GamePackage.validate_manifest(manifest))
-	if not manifest.get("genre", "") in [GENRE, GENRE_SURVIVAL]:
-		result.errors.append("This is a \"%s\" game, not a space shooter." % manifest.get("genre", "?"))
+	if not manifest.get("genre", "") in GENRES:
+		result.errors.append("This is a \"%s\" game, not an arcade game." % manifest.get("genre", "?"))
 	if not result.ok():
 		return result
 	result.errors.append_array(validate_definition(result.document.get("definition", {})))
-	if result.ok() and is_arena(result.document["definition"]) != (manifest["genre"] == GENRE_SURVIVAL):
+	if result.ok() and genre_for(result.document["definition"]["field"]["scroll"]) != manifest["genre"]:
 		result.errors.append("The game's genre does not match its map.")
 	if result.ok():
-		result.errors.append_array(AssetChecks.check_music(result.document, ShooterBlocks.library()))
+		result.errors.append_array(AssetChecks.check_music(result.document, ShooterBlocks.library_for(result.document["definition"])))
 		result.errors.append_array(AssetChecks.check_sprites(result.document, sprite_uses(result.document["definition"]), "Remove it in My sprites and add it again."))
 		result.errors.append_array(AssetChecks.check_sounds(result.document, sound_uses(result.document["definition"])))
 	return result
@@ -196,7 +211,7 @@ static func prepare(document: Dictionary) -> FormatMigrator.Result:
 static func sprite_uses(definition: Dictionary) -> Array:
 	var uses := []
 	if definition["player"].get("sprite", "") != "":
-		uses.append({"name": "The player ship", "sprite": definition["player"]["sprite"]})
+		uses.append({"name": "The player" if ScrollFrame.is_walking(definition) else "The player ship", "sprite": definition["player"]["sprite"]})
 	if GameBackground.settings_of(definition)["sprite"] != "":
 		uses.append({"name": "The background", "sprite": definition["background"]["sprite"]})
 	for t in definition["enemy_types"] + definition["block_types"]:
@@ -209,16 +224,17 @@ static func sprite_uses(definition: Dictionary) -> Array:
 static func sound_uses(definition: Dictionary) -> Array:
 	var uses := []
 	var sounds: Dictionary = definition["sounds"]
+	var labels := ShooterBlocks.sound_moments(definition)
 	for moment in sounds["moments"]:
-		uses.append({"name": "\"%s\"" % ShooterBlocks.SOUND_MOMENTS.get(moment, moment), "sound": sounds["moments"][moment], "loop": false})
+		uses.append({"name": "\"%s\"" % labels.get(moment, moment), "sound": sounds["moments"][moment], "loop": false})
 	if sounds["background"] != "":
 		uses.append({"name": "The background", "sound": sounds["background"], "loop": true})
 	if sounds["ship"] != "":
-		uses.append({"name": "The moving ship", "sound": sounds["ship"], "loop": true})
+		uses.append({"name": "The moving player", "sound": sounds["ship"], "loop": true})
 	for type in sounds["enemies"]:
 		uses.append({"name": "The movement of an enemy", "sound": sounds["enemies"][type], "loop": true})
 	var rules: Array = definition["rules"]
-	var lib := ShooterBlocks.library()
+	var lib := ShooterBlocks.library_for(definition)
 	for i in rules.size():
 		for a in rules[i].get("actions", []):
 			var params: Dictionary = lib.actions.get(a.get("block", ""), {}).get("params", {})
@@ -229,7 +245,7 @@ static func sound_uses(definition: Dictionary) -> Array:
 
 
 ## Problems in the shape of the sound settings.
-static func check_sound_settings(sounds, enemy_types: Dictionary) -> PackedStringArray:
+static func check_sound_settings(sounds, enemy_types: Dictionary, moments: Dictionary = ShooterBlocks.SOUND_MOMENTS) -> PackedStringArray:
 	var errors := PackedStringArray()
 	if typeof(sounds) != TYPE_DICTIONARY or typeof(sounds.get("moments")) != TYPE_DICTIONARY or typeof(sounds.get("enemies")) != TYPE_DICTIONARY \
 			or typeof(sounds.get("background")) != TYPE_STRING or typeof(sounds.get("ship")) != TYPE_STRING \
@@ -237,7 +253,7 @@ static func check_sound_settings(sounds, enemy_types: Dictionary) -> PackedStrin
 		errors.append("The sound settings are broken.")
 		return errors
 	for moment in sounds["moments"]:
-		if not ShooterBlocks.SOUND_MOMENTS.has(moment):
+		if not moments.has(moment):
 			errors.append("A sound is set for a moment that does not exist (\"%s\")." % moment)
 	for type in sounds["enemies"]:
 		if not enemy_types.has(type):
@@ -251,8 +267,9 @@ static func check_own_types(definition: Dictionary) -> PackedStringArray:
 	var errors := PackedStringArray()
 	if typeof(definition.get("player")) != TYPE_DICTIONARY or typeof(definition["player"].get("sprite", "")) != TYPE_STRING \
 			or typeof(definition["player"].get("turns", false)) != TYPE_BOOL:
-		errors.append("The player ship's settings are broken.")
-	for kind in [["enemy_types", ShooterBlocks.ENEMY_TYPES, "enemy"], ["block_types", ShooterBlocks.BLOCK_TYPES, "block"]]:
+		errors.append("The player's settings are broken.")
+	var builtin := ShooterBlocks.builtin_enemies(definition)
+	for kind in [["enemy_types", builtin, "enemy"], ["block_types", ShooterBlocks.BLOCK_TYPES, "block"]]:
 		var types = definition.get(kind[0])
 		if typeof(types) != TYPE_ARRAY or types.size() > MAX_OWN_TYPES:
 			errors.append("The list of this game's own %s types is broken or has more than %d." % [kind[2], MAX_OWN_TYPES])
@@ -277,7 +294,7 @@ static func check_own_types(definition: Dictionary) -> PackedStringArray:
 		errors.append("The hitpoints of this game's enemies are broken.")
 	elif errors.is_empty():
 		for type in hitpoints:
-			if not ShooterBlocks.ENEMY_TYPES.has(type) and not definition["enemy_types"].any(func(t): return t["id"] == type):
+			if not builtin.has(type) and not definition["enemy_types"].any(func(t): return t["id"] == type):
 				errors.append("Hitpoints are set for an enemy type that does not exist (\"%s\")." % type)
 			elif not _in_range(hitpoints[type], 1, ShooterBlocks.MAX_HITPOINTS):
 				errors.append("Enemy hitpoints must be between 1 and %d." % ShooterBlocks.MAX_HITPOINTS)
@@ -310,9 +327,11 @@ static func validate_definition(definition) -> PackedStringArray:
 	if typeof(music) != TYPE_DICTIONARY or typeof(music.get("song")) != TYPE_STRING or typeof(music.get("start_section")) != TYPE_STRING:
 		errors.append("The music settings are broken.")
 		return errors
-	errors.append_array(check_sound_settings(definition.get("sounds"), enemy_types))
+	errors.append_array(check_sound_settings(definition.get("sounds"), enemy_types, ShooterBlocks.sound_moments(definition)))
 	if not errors.is_empty():
 		return errors
+	if ScrollFrame.is_walking(definition):
+		return BrawlerFormat.check(definition, enemy_types)
 	var player: Dictionary = definition["player"]
 	if int(player.get("lives", 0)) < 1:
 		errors.append("The player needs at least one life.")
@@ -551,6 +570,8 @@ static func blocked_at(definition: Dictionary) -> int:
 ## The editor shows these as hints. Expects a valid definition.
 static func hints(definition: Dictionary) -> PackedStringArray:
 	var out := PackedStringArray()
+	if ScrollFrame.is_walking(definition):
+		out.append_array(BrawlerFormat.hints(definition))
 	var sent := {}
 	var rules: Array = definition.get("rules", [])
 	for i in rules.size():
@@ -577,7 +598,7 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 	for s in definition.get("sections", []):
 		if section_end(definition, s["id"]) < 0:
 			out.append("Section \"%s\" has no blocks, so it is never passed." % s["name"])
-	if is_arena(definition):
+	if is_arena(definition) or ScrollFrame.is_walking(definition):
 		return out
 	var closed := blocked_at(definition)
 	if closed >= 0:
@@ -586,6 +607,11 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 
 
 # --- Migrations ---------------------------------------------------------------
+
+## v15 adds beat 'em ups. Nothing changes for the other genres.
+static func _migrate_v14_to_v15(doc: Dictionary) -> Dictionary:
+	return doc
+
 
 ## v14 adds Wave Survival. Nothing changes for scrolling shooters.
 static func _migrate_v13_to_v14(doc: Dictionary) -> Dictionary:

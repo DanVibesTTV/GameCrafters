@@ -33,7 +33,7 @@ func _test_format(check: Callable) -> void:
 		var back := PinballFormat.prepare(GamePackage.from_bytes(GamePackage.to_bytes(doc), errors))
 		check.call(errors.is_empty() and back.ok(), "%s table survives being a file" % kind)
 	var arcade := ArcadeFormat.prepare(StarterTable.new_document("empty"))
-	check.call(not arcade.ok() and arcade.errors[0].contains("not a space shooter"), "the arcade refuses a table")
+	check.call(not arcade.ok() and arcade.errors[0].contains("not an arcade game"), "the arcade refuses a table")
 	var table := PinballFormat.prepare(ArcadeFormat.new_document())
 	check.call(not table.ok() and table.errors[0].contains("not a pinball table"), "pinball refuses a shooter")
 

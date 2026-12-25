@@ -30,7 +30,7 @@ func _init() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
 	add_child(box)
-	box.add_child(_text("Build your own space shooter", 24, Color("ffd166")))
+	box.add_child(_text("Build your own arcade game", 24, Color("ffd166")))
 	box.add_child(_text("Place enemies, set the rules with blocks and play your game right away. No coding needed.", 16, Color.WHITE))
 	var guide := _choice("Show me how", "Build your first changes in seven small steps", load("res://app/branding/icon.png"))
 	guide.add_theme_stylebox_override("normal", StudioTheme.box("154052", "5ae3e8", 7))

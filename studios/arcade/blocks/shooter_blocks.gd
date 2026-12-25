@@ -120,6 +120,25 @@ static func enemy_type_ids() -> Array:
 	return ENEMY_TYPES.keys()
 
 
+## The built-in enemy types of a game's genre.
+static func builtin_enemies(definition: Dictionary) -> Dictionary:
+	return BrawlerBlocks.ENEMY_TYPES if ScrollFrame.is_walking(definition) else ENEMY_TYPES
+
+
+## Points for each built-in enemy type in a new design of the same genre.
+static func default_points(definition: Dictionary) -> Dictionary:
+	return BrawlerBlocks.DEFAULT_POINTS if ScrollFrame.is_walking(definition) else DEFAULT_POINTS
+
+
+## Moments that can have a sound in a game of this genre.
+static func sound_moments(definition: Dictionary) -> Dictionary:
+	return BrawlerBlocks.SOUND_MOMENTS if ScrollFrame.is_walking(definition) else SOUND_MOMENTS
+
+
+static func default_sounds(definition: Dictionary) -> Dictionary:
+	return BrawlerBlocks.DEFAULT_SOUNDS if ScrollFrame.is_walking(definition) else DEFAULT_SOUNDS
+
+
 static func value_label(value, sideways := false) -> String:
 	var v := String(value)
 	if sideways and SIDEWAYS_LABELS.has(v):
@@ -136,7 +155,7 @@ static func value_label(value, sideways := false) -> String:
 ## along the flight path (its width in a side-scroller), so the simulation can
 ## bring big enemies in from fully off screen.
 static func enemy_catalog(definition: Dictionary) -> Dictionary:
-	var out := _catalog(ENEMY_TYPES, definition.get("enemy_types", []), ["sprite", "radius", "height"])
+	var out := _catalog(builtin_enemies(definition), definition.get("enemy_types", []), ["sprite", "radius", "height"])
 	for t in definition.get("enemy_types", []):
 		out[t["id"]]["width"] = t.get("width", t["height"])
 		out[t["id"]]["turns"] = t.get("turns", false)
@@ -192,6 +211,8 @@ static func default_arena_wave(id: String, name: String) -> Dictionary:
 
 ## The blocks a game's rules can use.
 static func library_for(definition: Dictionary) -> BlockLibrary:
+	if ScrollFrame.is_walking(definition):
+		return BrawlerBlocks.library()
 	return _survival_library() if ScrollFrame.is_still(definition) else library()
 
 

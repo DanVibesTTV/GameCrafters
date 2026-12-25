@@ -136,6 +136,8 @@ func _show_title() -> void:
 	_overlay.color.a = 0.9
 	_show(Screen.TITLE, _title.to_upper(), ("%s\n\nPRESS SPACE OR ENTER TO START" % tagline).strip_edges())
 	_hint.text = "Move: arrows or WASD   Fire: Space   Pause: P or Esc\nGamepad: D-pad, A, Start"
+	if runtime and runtime.get_genre() == ArcadeFormat.GENRE_BRAWLER:
+		_hint.text = "Walk: arrows or WASD   Hit: Space or J   Jump: X or K   Special: C or L\nPause: P or Esc   Gamepad: D-pad, A, B, X, Start"
 
 
 func _start() -> void:

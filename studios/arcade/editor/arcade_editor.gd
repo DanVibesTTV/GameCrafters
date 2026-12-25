@@ -1,7 +1,7 @@
 extends Control
-## GameCrafters: Arcade editor (space shooters: scrolling, or Wave Survival).
+## GameCrafters: Arcade editor (scrolling shooters, Wave Survival, beat 'em ups).
 ##
-## Place the player ship and enemies on the level map, set up scoring and game
+## Place the player and enemies on the level map, set up scoring and game
 ## rules from blocks, playtest without exporting, and save, open, export and
 ## import designs. The editor only edits a definition; playtesting hosts the
 ## same [ShooterRuntime] a standalone export or a café cabinet uses.
@@ -11,11 +11,13 @@ const DESIGNS_DIR := "user://designs"
 ## page loses nothing. Empty once the design is saved or discarded.
 const DRAFT_FILE := "user://drafts/arcade.gwgame"
 const DRAFT_DELAY_MS := 1500
-const TOOLS := ["select", "player", "grunt", "zigzag", "diver", "tank", "boss", "steel", "brick", "spikes", "erase"]
+const TOOLS := ["select", "player", "grunt", "zigzag", "diver", "tank", "boss", "steel", "brick", "spikes", "crate", "barrel", "erase"]
 const TOOL_TIPS := {
 	"steel": "Stops the ship and shots. The ship is crushed if a block pins it to the edge of the screen behind it. Drag to paint.",
 	"brick": "Like steel, but the player's weapons break it. Drag to paint.",
 	"spikes": "Like steel, but touching it costs a life. Drag to paint.",
+	"crate": "Breaks after two hits. It can hold an item.",
+	"barrel": "Breaks after three hits. It can hold an item.",
 }
 const TOOL_LABELS := {"select": "Select / move", "player": "Player ship", "erase": "Erase"}
 
@@ -25,7 +27,10 @@ var dirty := false: set = _set_dirty
 var document_bar := StudioBar.new()
 var _title_label: Label
 var _status: Label
+## The map of the open game: the shooter's level, or the stage of a beat 'em up.
 var _canvas: LevelCanvas
+var _level_canvas: LevelCanvas
+var _stage_canvas: StageCanvas
 ## Scrolls the level map. Beside it while the level runs up, under it in a side-scroller.
 var _canvas_scroll: VScrollBar
 var _canvas_scroll_sideways: HScrollBar
@@ -51,9 +56,17 @@ var _selection_label: Label
 var _waves_box: VBoxContainer
 ## Wave Survival's waves, in place of the ones made from placed enemies.
 var _arena_waves: ArenaWavesPanel
-## Controls that only make sense in a scrolling game, or only in Wave Survival.
+## The segments and waves of a beat 'em up.
+var _stage: StagePanel
+var _fighter: FighterPanel
+## Controls that only make sense in a scrolling shooter, in Wave Survival, in
+## both of them, or in a beat 'em up.
 var _scroll_only: Array[Control] = []
 var _arena_only: Array[Control] = []
+var _fly_only: Array[Control] = []
+var _walk_only: Array[Control] = []
+var _waves_title: Label
+var _speed_label: Label
 var _aim_pick: OptionButton
 var _endless_check: CheckBox
 var _right_panel: Control
@@ -111,10 +124,12 @@ func start_session() -> void:
 
 ## [param scroll] is the direction the new game flies in (ScrollFrame.SCROLLS).
 func _new_document(scroll: String = ScrollFrame.UP) -> void:
-	document = ArcadeFormat.new_document("Untitled shooter", scroll)
+	document = ArcadeFormat.new_document("Untitled brawler" if scroll == ScrollFrame.WALK else "Untitled shooter", scroll)
 	var def: Dictionary = document["definition"]
 	if scroll == ScrollFrame.NONE:
 		StarterArena.fill(def)
+	elif scroll == ScrollFrame.WALK:
+		StarterStage.fill(def)
 	else:
 		_fill_starter_level(def)
 	MusicPanel.apply_default(document)
@@ -175,12 +190,15 @@ func _load_into_ui(status: String) -> void:
 	_title_edit.text = document["manifest"]["title"]
 	_settings["lives"].set_value_no_signal(def["player"]["lives"])
 	_settings["speed"].set_value_no_signal(def["player"]["speed"])
-	_settings["fire_cooldown"].set_value_no_signal(def["player"]["fire_cooldown"])
+	if _walking():
+		_fighter.set_player(def["player"])
+	else:
+		_settings["fire_cooldown"].set_value_no_signal(def["player"]["fire_cooldown"])
 	if _still():
 		_settings["growth"].set_value_no_signal(def["arena"]["growth"])
 		_endless_check.set_pressed_no_signal(def["arena"]["endless"])
 		_aim_pick.select(ShooterBlocks.AIM_MODES.find(def["player"]["aim"]))
-	else:
+	elif not _walking():
 		_settings["level_length"].set_value_no_signal(def["field"]["level_length"])
 		_settings["scroll_speed"].set_value_no_signal(def["field"]["scroll_speed"])
 	_weapon_pick.select(maxi(0, ShooterBlocks.WEAPONS.find(def["player"].get("weapon", "single"))))
@@ -190,6 +208,8 @@ func _load_into_ui(status: String) -> void:
 	_music_panel.set_document(document)
 	_sprite_panel.set_document(document)
 	_sound_panel.enemy_types = _canvas.art.enemy_types
+	_sound_panel.moments = ShooterBlocks.sound_moments(def)
+	_sound_panel.starter_set = ShooterBlocks.default_sounds(def)
 	_sound_panel.set_document(document)
 	_rebuild_hitpoints()
 	_rebuild_rules()
@@ -229,16 +249,36 @@ func _still() -> bool:
 	return ArcadeFormat.is_arena(document["definition"])
 
 
-## Lays the editor out for the game's scroll direction, or for Wave Survival.
+## True for a beat 'em up.
+func _walking() -> bool:
+	return ScrollFrame.is_walking(document["definition"])
+
+
+## Lays the editor out for the game's kind: a scroll direction, Wave Survival
+## or a beat 'em up.
 func _apply_scroll_direction() -> void:
-	var sideways := _sideways()
 	var still := _still()
+	var walking := _walking()
+	# Both have a wide screen and a map that runs to the right.
+	var sideways := _sideways() or walking
+	_canvas = _stage_canvas if walking else _level_canvas
+	_level_canvas.visible = not walking
+	_stage_canvas.visible = walking
 	for c in _scroll_only:
-		c.visible = not still
+		c.visible = not still and not walking
 	for c in _arena_only:
 		c.visible = still
+	for c in _fly_only:
+		c.visible = not walking
+	for c in _walk_only:
+		c.visible = walking
+	_waves_title.text = "Stage" if walking else "Waves"
+	_speed_label.text = "Walking speed" if walking else "Ship speed"
+	_tool_buttons["player"].text = "Player start" if walking else TOOL_LABELS["player"]
 	_controls_hint.text = ("Left click: select, drag\nDrag with a block tool: paint blocks\nDrag on empty space: box select\nCtrl+A: select all\nRight click: erase\nDelete: remove selected" if still
 		else "Left click: place, select, drag\nShift+click: add to selection\nDrag with a block tool: paint blocks\nDrag on empty space: box select\nCtrl+A: select all\nRight click: erase\nMouse wheel: scroll level\nDelete: remove selected")
+	if walking:
+		_controls_hint.text = "Left click: place, select, drag\nDrag a yellow line: segment length\nClick a segment: open its settings\nRight click: erase\nMouse wheel: scroll stage\nDelete: remove selected"
 	_playtest_screen.mouse_default_cursor_shape = Control.CURSOR_CROSS if still else Control.CURSOR_ARROW
 	_editor_area.vertical = sideways
 	_canvas_scroll.visible = not sideways and not still
@@ -250,7 +290,7 @@ func _apply_scroll_direction() -> void:
 	_scroll_label.text = "Sideways" if sideways else "Up"
 	for t in _tool_buttons:
 		if PixelSprites.SPRITES.has(t):
-			_tool_buttons[t].icon = PixelSprites.make_texture(t, 3, sideways)
+			_tool_buttons[t].icon = PixelSprites.make_texture(t, 3, sideways) if not walking else FighterArt.icon("player")
 
 
 ## Moves the scroll bars to the part of the level that is showing.
@@ -270,6 +310,8 @@ func _on_changed(mark_dirty: bool = true) -> void:
 	_enemy_count.text = "%d enemies, %d blocks placed" % [document["definition"]["enemies"].size(), document["definition"]["blocks"].size()]
 	if _still():
 		_enemy_count.text = "%d enemies in waves, %d blocks placed" % [ArenaWavesPanel.count_enemies(document["definition"]["waves"]), document["definition"]["blocks"].size()]
+	if _walking():
+		_enemy_count.text = "%d enemies, %d crates, barrels" % [ArenaWavesPanel.count_enemies(document["definition"]["waves"]), document["definition"]["props"].size()]
 	_rebuild_waves()
 	_rebuild_sections()
 	_sync_scroll()
@@ -468,20 +510,22 @@ func _open_document(doc: Dictionary, errors: PackedStringArray, name: String = "
 static func _is_editable(doc: Dictionary) -> bool:
 	if doc.is_empty() or typeof(doc.get("manifest")) != TYPE_DICTIONARY:
 		return false
-	if not doc["manifest"].get("genre", "") in [ArcadeFormat.GENRE, ArcadeFormat.GENRE_SURVIVAL] or typeof(doc["manifest"].get("title")) != TYPE_STRING:
+	if not doc["manifest"].get("genre", "") in ArcadeFormat.GENRES or typeof(doc["manifest"].get("title")) != TYPE_STRING:
 		return false
 	var def = doc.get("definition")
 	if typeof(def) != TYPE_DICTIONARY:
 		return false
 	if typeof(def.get("field")) == TYPE_DICTIONARY \
-			and ArcadeFormat.is_arena(def) != (doc["manifest"]["genre"] == ArcadeFormat.GENRE_SURVIVAL):
+			and ArcadeFormat.genre_for(str(def["field"].get("scroll"))) != doc["manifest"]["genre"]:
+		return false
+	if typeof(def.get("field")) == TYPE_DICTIONARY and ScrollFrame.is_walking(def) and not BrawlerFormat.can_show(def):
 		return false
 	if typeof(def.get("field")) == TYPE_DICTIONARY and ArcadeFormat.is_arena(def) and not ArenaWavesPanel.can_show(def):
 		return false
 	return typeof(def.get("field")) == TYPE_DICTIONARY and typeof(def.get("player")) == TYPE_DICTIONARY \
 		and typeof(def.get("enemies")) == TYPE_ARRAY and typeof(def.get("rules")) == TYPE_ARRAY \
 		and ArcadeFormat.check_own_types(def).is_empty() \
-		and ArcadeFormat.check_sound_settings(def.get("sounds"), ShooterBlocks.enemy_catalog(def)).is_empty() \
+		and ArcadeFormat.check_sound_settings(def.get("sounds"), ShooterBlocks.enemy_catalog(def), ShooterBlocks.sound_moments(def)).is_empty() \
 		and typeof(def.get("blocks")) == TYPE_ARRAY and def["blocks"].all(_is_block.bind(ShooterBlocks.block_catalog(def))) \
 		and typeof(def.get("sections")) == TYPE_ARRAY and def["sections"].all(_is_section)
 
@@ -622,6 +666,9 @@ func _start_playtest() -> void:
 	_playtest_button.theme_type_variation = "StudioStop"
 	get_viewport().gui_release_focus()
 	_runtime.start()
+	if _walking():
+		_set_status("Playtesting. Arrows/WASD walk, Space or J hits, X or K jumps, C or L is the special attack, Esc pauses.")
+		return
 	_set_status("Playtesting. Arrows/WASD move, %s, Esc pauses." % ("Space fires" if not _still() else {
 		"free": "the mouse aims and fires", "move": "Space fires where you fly", "auto": "the ship fires by itself"}[document["definition"]["player"]["aim"]]))
 
@@ -657,6 +704,8 @@ func _process(_delta: float) -> void:
 		var progress := "Level: %d / %d" % [int(sim.distance), int(sim.level_length)]
 		if sim is ArenaSim:
 			progress = "Wave: %d" % sim.wave_number if sim.endless else "Wave: %d / %d" % [sim.wave_number, sim.wave_total]
+		elif sim is BrawlerSim:
+			progress = "Segment: %d / %d\nHealth: %d / %d" % [sim.segment + 1, document["definition"]["segments"].size(), sim.player_health, sim.player_max_health]
 		_playtest_info.text = "State: %s\nScore: %d\nLives: %d\nMultiplier: x%s\n%s\nEnemies on screen: %d\nTime: %ds" % [
 			GameLifecycle.state_name(_runtime.lifecycle.state), sim.score, sim.player_lives, str(sim.multiplier),
 			progress, sim.enemies.size(), sim.tick / ShooterSim.TICK_RATE]
@@ -664,7 +713,8 @@ func _process(_delta: float) -> void:
 
 func _on_playtest_event(event: GameEvent) -> void:
 	match event.type:
-		&"player_fired", &"enemy_damaged", &"explosion", &"score_changed", &"every_second", &"enemy_second", &"enemy_fired", &"block_hit":
+		&"player_fired", &"enemy_damaged", &"explosion", &"score_changed", &"every_second", &"enemy_second", &"enemy_fired", &"block_hit", \
+				&"player_swings", &"player_jumps", &"player_lands", &"enemy_hurt", &"enemy_attacks", &"enemy_lands", &"slam", &"bottle_breaks", &"prop_hit", &"move_hits":
 			return
 	var data := event.data.duplicate()
 	if data.has("enemy_type"):
@@ -688,7 +738,7 @@ func _log(text: String) -> void:
 static func _short(data: Dictionary) -> String:
 	var parts := PackedStringArray()
 	for k in data:
-		if k in ["pos", "enemy_id"]:
+		if k in ["pos", "enemy_id", "z", "dir"]:
 			continue
 		parts.append("%s=%s" % [k, data[k]])
 	return " ".join(parts)
@@ -841,6 +891,9 @@ func _group_row(group: Dictionary, color: Color, kind: String, count: int, on_se
 
 
 func _rebuild_waves() -> void:
+	if _walking():
+		_stage.show_waves(document["definition"], _canvas.art.enemy_types)
+		return
 	if _still():
 		_arena_waves.show_waves(document["definition"], _canvas.art.enemy_types)
 		return
@@ -938,6 +991,14 @@ func _wave_settings(wave: Dictionary) -> Control:
 	return box
 
 
+## Segments or waves were added, moved or removed.
+func _on_stage_changed() -> void:
+	_stage_canvas.segment = mini(_stage_canvas.segment, document["definition"]["segments"].size() - 1)
+	_stage_canvas.select_prop(-1)
+	_rebuild_rules()
+	_on_changed()
+
+
 # --- Rules ------------------------------------------------------------------------
 
 func _rebuild_rules() -> void:
@@ -952,6 +1013,9 @@ func _rebuild_rules() -> void:
 		row.sounds = sounds
 		row.enemy_types = _canvas.art.enemy_types
 		row.sideways = _sideways()
+		if _walking():
+			row.value_label = BrawlerBlocks.value_label
+			row.choices = {"segment": document["definition"]["segments"].map(func(s): return {"id": s["id"], "label": s["name"]})}
 		row.setup(rules[i], ShooterBlocks.library_for(document["definition"]), i, document["definition"]["waves"])
 		row.set_place(i, rules.size())
 		row.changed.connect(_on_changed)
@@ -1034,7 +1098,8 @@ func _rebuild_hitpoints() -> void:
 		spin.max_value = ShooterBlocks.MAX_HITPOINTS
 		spin.value = int(types[id]["hp"])
 		spin.custom_minimum_size.x = 90
-		spin.tooltip_text = "How many shots destroy it. A bomb counts as three."
+		spin.tooltip_text = "How much damage it takes. A jab does %d, an uppercut %d." % [BrawlerBlocks.MOVES["jab"]["damage"], BrawlerBlocks.MOVES["uppercut"]["damage"]] if _walking() \
+			else "How many shots destroy it. A bomb counts as three."
 		spin.value_changed.connect(func(v): _set_hitpoints(id, int(v)))
 		_hitpoints_grid.add_child(spin)
 
@@ -1042,7 +1107,7 @@ func _rebuild_hitpoints() -> void:
 ## Only numbers that differ from the type's normal hitpoints are stored.
 func _set_hitpoints(type: String, hp: int) -> void:
 	var base: String = _canvas.art.enemy_types[type].get("base", type)
-	if hp == int(ShooterBlocks.ENEMY_TYPES[base]["hp"]):
+	if hp == int(ShooterBlocks.builtin_enemies(document["definition"])[base]["hp"]):
 		document["definition"]["enemy_hp"].erase(type)
 	else:
 		document["definition"]["enemy_hp"][type] = hp
@@ -1098,13 +1163,22 @@ func _build_ui() -> void:
 	middle.add_child(_center)
 	_editor_area = BoxContainer.new()
 	_center.add_child(_editor_area)
-	_canvas = LevelCanvas.new()
-	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_canvas.changed.connect(_on_changed)
-	_canvas.selection_changed.connect(_on_selection)
-	_canvas.resized.connect(func(): _on_changed(false))
-	_editor_area.add_child(_canvas)
+	_level_canvas = LevelCanvas.new()
+	_stage_canvas = StageCanvas.new()
+	for canvas: LevelCanvas in [_level_canvas, _stage_canvas]:
+		canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		canvas.changed.connect(_on_changed)
+		canvas.resized.connect(func():
+			if canvas == _canvas:
+				_on_changed(false))
+		canvas.gui_input.connect(func(_e): _sync_scroll())
+		canvas.changed_view.connect(_sync_scroll)
+		_editor_area.add_child(canvas)
+	_level_canvas.selection_changed.connect(_on_selection)
+	_stage_canvas.prop_selected.connect(_stage.show_prop)
+	_stage_canvas.segment_picked.connect(_stage.open_segment)
+	_canvas = _level_canvas
 	_canvas_scroll = VScrollBar.new()
 	_canvas_scroll.step = 4
 	_canvas_scroll.value_changed.connect(func(v):
@@ -1117,8 +1191,6 @@ func _build_ui() -> void:
 		_canvas.view_bottom = v
 		_canvas.queue_redraw())
 	_editor_area.add_child(_canvas_scroll_sideways)
-	_canvas.gui_input.connect(func(_e): _sync_scroll())
-	_canvas.changed_view.connect(_sync_scroll)
 	_center.add_child(_build_playtest_area())
 	_right_panel = _margin(_build_right_panel(), 8)
 	body.add_child(_right_panel)
@@ -1137,7 +1209,7 @@ func _build_ui() -> void:
 func _build_top_bar() -> Control:
 	var row := document_bar.actions
 	_title_label = document_bar.title
-	row.add_child(_button("New", func(): _ask_discard(_show_new_dialog), "Start a new design: a scrolling shooter or Wave Survival"))
+	row.add_child(_button("New", func(): _ask_discard(_show_new_dialog), "Start a new design: a scrolling shooter, Wave Survival or a beat 'em up"))
 	row.add_child(_button("Open…", _show_open_dialog, "Open a saved design"))
 	_save_button = _button("Save", _save, "Save this design (Ctrl+S)")
 	row.add_child(_save_button)
@@ -1172,6 +1244,11 @@ func _build_left_panel() -> Control:
 			var icon := BlockTiles.image(t)
 			icon.resize(24, 24, Image.INTERPOLATE_NEAREST)
 			b.icon = ImageTexture.create_from_image(icon)
+			_fly_only.append(b)
+		elif BrawlerBlocks.PROPS.has(t):
+			b.text = BrawlerBlocks.PROPS[t]["label"]
+			b.icon = SpriteSet.icon(ItemArt.make_image(t))
+			_walk_only.append(b)
 		b.tooltip_text = TOOL_TIPS.get(t, "")
 		b.button_pressed = t == "select"
 		b.focus_mode = Control.FOCUS_NONE
@@ -1200,7 +1277,16 @@ func _build_left_panel() -> Control:
 	_enemy_count.add_theme_color_override("font_color", StudioTheme.MUTED)
 	panel.add_child(_enemy_count)
 	panel.add_child(HSeparator.new())
-	panel.add_child(_heading("Waves"))
+	_waves_title = _heading("Waves")
+	panel.add_child(_waves_title)
+	_stage = StagePanel.new()
+	_stage.changed.connect(_on_changed)
+	_stage.waves_changed.connect(_on_stage_changed)
+	_stage.segments_changed.connect(_on_stage_changed)
+	_stage.wave_renamed.connect(_rebuild_rules)
+	_stage.segment_opened.connect(func(i): _stage_canvas.show_segment(i))
+	panel.add_child(_stage)
+	_walk_only.append(_stage)
 	_arena_waves = ArenaWavesPanel.new()
 	_arena_waves.changed.connect(_on_changed)
 	_arena_waves.waves_changed.connect(func():
@@ -1241,9 +1327,15 @@ func _build_left_panel() -> Control:
 	panel.add_child(_title_edit)
 	_settings["lives"] = _spin_setting(panel, "Lives", 1, 9, 1, func(v): document["definition"]["player"]["lives"] = int(v))
 	_settings["speed"] = _spin_setting(panel, "Ship speed", 40, 220, 5, func(v): document["definition"]["player"]["speed"] = int(v))
+	_speed_label = _settings["speed"].get_parent().get_child(0)
+	_fighter = FighterPanel.new()
+	_fighter.changed.connect(_on_changed)
+	panel.add_child(_fighter)
+	_walk_only.append(_fighter)
 	_settings["fire_cooldown"] = _spin_setting(panel, "Fire delay (ticks)", 2, 30, 1, func(v): document["definition"]["player"]["fire_cooldown"] = int(v))
 	_settings["level_length"] = _spin_setting(panel, "Level length", 320, 20000, 80, func(v): document["definition"]["field"]["level_length"] = int(v))
 	_settings["scroll_speed"] = _spin_setting(panel, "Scroll speed", 5, 200, 5, func(v): document["definition"]["field"]["scroll_speed"] = int(v))
+	_fly_only.append(_settings["fire_cooldown"].get_parent())
 	_scroll_only.append(_settings["level_length"].get_parent())
 	_scroll_only.append(_settings["scroll_speed"].get_parent())
 	_build_arena_settings(panel)
@@ -1280,6 +1372,7 @@ func _build_left_panel() -> Control:
 	_settings["brightness"] = _spin_setting(panel, "Brightness (%)", GameBackground.MIN_BRIGHTNESS, GameBackground.MAX_BRIGHTNESS, 5, func(v):
 		document["definition"].get_or_add("background", GameBackground.default_settings())["brightness"] = int(v)
 		_canvas.art = GameArt.new(document["definition"], document.get("assets", {})))
+	_fly_only.append_array([weapon_row, _inertia_pick.get_parent(), _background_pick.get_parent(), _settings["brightness"].get_parent()])
 	panel.add_child(HSeparator.new())
 	_music_panel = MusicPanel.new()
 	_music_panel.changed.connect(func():
@@ -1343,9 +1436,9 @@ func _build_arena_settings(panel: Control) -> void:
 
 ## The player picked one of the game's own types.
 func _on_own_tool(id: String) -> void:
-	if _still() and _canvas.art.enemy_types.has(id):
+	if (_still() or _walking()) and _canvas.art.enemy_types.has(id):
 		_use_select_tool()
-		_set_status("\"%s\" is in the game. Add it to a wave under Waves." % _canvas.art.enemy_types[id]["label"])
+		_set_status("\"%s\" is in the game. Add it to a wave under %s." % [_canvas.art.enemy_types[id]["label"], _waves_title.text])
 		return
 	_canvas.tool = id
 
@@ -1470,7 +1563,8 @@ func _build_new_dialog() -> void:
 	box.add_child(row)
 	for choice in [[ScrollFrame.UP, "Scrolls up", "The ship flies up the screen, and enemies come from the top."],
 			[ScrollFrame.RIGHT, "Scrolls sideways", "The ship flies to the right, and enemies come from the right."],
-			[ScrollFrame.NONE, "Wave Survival", "One square map. Waves of enemies come from all around the ship."]]:
+			[ScrollFrame.NONE, "Wave Survival", "One square map. Waves of enemies come from all around the ship."],
+			[ScrollFrame.WALK, "Beat 'em up", "Walk along a stage and fight your way through with punches, kicks and combos."]]:
 		var b := _button(choice[1], func():
 			_new_dialog.hide()
 			_new_document(choice[0]), choice[2])
@@ -1482,9 +1576,11 @@ func _build_new_dialog() -> void:
 	add_child(_new_dialog)
 
 
-## A tiny picture of a game screen: the ship at its start and three enemies ahead.
+## A tiny picture of a game screen: the player at its start and some enemies ahead.
 static func _direction_picture(scroll: String) -> ImageTexture:
 	const SCALE := 2
+	if scroll == ScrollFrame.WALK:
+		return _stage_picture()
 	var frame := ScrollFrame.new({"field": {"scroll": scroll}})
 	var img := Image.create(160, 160, false, Image.FORMAT_RGBA8)
 	var size := Vector2i(frame.screen_size() / 2)
@@ -1496,6 +1592,18 @@ static func _direction_picture(scroll: String) -> ImageTexture:
 	for item in items:
 		var sprite := PixelSprites.make_image(item[0], SCALE, frame.sideways)
 		img.blit_rect(sprite, Rect2i(Vector2i.ZERO, sprite.get_size()), corner + Vector2i(frame.to_screen(item[1]) / 2) - sprite.get_size() / 2)
+	return ImageTexture.create_from_image(img)
+
+
+static func _stage_picture() -> ImageTexture:
+	var img := Image.create(160, 160, false, Image.FORMAT_RGBA8)
+	var wall := StageArt.make_image("street", "near", 0)
+	img.blit_rect(wall, Rect2i(80, 66, 160, 120), Vector2i(0, 20))
+	for f in [["player", "uppercut", 1, 58, false], ["thug", "hurt", 1, 92, true], ["slasher", "idle", 0, 136, true]]:
+		var figure := FighterArt.make_image(f[0], f[1], f[2])
+		if f[4]:
+			figure.flip_x()
+		img.blend_rect(figure, Rect2i(Vector2i.ZERO, figure.get_size()), Vector2i(f[3], 130) - Vector2i(FighterArt.FEET))
 	return ImageTexture.create_from_image(img)
 
 

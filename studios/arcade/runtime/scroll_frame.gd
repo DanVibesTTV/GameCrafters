@@ -12,11 +12,15 @@ extends RefCounted
 ## A Wave Survival game ("none") has a square field that never scrolls. Its
 ## screen has a strip above the field for score, wave and lives, because ship
 ## and enemies use the whole map.
+##
+## A beat 'em up ("walk") has a field as long as its stage. The screen shows the
+## part of it that starts at [member camera].
 
 const UP := "up"
 const RIGHT := "right"
 const NONE := "none"
-const SCROLLS := [UP, RIGHT, NONE]
+const WALK := "walk"
+const SCROLLS := [UP, RIGHT, NONE, WALK]
 
 ## The field of a scrolling game as the simulation knows it.
 const FIELD := Vector2(ArcadeFormat.FIELD_WIDTH, ArcadeFormat.FIELD_HEIGHT)
@@ -25,15 +29,21 @@ const FIELD := Vector2(ArcadeFormat.FIELD_WIDTH, ArcadeFormat.FIELD_HEIGHT)
 var sideways := false
 ## True for Wave Survival.
 var still := false
+## True for a beat 'em up.
+var walking := false
+## Beat 'em up: how far along the stage the left edge of the screen is.
+var camera := 0.0
 
 ## Height of the strip above a Wave Survival field.
 const STRIP := 16
+const STAGE := Vector2(BrawlerFormat.SCREEN)
 const ARENA := Vector2(ArcadeFormat.ARENA_SIZE, ArcadeFormat.ARENA_SIZE)
 
 
 func _init(definition: Dictionary = {}) -> void:
 	sideways = is_sideways(definition)
 	still = is_still(definition)
+	walking = is_walking(definition)
 
 
 static func is_still(definition: Dictionary) -> bool:
@@ -44,10 +54,16 @@ static func is_sideways(definition: Dictionary) -> bool:
 	return definition.get("field", {}).get("scroll", UP) == RIGHT
 
 
+static func is_walking(definition: Dictionary) -> bool:
+	return definition.get("field", {}).get("scroll", UP) == WALK
+
+
 ## Size of the game's screen in pixels.
 func screen_size() -> Vector2:
 	if still:
 		return ARENA + Vector2(0, STRIP)
+	if walking:
+		return STAGE
 	return Vector2(FIELD.y, FIELD.x) if sideways else FIELD
 
 
@@ -55,12 +71,14 @@ func screen_size() -> Vector2:
 func to_screen(pos: Vector2) -> Vector2:
 	if still:
 		return pos + Vector2(0, STRIP)
+	if walking:
+		return pos - Vector2(camera, 0)
 	return Vector2(FIELD.y - pos.y, pos.x) if sideways else pos
 
 
 ## Where a rectangle of the field is on the screen.
 func rect_to_screen(r: Rect2) -> Rect2:
-	if still:
+	if still or walking:
 		return Rect2(to_screen(r.position), r.size)
 	return Rect2(FIELD.y - r.end.y, r.position.x, r.size.y, r.size.x) if sideways else r
 
@@ -69,6 +87,8 @@ func rect_to_screen(r: Rect2) -> Rect2:
 func to_field(pos: Vector2) -> Vector2:
 	if still:
 		return pos - Vector2(0, STRIP)
+	if walking:
+		return pos + Vector2(camera, 0)
 	return Vector2(pos.y, FIELD.y - pos.x) if sideways else pos
 
 
