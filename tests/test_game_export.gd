@@ -122,6 +122,7 @@ func _test_player() -> void:
 	_check.call(is_equal_approx(player._guide.size.y, player.size.y), "and stays centered beside the table")
 	_check.call(player.runtime.stage != null, "an exported game shows the table tilted")
 	_test_mutes(player)
+	await _test_turn(player)
 	player._start()
 	_check.call(player.runtime.lifecycle.is_in(GameLifecycle.State.RUNNING), "and it plays")
 	player.queue_free()
@@ -189,6 +190,11 @@ func _test_stage() -> void:
 			var falling := stage._balls[0].position.y
 			stage._process(1.0)
 			_check.call(falling > PinballParts.BALL_RADIUS and stage._balls[0].position.y == PinballParts.BALL_RADIUS, "and falls back to the table")
+		# Flat, every place is where the flat view draws it, or the two could not fade.
+		runtime.set_depth(0.0)
+		runtime.set_picture_size(Vector2(runtime.screen) * 2.0)
+		_check.call(corners.all(func(c): return camera.unproject_position(SolidMesh.at(c, 0.0)).distance_to((c + Vector2(0, 40)) * 2.0) < 1.0), "%s: the flat view matches" % look)
+		runtime.set_depth(1.0)
 		runtime.set_picture_size(Vector2(runtime.screen) * 3.0)
 		_check.call(runtime.viewport.size == runtime.screen * 3, "%s: the picture is as sharp as the window" % look)
 		runtime.unload()
@@ -319,6 +325,29 @@ func _test_tap() -> void:
 	window.content_scale_mode = scale_mode
 	await _root.get_tree().process_frame
 	DirAccess.remove_absolute(path)
+
+
+## The button that turns the table between 3D and flat.
+func _test_turn(player: Control) -> void:
+	var table: PinballRuntime = player.runtime
+	var tilted := table.screen
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_V
+	key.pressed = true
+	player._unhandled_input(key)
+	_check.call(player._depth_button.button_pressed and player._turning.is_running() and table.depth == 1.0, "V starts turning it, without a jump")
+	player._turning.custom_step(player.TURN_TIME / 2.0)
+	_check.call(table.depth > 0.3 and table.depth < 0.7 and table.screen.y > tilted.y and table.screen.y < PinballRuntime.SCREEN.y, "halfway it is in between")
+	player._turning.custom_step(player.TURN_TIME)
+	_check.call(table.depth == 0.0 and table.screen == PinballRuntime.SCREEN and table.display_bottom() == PinballRuntime.DISPLAY_HEIGHT, "then it has the flat view's shape")
+	_check.call(table.viewport.disable_3d and not table.stage.is_processing() and table._flat_picture.visible, "and the 3D view rests")
+	_check.call(is_equal_approx(player._view.size.x / player._view.size.y, 320.0 / 600.0), "the player lays it out again")
+	var cfg := ConfigFile.new()
+	cfg.load(player.BEST_FILE)
+	_check.call(cfg.get_value("flat", player._game_id, false), "the choice is kept for the next visit")
+	player._depth_button.button_pressed = false
+	player._turning.custom_step(player.TURN_TIME)
+	_check.call(table.depth == 1.0 and table.screen == tilted and not table.viewport.disable_3d and not table._flat_picture.visible, "a second press brings 3D back")
 
 
 func _test_mutes(player: Control) -> void:

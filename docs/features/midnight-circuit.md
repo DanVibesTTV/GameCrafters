@@ -22,7 +22,7 @@ A larger table than Storm Relay, in the vein of Space Cadet: long games, a chain
 ## Files
 
 - `teasers/midnight_circuit/midnight_circuit.gwgame`: the table. Import it in Pinball Studio to change it. `midnight_circuit.gwsong` is its song; keep both the same.
-- `midnight_circuit.tscn`: the player's texts, and `tilted`, which shows the table in 3D.
+- `midnight_circuit.tscn`: the player's texts, and `tilted`, which shows the table in 3D. Players can switch to the flat view with the button in the corner or V.
 - Preset "Web (Midnight Circuit teaser)", feature tag `teaser_midnight_circuit`. The build keeps its best score in its own browser database, `gamecrafters-midnight-circuit`. Never rename it once players have scores.
 
 ## Checks

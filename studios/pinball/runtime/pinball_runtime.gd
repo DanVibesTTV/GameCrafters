@@ -10,9 +10,27 @@ signal rule_error(message: String)
 ## A score display on top, and the table under it.
 const DISPLAY_HEIGHT := 40
 const SCREEN := Vector2i(320, 600)
+## The flat view fades in over this last part of the way there.
+const FADE := 0.3
+## Every pixel keeps its size to within the screen's own, with a soft seam in
+## between, so a table can be scaled by any amount without uneven pixels.
+const SHARP_PIXELS := """
+shader_type canvas_item;
+uniform sampler2D screen : source_color, filter_linear;
+uniform float shown = 1.0;
+void fragment() {
+	vec2 size = vec2(textureSize(screen, 0));
+	vec2 at = UV * size;
+	vec2 seam = floor(at + 0.5);
+	at = seam + clamp((at - seam) / fwidth(at), -0.5, 0.5);
+	COLOR = vec4(texture(screen, at / size).rgb, shown);
+}
+"""
 
 ## Show the table tilted, in 3D, the way exported games look. Set before loading.
 var tilted_view := false
+## How tilted a tilted view is now: 1 is the 3D view, 0 the flat one the editor shows.
+var depth := 1.0
 ## The picture's size in game pixels. The 3D view is less tall.
 var screen := SCREEN
 ## Controls source. Tests and tools swap it.
@@ -23,6 +41,10 @@ var viewport: SubViewport
 ## The whole table, or only the score display when [member stage] shows the table.
 var view: PinballView
 var stage: PinballStage
+## The flat table over the [member stage], and the picture that fades it in.
+var _flat_view: PinballView
+var _tilted_screen := SCREEN
+var _flat_picture: TextureRect
 var music: MusicPlayer
 var sounds: PinballSounds
 var _active := false
@@ -60,6 +82,29 @@ func set_picture_size(pixels: Vector2) -> void:
 	viewport.size = Vector2i((Vector2(screen) * zoom).round())
 
 
+## Turns a tilted view between 3D (1) and flat (0), and anywhere between. The
+## picture's shape changes with it, so the host has to lay it out again.
+func set_depth(amount: float) -> void:
+	if not stage:
+		return
+	depth = clampf(amount, 0.0, 1.0)
+	stage.set_depth(depth)
+	screen = stage.screen_size()
+	var shown := clampf(1.0 - depth / FADE, 0.0, 1.0)
+	(_flat_picture.material as ShaderMaterial).set_shader_parameter("shown", smoothstep(0.0, 1.0, shown))
+	_flat_picture.visible = shown > 0.0
+	_flat_view.visible = shown > 0.0
+	_flat_view.get_viewport().render_target_update_mode = SubViewport.UPDATE_ALWAYS if shown > 0.0 else SubViewport.UPDATE_DISABLED
+	# A flat table costs no more than one that was never tilted.
+	stage.set_shown(depth > 0.0)
+	viewport.disable_3d = depth == 0.0
+
+
+## The picture's size in the view that is widest for its height, whichever shows now.
+func widest_screen() -> Vector2i:
+	return _tilted_screen if stage else screen
+
+
 ## How far down the picture the score display reaches, in game pixels.
 func display_bottom() -> float:
 	return stage.display_bottom() if stage else float(DISPLAY_HEIGHT)
@@ -89,9 +134,12 @@ func _on_load(game_definition: Dictionary) -> PackedStringArray:
 		stage = PinballStage.new()
 		stage.setup(game_definition, assets, view)
 		screen = stage.screen_size()
+		_tilted_screen = screen
 		viewport.own_world_3d = true
 		viewport.msaa_3d = Viewport.MSAA_4X
 		viewport.add_child(stage)
+		_add_flat_view(game_definition)
+		set_depth(depth)
 		set_picture_size(Vector2(screen) * 2.0)
 	_load_music(game_definition["music"])
 	if not PinballFormat.sound_uses(game_definition).is_empty():
@@ -102,6 +150,37 @@ func _on_load(game_definition: Dictionary) -> PackedStringArray:
 		for error in sounds.setup(game_definition, assets.get("sounds", {})):
 			push_warning(error)
 	return PackedStringArray()
+
+
+func _add_flat_view(game_definition: Dictionary) -> void:
+	var picture := SubViewport.new()
+	picture.size = SCREEN
+	picture.world_2d = World2D.new()
+	picture.disable_3d = true
+	picture.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	picture.snap_2d_transforms_to_pixel = true
+	viewport.add_child(picture)
+	picture.canvas_transform = Transform2D(0.0, Vector2(0, DISPLAY_HEIGHT))
+	_flat_view = PinballView.new()
+	_flat_view.setup(game_definition, assets)
+	picture.add_child(_flat_view)
+	var layer := CanvasLayer.new()
+	viewport.add_child(layer)
+	_flat_picture = TextureRect.new()
+	_flat_picture.texture = picture.get_texture()
+	_flat_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_flat_picture.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_flat_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flat_picture.material = sharp_pixels(picture.get_texture())
+	layer.add_child(_flat_picture)
+
+
+static func sharp_pixels(picture: Texture2D) -> ShaderMaterial:
+	var sharp := ShaderMaterial.new()
+	sharp.shader = Shader.new()
+	sharp.shader.code = SHARP_PIXELS
+	sharp.set_shader_parameter("screen", picture)
+	return sharp
 
 
 func _load_music(settings: Dictionary) -> void:
@@ -138,6 +217,7 @@ func _on_initialize() -> PackedStringArray:
 	view.restart(sim)
 	if stage:
 		stage.restart(sim)
+		_flat_view.restart(sim)
 	_set_active(false)
 	return PackedStringArray()
 
@@ -169,6 +249,8 @@ func _on_unload() -> void:
 	viewport = null
 	view = null
 	stage = null
+	_flat_view = null
+	_flat_picture = null
 	sim = null
 	music = null
 	sounds = null
@@ -231,5 +313,6 @@ func _flush_events() -> void:
 		view.on_event(ev)
 		if stage:
 			stage.on_event(ev)
+			_flat_view.on_event(ev)
 		_emit_event(ev)
 	sim.events.clear()
