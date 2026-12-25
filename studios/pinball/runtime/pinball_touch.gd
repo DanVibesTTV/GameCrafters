@@ -30,7 +30,7 @@ func is_empty() -> bool:
 ## A finger goes down. [param table] is where the table's picture is, with the
 ## score display, in the same coordinates as [param at].
 func press(finger: int, at: Vector2, table: Rect2, runtime: PinballRuntime) -> void:
-	if at.y < table.position.y + PinballRuntime.DISPLAY_HEIGHT * table.size.y / runtime.screen.y:
+	if at.y < table.position.y + runtime.display_bottom() * table.size.y / runtime.screen.y:
 		runtime.pause()
 	elif runtime.sim.ball_ready():
 		_fingers[finger] = {"control": "launch", "trail": []}

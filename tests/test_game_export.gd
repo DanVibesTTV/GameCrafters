@@ -129,9 +129,12 @@ func _test_player() -> void:
 	DirAccess.remove_absolute(path)
 
 
-func _tilted(slope: int) -> PinballRuntime:
-	var doc := StarterTable.new_document("classic")
+func _tilted(slope: int, look := "classic", ramp := []) -> PinballRuntime:
+	var doc := StarterTable.new_document(look)
 	doc["definition"]["table"]["gravity"] = slope
+	for part in doc["definition"]["parts"]:
+		if part["type"] == "ramp" and not ramp.is_empty():
+			part["points"] = ramp
 	var runtime := PinballRuntime.new()
 	runtime.tilted_view = true
 	_root.add_child(runtime)
@@ -156,7 +159,7 @@ func _test_stage() -> void:
 		stage._process(0.0)
 		_check.call(stage._balls.filter(func(b): return b.visible).size() == sim.balls.size(), "%s: every ball shows" % look)
 		var camera := stage._camera
-		var seen := Rect2(Vector2(0, PinballRuntime.DISPLAY_HEIGHT), Vector2(runtime.screen.x, runtime.screen.y - PinballRuntime.DISPLAY_HEIGHT)).grow(1.0)
+		var seen := Rect2(Vector2(0, runtime.display_bottom()), Vector2(runtime.screen.x, runtime.screen.y - runtime.display_bottom())).grow(1.0)
 		var zoom := float(runtime.viewport.size.x) / runtime.screen.x
 		var corners := [Vector2.ZERO, Vector2(320, 0), Vector2(0, 560), Vector2(320, 560)]
 		_check.call(corners.all(func(c): return seen.has_point(camera.unproject_position(SolidMesh.at(c, 0.0)) / zoom)), "%s: the whole table is in the picture, below the display" % look)
@@ -199,11 +202,25 @@ func _test_stage() -> void:
 		lean[slope] = 90.0 + rad_to_deg(runtime.stage._camera.rotation.x)
 		var fits := [Vector2.ZERO, Vector2(320, 0), Vector2(0, 560), Vector2(320, 560)].all(func(c):
 			var at := runtime.stage._camera.unproject_position(SolidMesh.at(c, 0.0)) * runtime.screen.x / runtime.viewport.size.x
-			return at.x >= -1.0 and at.x <= 321.0 and at.y >= PinballRuntime.DISPLAY_HEIGHT - 1.0 and at.y <= runtime.screen.y + 1.0)
+			return at.x >= -1.0 and at.x <= 321.0 and at.y >= runtime.display_bottom() - 1.0 and at.y <= runtime.screen.y + 1.0)
 		_check.call(fits, "the whole table shows at a slope of %d%%" % slope)
 		runtime.unload()
 		runtime.queue_free()
 	_check.call(is_equal_approx(lean[100], PinballStage.MAX_TILT) and is_equal_approx(lean[50], lean[100] / 2.0) and is_equal_approx(lean[200], lean[100]), "the slope sets the tilt, 100% is the most")
+	for slope in [50, 100]:
+		var runtime := _tilted(slope, "decks", [[230, 400], [280, 60], [200, 14], [120, 20], [110, 90]])
+		var stage := runtime.stage
+		var clear := true
+		for i in stage._ramps:
+			var path: RampPath = stage._ramps[i]
+			for k in 21:
+				var s := path.length * k / 20.0
+				var ball := SolidMesh.at(path.point(s), stage.ramp_height(i, s) + PinballParts.BALL_RADIUS * 2.0)
+				clear = clear and stage._camera.unproject_position(ball).y * runtime.screen.x / runtime.viewport.size.x >= runtime.display_bottom() - 1.0
+		_check.call(clear, "a ball on a ramp along the top edge stays below the score at a slope of %d%%" % slope)
+		_check.call(runtime.display_bottom() < runtime.screen.y / 4.0 and runtime.view.get_viewport() != runtime.viewport, "which is on the backbox")
+		runtime.unload()
+		runtime.queue_free()
 	await _root.get_tree().process_frame
 
 
