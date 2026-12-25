@@ -61,6 +61,10 @@ var _screen: TextureRect
 var _info: Label
 var _log_list: ItemList
 var _playtest_button: Button
+var _restart_button: Button
+var _touch := PinballTouch.new()
+## Whether the last press came from a finger, so hints name the right controls.
+var _by_touch := false
 ## The game as it will be when exported, played by the exported game's own player.
 var _final: Control
 var _final_area: Control
@@ -393,7 +397,7 @@ func _toggle_final() -> void:
 	_show_final(true)
 	_final_area.add_child(_final)
 	get_viewport().gui_release_focus()
-	_set_status("This is how the exported game looks and plays. Press F6 to go back to the editor.")
+	_set_status("This is how the exported game looks and plays. %s to go back to the editor." % ("Tap Stop" if _by_touch else "Press F6"))
 
 
 func _show_final(on: bool) -> void:
@@ -430,6 +434,8 @@ func _start_playtest() -> void:
 	_runtime.assets = result.document.get("assets", {})
 	_runtime.game_event.connect(_on_game_event)
 	_runtime.rule_fired.connect(func(e, i): _log("Rule %d ran (%s)" % [i + 1, PinballBlocks.library().events[e]["label"]]))
+	_runtime.controls_provider = func(): return _touch.add_to(PinballRuntime.read_controls())
+	_runtime.lifecycle_changed.connect(_on_lifecycle)
 	_runtime.rule_error.connect(func(m): _log("RULE ERROR: " + m))
 	var errors := _runtime.load_game(result.document["definition"].duplicate(true), GameSession.new(store.document["manifest"]["game_id"], true))
 	if not errors.is_empty():
@@ -442,12 +448,50 @@ func _start_playtest() -> void:
 	_canvas.visible = false
 	_playtest_area.visible = true
 	_right_panel.visible = false
+	# Or the left thumb would land on the tools.
+	_left_panel.visible = not _by_touch
 	_fit_screen()
 	_playtest_button.text = "Stop playtest"
 	_playtest_button.theme_type_variation = "StudioStop"
 	get_viewport().gui_release_focus()
+	_touch.clear()
 	_runtime.start()
-	_set_status("Hold Space and let go to launch. Left and right arrows (or A and D) move the flippers. Q, E and Up nudge. Esc pauses, R restarts.")
+	_set_status(_play_hint())
+
+
+func _play_hint() -> String:
+	if _by_touch:
+		return "Hold a finger down and lift it to launch. Tap left or right for the flippers. Swipe to nudge. Tap the score to pause."
+	return "Hold Space and let go to launch. Left and right arrows (or A and D) move the flippers. Q, E and Up nudge. Esc pauses, R restarts."
+
+
+func _on_lifecycle(_from: GameLifecycle.State, to: GameLifecycle.State) -> void:
+	if to == GameLifecycle.State.PAUSED:
+		_touch.clear()
+		_set_status("Paused. Tap the table to go on." if _by_touch else "Paused. Press Esc to go on.")
+	elif to == GameLifecycle.State.RUNNING and _from == GameLifecycle.State.PAUSED:
+		_set_status(_play_hint())
+
+
+## Touch in the flat playtest, see [PinballTouch]. While the table runs, the
+## event list counts too, because that is where a right thumb lands. The final
+## playtest has touch controls of its own.
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		_by_touch = true
+	elif event is InputEventKey or (event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION):
+		_by_touch = false
+	if not _runtime:
+		return
+	if event is InputEventScreenDrag:
+		_touch.drag(event.index, event.position, _screen.get_global_rect())
+	elif event is InputEventScreenTouch and not event.pressed:
+		_touch.lift(event.index)
+	elif event is InputEventScreenTouch and _playtest_area.get_global_rect().has_point(event.position):
+		if _runtime.lifecycle.is_in(GameLifecycle.State.PAUSED) and _screen.get_parent().get_global_rect().has_point(event.position):
+			_runtime.resume()
+		elif _runtime.lifecycle.is_in(GameLifecycle.State.RUNNING) and not _restart_button.get_global_rect().has_point(event.position):
+			_touch.press(event.index, event.position, _screen.get_global_rect(), _runtime)
 
 
 ## Shows the game as big as there is room. When a whole number of screen pixels
@@ -474,6 +518,7 @@ func _stop_playtest() -> void:
 	_canvas.visible = true
 	_playtest_area.visible = false
 	_right_panel.visible = true
+	_left_panel.visible = true
 	_playtest_button.text = "Playtest (F5)"
 	_playtest_button.theme_type_variation = "StudioPlay"
 	_set_status("Back in the editor.")
@@ -491,7 +536,7 @@ func _on_game_event(event: GameEvent) -> void:
 			return
 		&"game_over":
 			_log("GAME OVER with %s points" % PinballView.commas(event.data["score"]))
-			_set_status("Game over with %s points. Press R to play again." % PinballView.commas(event.data["score"]))
+			_set_status("Game over with %s points. %s to play again." % [PinballView.commas(event.data["score"]), "Tap Restart" if _by_touch else "Press R"])
 			return
 	var what := ""
 	if event.data.has("part"):
@@ -616,6 +661,8 @@ func _build_ui() -> void:
 	_final_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_final_area.clip_contents = true
 	_final_area.visible = false
+	# The player leaves clicks and taps to whatever is behind it. That is this area.
+	_final_area.gui_input.connect(func(event): if _final: _final._unhandled_input(event))
 	body.add_child(_final_area)
 	_right_panel = _margin(_build_right_panel(), 8)
 	body.add_child(_right_panel)
@@ -791,7 +838,8 @@ func _build_playtest_area() -> Control:
 	side.add_child(_heading("Playtest"))
 	_info = Label.new()
 	side.add_child(_info)
-	side.add_child(_button("Restart (R)", _restart_playtest, "Play again from the start"))
+	_restart_button = _button("Restart (R)", _restart_playtest, "Play again from the start")
+	side.add_child(_restart_button)
 	side.add_child(_heading("Events and rules"))
 	_log_list = ItemList.new()
 	_log_list.size_flags_vertical = Control.SIZE_EXPAND_FILL

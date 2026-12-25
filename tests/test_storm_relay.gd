@@ -143,7 +143,7 @@ func _test_player() -> void:
 	_touch(scene, 0, Vector2(60, 600), false)
 	_check.call(not scene._pinball_controls()["left"] and scene._pinball_controls()["right"], "each finger lets go of its own")
 	_touch(scene, 2, Vector2(100, scene._view.position.y + 10), true)
-	_check.call(scene.screen == scene.Screen.PAUSED and scene._touches.is_empty(), "a tap on the score pauses")
+	_check.call(scene.screen == scene.Screen.PAUSED and scene._touch.is_empty(), "a tap on the score pauses")
 	scene.runtime.resume()
 	_check.call(scene.screen == scene.Screen.PLAYING, "and the game goes on")
 
