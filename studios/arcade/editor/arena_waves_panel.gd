@@ -209,9 +209,11 @@ func _group_rows(box: Control, wave: Dictionary) -> void:
 			group["type"] = ids[k]
 			_edited())
 		row.add_child(pick)
-		row.add_child(_button("x", "Take these enemies out of the wave", func():
+		var gone := _button("x", "Take these enemies out of the wave" if groups.size() > 1 else "A wave needs enemies. Delete the wave itself with the x next to its name.", func():
 			groups.remove_at(i)
-			_reshaped()))
+			_reshaped())
+		gone.disabled = groups.size() == 1
+		row.add_child(gone)
 		box.add_child(row)
 	var more := _button("+ Enemies", "Add another kind of enemy. They come in after the ones above.", func():
 		groups.append({"type": ids[mini(groups.size(), ids.size() - 1)], "count": 3})

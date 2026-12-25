@@ -8,8 +8,9 @@ extends Control
 ## show up in the Arcade editor's "My sprites", where each gets its role: an
 ## enemy, a block type or the player's ship.
 ##
-## A sprite can also have states: extra frames for moving and turning. They are
-## optional, and what is not drawn shows the idle frames.
+## A sprite can also have states, shown as "frame types": extra frames for moving
+## and turning, or for the moves of a fighter. They are optional, and what is not
+## drawn shows the idle frames.
 
 const STUDIO_NAME := "PixelStudio"
 const MAX_UNDO := 100
@@ -21,13 +22,26 @@ const TOOLS := [
 ]
 const TOOL_KEYS := {KEY_B: "pencil", KEY_E: "eraser", KEY_G: "fill", KEY_I: "pick"}
 const STATE_TIPS := {
-	"idle": "What the sprite shows when it stands still, and whenever a state is missing",
+	"idle": "What the sprite shows when it stands still, and whenever another type is missing",
 	"forward": "Optional: moving forward. Ships fly up, or to the right in a side-scroller. Enemies there come towards the ship.",
 	"back": "Optional: moving backward",
 	"left": "Optional: moving to its left side. In a side-scroller this is up.",
 	"right": "Optional: moving to its right side. In a side-scroller this is down.",
 	"turn": "Optional: turning on the spot, in Wave Survival",
+	"walk": "Walking. 2 to 4 steps that repeat. The fighter turns around by itself.",
+	"jump": "In the air. With several frames, the first goes up and the last comes down.",
+	"punch": "Jab, hook, uppercut and pipe, and the normal attack of enemies. Frame 1 winds up, frame 2 is the hit, the rest pulls back.",
+	"kick": "Kick, knee, leg sweep and spin kick. Frame 1 winds up, frame 2 is the hit, the rest pulls back. If missing: Punch.",
+	"jump_kick": "Hitting in the air. If missing: Kick, then Jump.",
+	"special": "The special attack, and the ground slam of a brute or boss. Frame 1 winds up, frame 2 is the hit. If missing: Kick or Punch.",
+	"hold": "Holding an enemy after a grab",
+	"throw": "Throwing an enemy, or a bottle. Frame 1 lifts, frame 2 lets go. If missing: Punch.",
+	"hurt": "Taking a hit, and being held by the player",
+	"fall": "Knocked down. The last frame lies on the floor, those before it fly through the air.",
+	"rise": "Getting back up",
+	"win": "The player's pose after winning the game",
 }
+const FIGHTER_IDLE_TIP := "Standing still. The game shows this for every frame type you leave out, and leans it into the moves."
 const SIZES := [8, 16, 24, 32, 48, 64]
 const MAX_SWATCHES := 32
 
@@ -59,7 +73,10 @@ var _width_pick: OptionButton
 var _height_pick: OptionButton
 var _frames_box: HBoxContainer
 var _add_frame_button: Button
-var _states_box: HBoxContainer
+var _states_box: HFlowContainer
+var _state_tip: Label
+var _use_pick: OptionButton
+var _new_menu: PopupMenu
 var _remove_state_button: Button
 var _delete_frame_button: Button
 var _onion: CheckBox
@@ -92,6 +109,23 @@ func _new_sprite() -> void:
 	_open_sprite(SpriteFormat.new_sprite(), "New sprite.")
 
 
+func _show_new_menu() -> void:
+	var button: Control = document_bar.actions.get_node("New")
+	_new_menu.position = Vector2i(button.get_screen_position() + Vector2(0, button.size.y))
+	_new_menu.popup()
+
+
+## An empty canvas for a fighter, with the frame types of one.
+func _new_fighter() -> void:
+	var s := SpriteFormat.new_sprite("Untitled fighter", 48, 48)
+	s["use"] = SpriteFormat.FIGHTER
+	_open_sprite(s, "New fighter. Draw it facing right, standing at the bottom.")
+
+
+func _new_from_template() -> void:
+	_open_sprite(FighterTemplate.build(), "The built-in fighter, with every frame type. Repaint it, or remove what you don't need.")
+
+
 func _open_sprite(p_sprite: Dictionary, status: String) -> void:
 	sprite = p_sprite.duplicate(true)
 	states = {SpriteFormat.IDLE: SpriteFormat.images(sprite)}
@@ -118,7 +152,7 @@ func to_document() -> Dictionary:
 	var doc := sprite.duplicate(true)
 	SpriteFormat.set_images(doc, states[SpriteFormat.IDLE])
 	doc["states"] = {}
-	for s in SpriteFormat.STATES:
+	for s: String in SpriteFormat.STATES:
 		if states.has(s):
 			SpriteFormat.set_state_images(doc, s, states[s])
 	return doc
@@ -129,7 +163,18 @@ func _load_into_ui() -> void:
 	_palette_pick.select(maxi(0, _palette_pick.get_item_index(SpritePalettes.PALETTES.keys().find(sprite["palette"]) + 1)))
 	_select_size(_width_pick, int(sprite["width"]))
 	_select_size(_height_pick, int(sprite["height"]))
+	_use_pick.select(SpriteFormat.USES.keys().find(sprite["use"]))
 	_refresh_frames()
+
+
+## Offers the frame types of another use. What is drawn stays.
+func _on_use_selected(use: String) -> void:
+	if use == sprite["use"]:
+		return
+	_snapshot()
+	sprite["use"] = use
+	_refresh_states()
+	_changed()
 
 
 func _changed() -> void:
@@ -160,7 +205,7 @@ func _set_status(text: String) -> void:
 # --- Undo --------------------------------------------------------------------------
 
 func _state() -> Dictionary:
-	return {"width": sprite["width"], "height": sprite["height"], "fps": sprite["fps"], "palette": sprite["palette"],
+	return {"use": sprite["use"], "width": sprite["width"], "height": sprite["height"], "fps": sprite["fps"], "palette": sprite["palette"],
 		"frame": frame, "state": state, "states": _map_states(func(img): return img.get_data())}
 
 
@@ -192,7 +237,7 @@ func _undo_step(from: Array, to: Array, what: String) -> void:
 		return
 	to.append(_state())
 	var back: Dictionary = from.pop_back()
-	for key in ["width", "height", "fps", "palette"]:
+	for key in ["use", "width", "height", "fps", "palette"]:
 		sprite[key] = back[key]
 	states.clear()
 	for s in back["states"]:
@@ -411,7 +456,8 @@ func _show_state(id: String) -> void:
 			copy.append(img.duplicate())
 		states[id] = copy
 		_changed()
-		_set_status("\"%s\" starts as a copy. Change it. Games show it by themselves when the sprite moves that way." % SpriteFormat.STATES[id])
+		_set_status("\"%s\" starts as a copy. Change it. Games show it by themselves when the %s." % [SpriteFormat.STATES[id],
+			"fighter does that" if sprite["use"] == SpriteFormat.FIGHTER else "sprite moves that way"])
 	state = id
 	frame = 0
 	_refresh_frames()
@@ -432,15 +478,22 @@ func _refresh_states() -> void:
 	for c in _states_box.get_children():
 		_states_box.remove_child(c)
 		c.queue_free()
-	for id in [SpriteFormat.IDLE] + SpriteFormat.STATES.keys():
+	var offered: Array = SpriteFormat.STATES_OF[sprite["use"]]
+	# Frames drawn for another use stay in reach.
+	for id: String in [SpriteFormat.IDLE] + offered + SpriteFormat.STATES.keys().filter(func(s): return states.has(s) and not s in offered):
 		var label: String = SpriteFormat.STATES.get(id, "Idle")
-		var b := _button(label if states.has(id) else "+ " + label, func(): _show_state.call_deferred(id), STATE_TIPS[id])
+		var b := _button(label if states.has(id) else "+ " + label, func(): _show_state.call_deferred(id), _tip_of(id))
 		b.toggle_mode = true
 		b.button_pressed = id == state
 		if not states.has(id):
 			b.add_theme_color_override("font_color", StudioTheme.MUTED)
 		_states_box.add_child(b)
 	_remove_state_button.disabled = state == SpriteFormat.IDLE
+	_state_tip.text = "%s: %s" % [SpriteFormat.STATES.get(state, "Idle"), _tip_of(state)]
+
+
+func _tip_of(id: String) -> String:
+	return FIGHTER_IDLE_TIP if id == SpriteFormat.IDLE and sprite["use"] == SpriteFormat.FIGHTER else STATE_TIPS[id]
 
 
 ## Rebuilds everything that shows the pictures: canvas, strips, preview, swatches.
@@ -667,7 +720,15 @@ func _build_top_bar() -> Control:
 	row.add_child(_button("Undo", func(): _undo_step(_undo, _redo, "undo"), "Undo (Ctrl+Z)"))
 	row.add_child(_button("Redo", func(): _undo_step(_redo, _undo, "redo"), "Redo (Ctrl+Y)"))
 	row.add_child(VSeparator.new())
-	row.add_child(_button("New", func(): _ask_discard(_new_sprite), "Start an empty sprite"))
+	_new_menu = PopupMenu.new()
+	var new_button := _button("New", _show_new_menu, "Start a new sprite or fighter")
+	new_button.name = "New"
+	row.add_child(new_button)
+	_new_menu.add_item("Empty sprite: ship, enemy or block")
+	_new_menu.add_item("Empty fighter for a Beat 'em up")
+	_new_menu.add_item("Fighter with every frame type drawn")
+	_new_menu.index_pressed.connect(func(i): _ask_discard([_new_sprite, _new_fighter, _new_from_template][i]))
+	add_child(_new_menu)
 	row.add_child(_button("Open…", _show_open_dialog, "Open a saved sprite"))
 	row.add_child(_button("Copy", _make_copy, "Turn this into a copy with its own name, for a variation"))
 	row.add_child(_button("Save", _save, "Save this sprite (Ctrl+S). Saved sprites can be used in games."))
@@ -730,13 +791,15 @@ func _build_left_panel() -> Control:
 func _build_state_strip() -> Control:
 	var row := HBoxContainer.new()
 	var l := Label.new()
-	l.text = "States"
-	l.tooltip_text = "Optional pictures for moving and turning"
+	l.text = "Frame types"
+	l.tooltip_text = "Optional pictures for moving, or for the moves of a fighter"
 	l.mouse_filter = Control.MOUSE_FILTER_STOP
 	row.add_child(l)
-	_states_box = HBoxContainer.new()
+	_states_box = HFlowContainer.new()
+	_states_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(_states_box)
-	_remove_state_button = _button("Remove", _remove_state, "Remove this state. The sprite then shows its idle frames instead.")
+	_remove_state_button = _button("Remove", _remove_state, "Remove this frame type. The game then shows another one that fits, or Idle.")
+	_remove_state_button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	row.add_child(_remove_state_button)
 	return _margin(row, 4)
 
@@ -756,7 +819,7 @@ func _build_frame_strip() -> Control:
 	buttons.add_child(_add_frame_button)
 	buttons.add_child(_button("<", _move_frame.bind(-1), "Move this frame earlier"))
 	buttons.add_child(_button(">", _move_frame.bind(1), "Move this frame later"))
-	buttons.add_child(_button("Flip", _flip_frames, "Mirror all frames of this state, for example to make \"Right\" from \"Left\""))
+	buttons.add_child(_button("Flip", _flip_frames, "Mirror all frames of this type, for example to make \"Right\" from \"Left\""))
 	buttons.add_child(_button("Clear", _clear_frame, "Empty this frame"))
 	_delete_frame_button = _button("Delete", _delete_frame, "Delete this frame")
 	buttons.add_child(_delete_frame_button)
@@ -794,15 +857,28 @@ func _build_right_panel() -> Control:
 		sprite["tags"] = Array(t.split(",", false)).map(func(s): return s.strip_edges()).filter(func(s): return s != "")
 		_changed())
 	panel.add_child(_tags_edit)
+	panel.add_child(_dim_label("Frame types for"))
+	_use_pick = OptionButton.new()
+	_use_pick.focus_mode = Control.FOCUS_NONE
+	_use_pick.tooltip_text = "What this sprite is drawn for. It decides which frame types are offered below the drawing."
+	for use in SpriteFormat.USES:
+		_use_pick.add_item(SpriteFormat.USES[use])
+	_use_pick.item_selected.connect(func(i): _on_use_selected(SpriteFormat.USES.keys()[i]))
+	panel.add_child(_use_pick)
+	# What the chosen frame type is for. Always as high, so nothing below jumps.
+	_state_tip = _dim_label("")
+	_state_tip.custom_minimum_size.y = 84
+	_state_tip.add_theme_color_override("font_color", Color.WHITE)
+	panel.add_child(_state_tip)
 	panel.add_child(_heading("Canvas"))
 	var row := HBoxContainer.new()
 	panel.add_child(row)
-	_width_pick = _size_pick(row, "Width in pixels")
+	var sizes := "Blocks are 16 x 16. Enemies and ships look good at 16 to 32, bosses at 48 to 64.\nFighters are about 24 x 44, on a canvas of 48 or 64."
+	_width_pick = _size_pick(row, "Width in pixels.\n" + sizes)
 	var by := Label.new()
 	by.text = "x"
 	row.add_child(by)
-	_height_pick = _size_pick(row, "Height in pixels")
-	panel.add_child(_dim_label("Blocks are 16 x 16. Enemies and ships look good at 16 to 32, bosses at 48 to 64."))
+	_height_pick = _size_pick(row, "Height in pixels.\n" + sizes)
 	_check(panel, "Mirror left and right", false, "Everything you draw also appears on the other half", func(on):
 		_canvas.mirror = on
 		_canvas.queue_redraw())

@@ -52,21 +52,25 @@ func draw_enemy(canvas: CanvasItem, type: String, center: Vector2, scale: float 
 
 ## A fighter of a beat 'em up in a pose of [FighterArt], with its feet on
 ## [param feet]. [param type] "" is the player. [param facing]: 1.0 or -1.0.
-## Own sprites are drawn facing right. They have no poses, so they lean instead.
-func draw_fighter(canvas: CanvasItem, type: String, pose: String, frame: int, feet: Vector2, facing := 1.0, tint := Color.WHITE, scale := 1.0, hands := "", tick := 0, state := SpriteFormat.IDLE) -> void:
+## Own sprites are drawn facing right. They show the frames that fit the pose
+## (FighterStates), and lean if they have none. [param part]: how much of the
+## pose is over, from 0 to 1, or -1 if it repeats.
+func draw_fighter(canvas: CanvasItem, type: String, pose: String, frame: int, feet: Vector2, facing := 1.0, tint := Color.WHITE, scale := 1.0, hands := "", tick := 0, state := SpriteFormat.IDLE, part := -1.0) -> void:
 	var sprite := _fighter_sprite(type)
 	if sprite == "":
 		FighterArt.draw(canvas, "player" if type == "" else _base(enemy_types, type), pose, frame, feet, facing, scale, tint, hands)
 		return
-	var lean: float = SPRITE_LEAN.get(pose, 0.0)
+	var own := FighterStates.pick(pose, sprites.states(sprite))
+	var lean: float = SPRITE_LEAN.get(pose, 0.0) if own == "" else 0.0
 	var ahead := 0.0
-	if frame == 1 and FighterArt.frames(pose) == 3:  # the moment a move hits
+	if own == "" and frame == 1 and FighterArt.frames(pose) == 3:  # the moment a move hits
 		lean = 0.2
 		ahead = 5.0
 	canvas.draw_set_transform((feet + Vector2(ahead * facing * scale, 0)).floor(), lean * facing, Vector2(facing * scale, scale))
 	var art_size: Vector2 = sprites.art_size(sprite)
 	# Lying down, it rests on its back instead of its feet.
-	sprites.draw(canvas, sprite, Vector2(-art_size.x / 2.0 if absf(lean) > 1.0 else 0.0, -art_size.y / 2.0), 1.0, tint, tick, state)
+	sprites.draw(canvas, sprite, Vector2(-art_size.x / 2.0 if absf(lean) > 1.0 else 0.0, -art_size.y / 2.0), 1.0, tint, tick,
+		state if own == "" else own, 0, FighterStates.frame_of(own, pose, sprites.state_frames(sprite, own), part) if own != "" else -1)
 	canvas.draw_set_transform(Vector2.ZERO)
 
 

@@ -242,7 +242,7 @@ func _draw_beaten(b: Dictionary) -> void:
 		return
 	_shadow(b["pos"], 13, b["z"])
 	art.draw_fighter(self, b["type"], "fall" if b["z"] > 0.0 else "lie", 0, frame.to_screen(b["pos"]) - Vector2(0, b["z"]), b["facing"],
-		Color(2.5, 2.5, 2.5) if b["age"] < 4 else Color.WHITE)
+		Color(2.5, 2.5, 2.5) if b["age"] < 4 else Color.WHITE, 1.0, "", sim.tick, SpriteFormat.IDLE, _flight(b["vz"], 3.0))
 
 
 func _draw_one_enemy(e: Dictionary) -> void:
@@ -255,7 +255,49 @@ func _draw_one_enemy(e: Dictionary) -> void:
 	elif e["state"] == "wind" and (e["st"] / 4) % 2 == 0:
 		tint = Color(1.5, 1.15, 1.0)  # a warning
 	var feet := frame.to_screen(e["pos"]) - Vector2(0, e["z"])
-	art.draw_fighter(self, e["type"], pose[0], pose[1], feet, e["facing"], tint, 1.0, "", sim.tick, _motion.state_of(e["id"]))
+	art.draw_fighter(self, e["type"], pose[0], pose[1], feet, e["facing"], tint, 1.0, "", sim.tick, _motion.state_of(e["id"]), enemy_part(e))
+
+
+## How much of a jump or fall is over, from its speed upwards.
+static func _flight(speed: float, start: float) -> float:
+	return clampf(0.5 - speed / (2.0 * start), 0.0, 1.0)
+
+
+## How much of what an enemy does is over (0 to 1, a hit lands at 0.5), or -1
+## for what repeats. Own sprites pick their frame with it.
+static func enemy_part(e: Dictionary) -> float:
+	match e["state"]:
+		"wind", "held": return 0.0
+		"strike": return minf(1.0, 0.5 + 0.5 * e["st"] / BrawlerSim.STRIKE_TICKS[e["attack"]])
+		"hurt": return minf(1.0, e["st"] / 24.0)
+		"fall": return _flight(e["vz"], 3.0)
+		"lie": return 1.0
+		"rise": return minf(1.0, float(e["st"]) / BrawlerSim.RISE_TICKS)
+	return -1.0
+
+
+## The same for the player.
+static func player_part(s: BrawlerSim) -> float:
+	if s.outcome == "win":
+		return -1.0
+	match s.player_state:
+		"attack": return _move_part(s)
+		"hold": return _move_part(s) if s.player_move != "" else -1.0
+		"air": return _flight(s._vz, BrawlerSim.JUMP_SPEED) if s.player_move == "" else -1.0
+		"hurt": return minf(1.0, float(s.player_tick) / BrawlerSim.HURT_TICKS)
+		"fall": return _flight(s._vz, 2.6)
+		"lie": return 1.0
+		"rise": return minf(1.0, float(s.player_tick) / BrawlerSim.RISE_TICKS)
+	return -1.0
+
+
+static func _move_part(s: BrawlerSim) -> float:
+	var move := BrawlerBlocks.move(s.player_move)
+	# The picture of the hit comes a little before it lands, like the built-in one.
+	var hit_at := maxf(1.0, float(move["hit_at"]) - 2.0)
+	if s.player_tick < hit_at:
+		return 0.5 * s.player_tick / hit_at
+	return minf(1.0, 0.5 + 0.5 * (s.player_tick - hit_at) / (float(move["ticks"]) - hit_at))
 
 
 ## [pose, frame] of FighterArt for an enemy.
@@ -282,7 +324,7 @@ func _draw_fighter(s: BrawlerSim) -> void:
 	if s.power > 0 and (s.power > 120 or (s.power / 6) % 2 == 0):
 		tint = Color(1.5, 1.35, 0.8) if (s.tick / 5) % 2 == 0 else Color(1.25, 1.1, 0.9)
 	var feet := frame.to_screen(s.player_pos) - Vector2(0, s.player_z)
-	art.draw_fighter(self, "", pose[0], pose[1], feet, facing, tint, 1.0, "pipe" if s.pipe > 0 else "", s.tick, _motion.state_of("player"))
+	art.draw_fighter(self, "", pose[0], pose[1], feet, facing, tint, 1.0, "pipe" if s.pipe > 0 else "", s.tick, _motion.state_of("player"), player_part(s))
 	if s.player_state == "attack" and pose[1] == 1:
 		_draw_swoosh(s, feet, facing)
 

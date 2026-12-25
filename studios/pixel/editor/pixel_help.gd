@@ -10,12 +10,19 @@ func _init() -> void:
 		"Games show your sprite the way you drew it. So draw it facing the way it should fly:",
 		FacingGuide.new(),
 		"In Wave Survival, \"Turns\" is a checkbox under My sprites in the Arcade editor. With it on, the game turns the sprite in eight directions for you, and it has to face up. With it off, the sprite always looks as you drew it, so a round enemy can face any way.",
+		"In a Beat 'em up, draw everyone facing right, the player and the enemies. The game mirrors them when they walk to the left.",
 		"Blocks and background tiles are never turned.",
 	])
-	add_topic("States", [
-		"States are optional pictures for moving. Games show them by themselves, and use Idle for every state you leave out. A new state starts as a copy of what you see, so you only draw what changes.",
+	add_topic("Fighters", [
+		"For a Beat 'em up, press New and pick a fighter, or set \"Frame types for\" to Fighter. \"Fighter with every frame type drawn\" is the quickest start: repaint it and keep what you like.",
+		"Every frame type but Idle is optional. If one is missing, the game takes the next best, or leans the idle picture.",
+		table(SpriteFormat.STATES_OF[SpriteFormat.FIGHTER].map(func(s): return [SpriteFormat.STATES[s], PixelEditor.STATE_TIPS[s]])),
+		"Keep the feet at the same height on the canvas in every frame. The game puts the lower edge of the Idle picture on the floor.",
+	])
+	add_topic("Frame types", [
+		"Frame types are optional pictures for moving. These are the ones for ships and enemies that fly; fighters have a page of their own. Games show them by themselves, and use Idle for every type you leave out. A new one starts as a copy of what you see, so you only draw what changes.",
 		table([
-			["Idle", "standing still, and whenever a state is missing"],
+			["Idle", "standing still, and whenever a type is missing"],
 			["Forward, Back", "moving the way it faces, or away from it"],
 			["Left, Right", "moving sideways, for example a ship that leans over"],
 			["Turning", "turning on the spot, in Wave Survival"],
@@ -26,12 +33,13 @@ func _init() -> void:
 			["Enemy, scrolling up", "Forward is down, Left is left, Right is right"],
 			["Ship, side-scroller", "Forward is right, Left is up, Right is down"],
 			["Enemy, side-scroller", "Forward is left, Left is up, Right is down"],
-			["Wave Survival", "With \"Turns\": seen from where it faces, and all states are drawn facing up.\nWithout: Forward is up, Left is left, Right is right"],
+			["Wave Survival", "With \"Turns\": seen from where it faces, and everything is drawn facing up.\nWithout: Forward is up, Left is left, Right is right"],
 		]),
-		"Keep the sprite at the same place on the canvas in every state, so it does not jump. \"Flip\" mirrors a state, for example to make Right from a copy of Left.",
+		"Keep the sprite at the same place on the canvas in every frame type, so it does not jump. \"Flip\" mirrors one, for example to make Right from a copy of Left.",
 	])
 	add_topic("Sizes", [
 		table([
+			["Fighters", "about 24 x 44, on a canvas of 48 or 64"],
 			["Ships, enemies", "16 to 32 pixels look good. They show at the size you draw them. Empty space around the drawing does not count."],
 			["Bosses", "48 to 64 pixels"],
 			["Blocks", "16 x 16. Other sizes are squeezed or stretched to fit."],
@@ -40,7 +48,7 @@ func _init() -> void:
 		"An enemy's hit size comes from its drawing, and you can change it in the Arcade editor. Your ship always keeps its small hit area, however big you draw it.",
 	])
 	add_topic("Frames and keys", [
-		"Up to %d frames make a small animation, and every state has its own. \"Frames per second\" sets how fast all of them play. \"Show previous frame\" shows the frame before faintly, which helps to keep movements small." % SpriteFormat.MAX_FRAMES,
+		"Up to %d frames make a small animation, and every frame type has its own. \"Frames per second\" sets how fast all of them play. \"Show previous frame\" shows the frame before faintly, which helps to keep movements small." % SpriteFormat.MAX_FRAMES,
 		table([
 			["Left click", "use the tool"],
 			["Right click", "erase"],

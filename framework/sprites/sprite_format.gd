@@ -14,11 +14,14 @@ extends RefCounted
 ##   1  First version: up to 4 frames of up to 64 x 64 pixels.
 ##   2  "states": optional extra frames for moving and turning (STATES).
 ##      Older sprites have none and look as before.
+##   3  "use": what the sprite is drawn for (USES), and states for the moves of a
+##      fighter. Older sprites are for "ship".
 ##
 ## Document:
-##   { "format": "gamecrafters.sprite", "format_version": 2, "type": "sprite",
+##   { "format": "gamecrafters.sprite", "format_version": 3, "type": "sprite",
 ##     "sprite_id", "title", "author", "tags": [text], "source": "pixelstudio",
 ##     "version": 1,                 # goes up with every save
+##     "use": "ship",                # which states PixelStudio offers for it
 ##     "width": 16, "height": 16,
 ##     "fps": 6,                     # animation speed, when there are several frames
 ##     "palette": "",                # SpritePalettes id the artist draws with, "" = any color
@@ -34,10 +37,20 @@ extends RefCounted
 ## "title" and "tags" are plain text, where an upload check can read them.
 
 const FORMAT_ID := "gamecrafters.sprite"
-const CURRENT_VERSION := 2
+const CURRENT_VERSION := 3
 const IDLE := "idle"
-## The optional states, as seen from the picture's front.
-const STATES := {"forward": "Forward", "back": "Back", "left": "Left", "right": "Right", "turn": "Turning"}
+const SHIP := "ship"
+const FIGHTER := "fighter"
+const USES := {SHIP: "Ship, enemy or block", FIGHTER: "Fighter (Beat 'em up)"}
+## The optional states. Those of a ship are directions, as seen from the
+## picture's front; the others are what a fighter does.
+const STATES := {"forward": "Forward", "back": "Back", "left": "Left", "right": "Right", "turn": "Turning",
+	"walk": "Walk", "jump": "Jump", "punch": "Punch", "kick": "Kick", "jump_kick": "Jump kick", "special": "Special",
+	"hold": "Hold", "throw": "Throw", "hurt": "Hurt", "fall": "Knocked down", "rise": "Get up", "win": "Win"}
+const STATES_OF := {
+	SHIP: ["forward", "back", "left", "right", "turn"],
+	FIGHTER: ["walk", "jump", "punch", "kick", "jump_kick", "special", "hold", "throw", "hurt", "fall", "rise", "win"],
+}
 const EXTENSION := "gwsprite"
 
 const MAX_SIZE := 64
@@ -51,11 +64,16 @@ const MAX_ID := 64
 
 
 static func migrations() -> Dictionary:
-	return {1: _migrate_v1_to_v2}
+	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3}
 
 
 static func _migrate_v1_to_v2(doc: Dictionary) -> Dictionary:
 	doc["states"] = {}
+	return doc
+
+
+static func _migrate_v2_to_v3(doc: Dictionary) -> Dictionary:
+	doc["use"] = SHIP
 	return doc
 
 
@@ -70,6 +88,7 @@ static func new_sprite(title: String = "Untitled sprite", width: int = 16, heigh
 		"tags": [],
 		"source": "pixelstudio",
 		"version": 0,
+		"use": SHIP,
 		"width": width,
 		"height": height,
 		"fps": 6,
@@ -150,6 +169,8 @@ static func validate(sprite: Dictionary) -> PackedStringArray:
 	var tags = sprite.get("tags", [])
 	if typeof(tags) != TYPE_ARRAY or tags.size() > MAX_TAGS or not tags.all(func(t): return t is String and t.length() <= MAX_TAG):
 		errors.append("A sprite can have up to %d tags of up to %d characters." % [MAX_TAGS, MAX_TAG])
+	if typeof(sprite.get("use")) != TYPE_STRING or not USES.has(sprite["use"]):
+		errors.append("What the sprite is drawn for is unknown.")
 	if not _is_whole(sprite.get("version"), 0, 1 << 30):
 		errors.append("The sprite's version number is broken.")
 	if not _is_whole(sprite.get("fps"), MIN_FPS, MAX_FPS):

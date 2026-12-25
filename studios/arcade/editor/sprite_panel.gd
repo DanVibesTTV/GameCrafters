@@ -90,7 +90,7 @@ func refresh() -> void:
 	else:
 		_info.text = "Blocks are 16 x 16 pixels; other sizes are scaled. The ship keeps its small hit area."
 		if ScrollFrame.is_walking(document["definition"]):
-			_info.text = "Draw fighters facing right, about 24 x 44 pixels. They stand on the lower edge of what you draw, turn around by themselves and lean into their moves."
+			_info.text = "In PixelStudio, press New and pick a fighter: it has frame types for walking, hits, throws and more. Draw it facing right, about 24 x 44 pixels. It turns around by itself."
 		elif ScrollFrame.is_sideways(document["definition"]):
 			_info.text += " Sprites show as drawn: in a side-scroller, draw the ship facing right and enemies facing left."
 		elif ScrollFrame.is_still(document["definition"]):
