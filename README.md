@@ -128,6 +128,7 @@ CI runs the tests and uploads the browser build, the pinball build (`gamecrafter
 | In game: flippers | Left and right arrows, or A and D |
 | In game: nudge the table | Q, E and Up (or W); gamepad: shoulder buttons |
 | In game: pause, restart | Esc, R |
+| In game, on a touch screen | Hold a finger down and lift it to launch, tap the left or right half to flip, swipe left, right or up to nudge, tap the score to pause |
 
 ## TrackerStudio controls
 

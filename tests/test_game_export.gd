@@ -226,8 +226,14 @@ func _test_final() -> void:
 	_check.call(player.screen == player.Screen.TITLE and player._small.text.begins_with("BY DANA\n"), "the final playtest opens on the game's title")
 	_check.call(player.runtime.stage != null and not editor._canvas.visible and editor._final_area.visible, "tilted, in place of the editor")
 	_check.call(_root.get_window().title == title, "the window keeps its title")
-	player._start()
-	_check.call(player.runtime.lifecycle.is_in(GameLifecycle.State.RUNNING), "and it plays")
+	var middle: Vector2 = editor._final_area.get_global_rect().get_center()
+	_tap(middle)
+	_check.call(player.runtime.lifecycle.is_in(GameLifecycle.State.RUNNING) and player._touch.is_empty(), "a tap starts it")
+	var score := Vector2(middle.x, player._view.get_global_rect().position.y + 10)
+	_tap(score)
+	_check.call(player.screen == player.Screen.PAUSED, "a tap on the score pauses")
+	_tap(score)
+	_check.call(player.screen == player.Screen.PLAYING, "and a second one goes on")
 	player._mutes[&"Music"].button_pressed = true
 	editor._toggle_playtest()
 	_check.call(editor._final == null and editor._runtime != null and editor._runtime.stage == null, "F5 switches to the flat playtest")
@@ -238,6 +244,19 @@ func _test_final() -> void:
 	_check.call(editor._final == null and editor._canvas.visible and not editor.store.dirty, "leaving the studio stops it, and the table is unchanged")
 	editor.queue_free()
 	await _root.get_tree().process_frame
+
+
+## A tap as the browser sends it: the click that Godot makes of it comes first.
+func _tap(at: Vector2) -> void:
+	for pressed in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.device = InputEvent.DEVICE_ID_EMULATION
+		click.button_index = MOUSE_BUTTON_LEFT
+		var tap := InputEventScreenTouch.new()
+		for event: InputEvent in [click, tap]:
+			event.position = at
+			event.pressed = pressed
+			_root.push_input(event, true)
 
 
 ## What the start scene of an exported game does, with a real tap.
