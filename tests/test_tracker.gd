@@ -32,6 +32,22 @@ func test_builtin_songs_are_valid_and_survive_json() -> void:
 	check.call(neon["channels"] == 4, "four channels")
 
 
+func test_under_construction_is_a_full_track() -> void:
+	var s := BuiltinSongs.under_construction()
+	check.call(s["author"] == "DanVibes" and s["channels"] == 8, "credited, on 8 channels")
+	check.call(BuiltinSongs.by_id(BuiltinSongs.UNDER_CONSTRUCTION_ID) == s, "found by its id")
+	check.call(BuiltinSongs.all().size() == 3, "listed with the pre-made songs")
+	var rows := 0
+	for i in s["sections"].size():
+		var last: bool = i == s["sections"].size() - 1
+		check.call(s["sections"][i]["next"] == ("" if last else s["sections"][i + 1]["name"]), "section %d leads on" % i)
+		for p in s["sections"][i]["order"]:
+			rows += SongFormat.pattern_rows(s, p)
+	check.call(rows * SongFormat.row_frames(s, SongRenderer.SAMPLE_HZ) <= SongRenderer.MAX_SECONDS * SongRenderer.SAMPLE_HZ, "games can play it to the end")
+	s["title"] = "Changed"
+	check.call(BuiltinSongs.under_construction()["title"] == "Under Construction", "a copy, so edits stay out of the original")
+
+
 func test_note_names() -> void:
 	check.call(SongFormat.note_name(60) == "C-4", "60 is C-4")
 	check.call(SongFormat.note_name(61) == "C#4", "61 is C#4")

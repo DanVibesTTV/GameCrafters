@@ -12,13 +12,22 @@ extends RefCounted
 
 const NEON_RUN_ID := "builtin-neon-run"
 const PIXEL_CAFE_ID := "builtin-pixel-cafe"
+const UNDER_CONSTRUCTION_ID := "builtin-under-construction"
+
+const UNDER_CONSTRUCTION_PATH := "res://framework/audio/songs/under_construction.gwsong"
 
 ## Drum letters: instrument index and note.
 const DRUMS := {"K": [3, 36], "S": [4, 60], "H": [5, 84]}
 
+static var _under_construction := {}
+
 
 static func all() -> Array:
-	return [neon_run(), pixel_cafe()]
+	var out := [neon_run(), pixel_cafe()]
+	var track := under_construction()
+	if not track.is_empty():
+		out.append(track)
+	return out
 
 
 static func by_id(song_id: String) -> Dictionary:
@@ -26,6 +35,17 @@ static func by_id(song_id: String) -> Dictionary:
 		if s["song_id"] == song_id:
 			return s
 	return {}
+
+
+## "Under Construction" by DanVibes: a full track of five minutes in twelve
+## sections, arranged for 8 channels from the original FL Studio project. It is
+## too long for the lane notation, so it is a song file. The builds that offer
+## songs to pick include it (include_filter in export_presets.cfg); elsewhere
+## this returns {}.
+static func under_construction() -> Dictionary:
+	if _under_construction.is_empty() and FileAccess.file_exists(UNDER_CONSTRUCTION_PATH):
+		_under_construction = SongLibrary.read_file(UNDER_CONSTRUCTION_PATH, PackedStringArray())
+	return _under_construction.duplicate(true)
 
 
 ## Driving A-minor shooter theme: intro, a looping main part, a boss loop and a
