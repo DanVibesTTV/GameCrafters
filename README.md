@@ -171,3 +171,5 @@ Click the pattern grid first. Each cell shows note, instrument and effect, for e
 - Every saved design carries `format_version`. To change the format, bump the version, add a migration and add a fixture test. Never edit a migration that has shipped.
 
 See [docs/architecture.md](docs/architecture.md) for how the pieces fit together.
+
+The goal and roadmap are in the [design doc](docs/design/design-doc.md), a read-only copy of the design doc Daniel keeps on claude.ai. Notes for AI coding agents are in [AGENTS.md](AGENTS.md).

@@ -98,3 +98,18 @@ jobs:
         with:
           name: storm-relay-itch-web
           path: build/storm_relay
+
+  design-doc-is-read-only:
+    if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'claude/design-doc')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fail if the design doc copy was changed
+        run: |
+          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qx 'docs/design/design-doc.md'; then
+            echo "::error file=docs/design/design-doc.md::This pull request changes the read-only design doc copy. The design doc is changed only by Daniel on claude.ai; send suggestions to Daniel instead (see AGENTS.md)."
+            exit 1
+          fi
+
