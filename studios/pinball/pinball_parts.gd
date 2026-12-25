@@ -21,6 +21,7 @@ const ROLLOVER_RADIUS := 8.0
 const HOLE_RADIUS := 10.0
 const LIGHT_RADIUS := 6.0
 const LAYER_HOLE_RADIUS := 11.0
+const MAGNET_RADIUS := 12.0
 const SLING := [Vector2(-16, -41), Vector2(-16, 21), Vector2(15, 42)]
 
 const COLORS := {
@@ -39,9 +40,13 @@ enum Lamp { OFF, LIT, BLINKING }
 const LAMP_STATES := ["off", "lit", "blinking"]
 ## Settings that rules can change while playing, through the variable
 ## "kick.<name of the part>" and so on: name -> setting.
-const LIVE := {"kick": "power", "hold": "hold", "direction": "angle"}
+const LIVE := {"kick": "power", "hold": "hold", "direction": "angle", "pull": "pull"}
 ## Parts whose angle is only a direction. The others would have to move through the ball.
 const WITH_DIRECTION := ["hole", "light", "picture"]
+## Parts whose color rules can change. Ramps and floors are only drawn once.
+const WITH_COLOR := ["bumper", "sling", "target", "one_way", "spinner", "rollover", "hole", "magnet", "layer_hole", "light", "text"]
+## The "exit" of a hole that throws the ball out itself.
+const NO_EXIT := "self"
 
 ## Kind -> label, tip and settings (specs as in BlockLibrary, plus "label" and "step").
 ## "when" names settings and the values they must have for this one to matter.
@@ -75,14 +80,25 @@ const TYPES := {
 		"settings": {"angle": {"type": "int", "min": 0, "max": 359, "default": 270, "step": 5, "label": "Lets through to"},
 			"length": {"type": "int", "min": 20, "max": 200, "default": 50, "step": 5, "label": "Length"}, "color": "pink"}},
 	"rollover": {"label": "Rollover", "tip": "Lights up when the ball rolls over it.", "lamp": true, "settings": {"color": "green"}},
-	"hole": {"label": "Hole", "tip": "Catches the ball, holds it, and throws it out again: one way, at random, or turned by a variable that your rules change.",
+	"hole": {"label": "Hole", "tip": "Catches the ball, holds it, and throws it out again: one way, at random, or turned by a variable that your rules change. It can also send the ball out of another hole.",
 		"settings": {"angle": {"type": "int", "min": 0, "max": 359, "default": 90, "step": 5, "label": "Throws to"},
 			"aim": {"type": "enum", "values": ["one_way", "random", "variable"], "default": "one_way", "label": "Direction"},
 			"spread": {"type": "int", "min": 5, "max": 180, "default": 45, "step": 5, "label": "Up to ± (°)", "when": {"aim": "random"}},
 			"variable": {"type": "string", "default": "counter", "label": "Variable", "when": {"aim": "variable"}},
 			"turn": {"type": "int", "min": -180, "max": 180, "default": 45, "step": 5, "label": "Turns per 1 (°)", "when": {"aim": "variable"}},
 			"power": _POWER,
-			"hold": {"type": "float", "min": 0.2, "max": 5.0, "default": 1.0, "step": 0.1, "label": "Holds (s)"}, "color": "purple"}},
+			"hold": {"type": "float", "min": 0.2, "max": 5.0, "default": 1.0, "step": 0.1, "label": "Holds (s)"},
+			"exit": {"type": "hole", "default": NO_EXIT, "label": "Comes out of"}, "color": "purple"}},
+	"spinner": {"label": "Spinner", "tip": "A plate on a wire. The ball rolls through and spins it, the faster the longer. Every half turn runs the rules for \"Spinner turns\".",
+		"settings": {"angle": {"type": "int", "min": 0, "max": 359, "default": 0, "step": 5, "label": "Angle"},
+			"length": {"type": "int", "min": 20, "max": 60, "default": 30, "label": "Length"},
+			"ease": {"type": "int", "min": 20, "max": 200, "default": 100, "step": 10, "label": "Spins easily (%)"}, "color": "blue"}},
+	"magnet": {"label": "Magnet", "tip": "Pulls balls in, holds one for a while and lets it go. Below 0% it pushes them away. Rules switch it on and off.",
+		"settings": {"on": {"type": "bool", "default": true, "label": "On at the start"},
+			"reach": {"type": "int", "min": 20, "max": 120, "default": 50, "step": 5, "label": "Reach"},
+			"pull": {"type": "int", "min": -200, "max": 200, "default": 100, "step": 10, "label": "Pull (%)"},
+			"hold": {"type": "float", "min": 0.2, "max": 10.0, "default": 2.0, "step": 0.1, "label": "Holds (s)"},
+			"power": {"type": "int", "min": 0, "max": 200, "default": 0, "step": 5, "label": "Throws out (%)"}, "color": "red"}},
 	"post": {"label": "Post", "tip": "A small rubber post the ball bounces off.",
 		"settings": {"radius": {"type": "int", "min": 3, "max": 12, "default": 4, "label": "Size"}}},
 	"light": {"label": "Light", "tip": "A lamp in the table. Rules turn it off, on, or make it blink.", "lamp": true,
@@ -286,7 +302,7 @@ static func turn_grip(part: Dictionary) -> Vector2:
 			return position(part) + sling_out(part) * (20.0 + 14.0 * float(part["size"]) / 100.0)
 		"target":
 			return position(part) + Vector2.from_angle(deg_to_rad(part["angle"])) * (float(part["length"]) / 2.0 + 14.0)
-		"hole", "one_way":
+		"hole", "one_way", "spinner":
 			return position(part) + Vector2.from_angle(deg_to_rad(part["angle"])) * 32.0
 		"light":
 			if part["shape"] == "arrow":
@@ -301,7 +317,7 @@ static func turn_grip(part: Dictionary) -> Vector2:
 
 
 static func _has_own_angle(part: Dictionary) -> bool:
-	return part["type"] in ["flipper", "sling", "target", "one_way", "hole", "text", "picture"] or part["type"] == "light" and part["shape"] == "arrow"
+	return part["type"] in ["flipper", "sling", "target", "one_way", "spinner", "hole", "text", "picture"] or part["type"] == "light" and part["shape"] == "arrow"
 
 
 ## The angle that [method turn] changes.
@@ -332,6 +348,12 @@ static func one_way_line(part: Dictionary) -> PackedVector2Array:
 	return PackedVector2Array([position(part) - along, position(part) + along])
 
 
+## A spinner's wire from end to end. Balls roll through it either way.
+static func spinner_line(part: Dictionary) -> PackedVector2Array:
+	var along := Vector2.from_angle(deg_to_rad(part["angle"])) * float(part["length"]) / 2.0
+	return PackedVector2Array([position(part) - along, position(part) + along])
+
+
 ## How much room a text takes, with sample values in it.
 static func text_size(part: Dictionary) -> Vector2:
 	return PinballText.size(PinballText.sample(part["text"]), TEXT_SIZES[part["size"]]).max(Vector2(8, 8))
@@ -356,6 +378,8 @@ static func distance(part: Dictionary, at: Vector2) -> float:
 			return maxf(0.0, to_line(wall_line(part), at) - WALL / 2.0)
 		"one_way":
 			return maxf(0.0, to_line(one_way_line(part), at) - WALL / 2.0)
+		"spinner":
+			return maxf(0.0, to_line(spinner_line(part), at) - WALL / 2.0)
 		"text":
 			return _to_outline(text_outline(part), at)
 		"floor":
@@ -377,6 +401,7 @@ static func radius(part: Dictionary) -> float:
 		"rollover": return ROLLOVER_RADIUS
 		"hole": return HOLE_RADIUS
 		"layer_hole": return LAYER_HOLE_RADIUS
+		"magnet": return MAGNET_RADIUS
 		"light": return LIGHT_RADIUS
 		"picture": return 12.0
 	return float(part.get("radius", 8))
@@ -389,6 +414,7 @@ static func bounds(part: Dictionary) -> Rect2:
 		"floor": points = floor_outline(part)
 		"text": points = text_outline(part)
 		"one_way": points = one_way_line(part)
+		"spinner": points = spinner_line(part)
 		"sling": points = sling_points(part)
 		"target": points = target_outline(part)
 		"flipper":
@@ -399,7 +425,7 @@ static func bounds(part: Dictionary) -> Rect2:
 	for p in points:
 		box = box.expand(p)
 	match part["type"]:
-		"wall", "one_way": return box.grow(WALL / 2.0)
+		"wall", "one_way", "spinner": return box.grow(WALL / 2.0)
 		"ramp": return box.grow(float(part["width"]) / 2.0 + WALL)
 	return box
 

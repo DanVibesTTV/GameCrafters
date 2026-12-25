@@ -11,12 +11,18 @@ signal rule_error(message: String)
 const DISPLAY_HEIGHT := 40
 const SCREEN := Vector2i(320, 600)
 
+## Show the table tilted, in 3D, the way exported games look. Set before loading.
+var tilted_view := false
+## The picture's size in game pixels. The 3D view is less tall.
+var screen := SCREEN
 ## Controls source. Tests and tools swap it.
 var controls_provider: Callable = read_controls
 var sim: PinballSim
 var program: Dictionary = {}
 var viewport: SubViewport
+## The whole table, or only the score display when [member stage] shows the table.
 var view: PinballView
+var stage: PinballStage
 var music: MusicPlayer
 var sounds: PinballSounds
 var _active := false
@@ -45,6 +51,16 @@ func get_screen_texture() -> ViewportTexture:
 	return viewport.get_texture() if viewport else null
 
 
+## How many pixels to draw the 3D view with: as many as it covers on the screen.
+## The flat view always has one per game pixel.
+func set_picture_size(pixels: Vector2) -> void:
+	if not stage or pixels.x < 1.0 or pixels.y < 1.0:
+		return
+	var zoom := clampf(pixels.x / screen.x, 0.5, 5.0)
+	viewport.size = Vector2i((Vector2(screen) * zoom).round())
+	viewport.canvas_transform = Transform2D(0.0, Vector2(0, DISPLAY_HEIGHT)).scaled(Vector2(zoom, zoom))
+
+
 func _on_load(game_definition: Dictionary) -> PackedStringArray:
 	var errors := PinballFormat.check_shape(game_definition)
 	if not errors.is_empty():
@@ -62,8 +78,16 @@ func _on_load(game_definition: Dictionary) -> PackedStringArray:
 	add_child(viewport)
 	viewport.canvas_transform = Transform2D(0.0, Vector2(0, DISPLAY_HEIGHT))
 	view = PinballView.new()
-	view.setup(game_definition, assets)
+	view.setup(game_definition, assets, PinballView.Show.DISPLAY if tilted_view else PinballView.Show.ALL)
 	viewport.add_child(view)
+	if tilted_view:
+		stage = PinballStage.new()
+		stage.setup(game_definition, assets, view)
+		screen = stage.screen_size()
+		viewport.own_world_3d = true
+		viewport.msaa_3d = Viewport.MSAA_4X
+		viewport.add_child(stage)
+		set_picture_size(Vector2(screen) * 2.0)
 	_load_music(game_definition["music"])
 	if not PinballFormat.sound_uses(game_definition).is_empty():
 		sounds = PinballSounds.new()
@@ -107,6 +131,8 @@ func _on_initialize() -> PackedStringArray:
 	sim.interpreter.runtime_error.connect(func(m): rule_error.emit(m))
 	viewport.add_child(sim)
 	view.restart(sim)
+	if stage:
+		stage.restart(sim)
 	_set_active(false)
 	return PackedStringArray()
 
@@ -137,6 +163,7 @@ func _on_unload() -> void:
 		sounds.queue_free()
 	viewport = null
 	view = null
+	stage = null
 	sim = null
 	music = null
 	sounds = null
@@ -197,5 +224,7 @@ func _flush_events() -> void:
 		if sounds:
 			sounds.on_event(ev)
 		view.on_event(ev)
+		if stage:
+			stage.on_event(ev)
 		_emit_event(ev)
 	sim.events.clear()

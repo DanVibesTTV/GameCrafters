@@ -6,12 +6,13 @@ extends RefCounted
 ##   {score} {balls} {multiplier}   the game's own numbers
 ##   {time.<timer>}                 seconds left, 0 when it doesn't run
 ##   {part} {timer}                 in messages: the part or timer the rule is about
+##   {added}                        in messages: points this rule added so far
 ##   {<variable>}                   any rule variable, also "kick.Red bumper"
 
 const FONT: Font = preload("res://app/intro/VT323-Regular.ttf")
 const GAME := ["score", "balls", "multiplier"]
 ## Known only while a rule runs.
-const FROM_RULE := ["part", "timer"]
+const FROM_RULE := ["part", "timer", "added"]
 const TIME := "time."
 
 static var _pattern := RegEx.create_from_string("\\{([^{}]+)\\}")

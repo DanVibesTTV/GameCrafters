@@ -1,6 +1,6 @@
 extends SceneTree
 ## Plays a pinball table by itself, many games at once, and prints how it went:
-##   godot --headless --fixed-fps 60 --path . --script res://tools/pinball_bot.gd -- [games=8] [seconds=120] [first=1] [classic, decks or a file.gwgame]
+##   godot --headless --fixed-fps 60 --path . --script res://tools/pinball_bot.gd -- [games=8] [seconds=120] [first=1] [classic, decks, space or a file.gwgame]
 ## "--fixed-fps 60" makes it run as fast as it can. The bot flips when a ball is
 ## over a flipper, a bit late or not at all now and then, like a casual player.
 

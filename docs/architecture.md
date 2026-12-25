@@ -59,7 +59,8 @@ tests/                headless test runner and fixtures
 
 "Export game" loads the files of the running build again (engine, `.pck`, audio worklets) and zips them with the design and a page made from `game_page.html`. The page puts the design into the engine's file system and starts the build with `-- --game=/game.gwgame`. `app/start.gd` sees that and opens `app/teaser/teaser_player.gd` instead of the editor. So an exported game always runs on exactly the version it was made with, and later releases can't break it.
 
-- The maker's name and the guide are optional manifest fields (`author`, `guide`). They need no format version of their own.
+- The maker's name and the guide are optional manifest fields (`author`, `guide`). They need no format version of their own. So is `view`: `flat` shows the table as the editor does, anything else tilted in 3D.
+- "Final (F6)" in the editor runs the same player on the open design, so it looks and plays like the export. Such a trial stores no best score and no mute choice.
 - The best score is kept in the browser database `gamecrafters-game-<game id>`. Don't rename it, or players lose their scores.
 - A build can export games if its preset includes `framework/package/game_page.html` and its main scene is `app/start.tscn`. Today that is "Web (Pinball)".
 
@@ -236,7 +237,7 @@ The rule showcase (`showcase/`) hosts the same `ShooterRuntime`, but steps it it
 
 These come later on the roadmap: pinball and board-game studios, more package assets (a thumbnail), the asset browser, multiple block sets per arcade genre (beat 'em ups), and standalone per-genre export templates. Café integration comes later too.
 
-## Pinball (genre `pinball.table`, format 6)
+## Pinball (genre `pinball.table`, format 7)
 
 Pinball has its own studio and its own format versions. It shares the lifecycle, rules, packages, sprites, songs and sounds with the arcade games. The rule rows and the sound panel come from the arcade editor.
 
@@ -254,10 +255,16 @@ A table is 320 × 560 pixels, with a 40-pixel score display above it. `definitio
 - **Variables of parts (format 4):** `kick.<name>`, `hold.<name>` and `direction.<name>` are ordinary rule variables that start with the part's own setting (`PinballParts.LIVE`). After every event they are kept within what the setting allows. The editor renames them in the rules when a part gets another name, and the format reports a name that no part has.
 - **Timers (format 4):** `start_timer` starts a named timer, or starts it again. When it runs out, the event `timer_done` carries its name. Timers count simulation ticks, so a pause stops them.
 - **Nudge and tilt (format 5):** a nudge gives every rolling ball a push and adds 1 to the sway, which calms down over time. Three quick nudges are too many: that is a warning, or a tilt when `nudge.warnings` are used up. While tilted, the flippers, kicks, part events, scoring and ball save are off. The next ball ends it.
-- **Values in texts (format 6):** `show_message` and the part `text` can hold names in braces, such as `{score}`, `{time.Jackpot}` or a variable. `PinballText` fills them in when they are drawn, so they keep counting. Only `{part}` and `{timer}` are filled in when the rule runs.
+- **Values in texts (format 6):** `show_message` and the part `text` can hold names in braces, such as `{score}`, `{time.Jackpot}` or a variable. `PinballText` fills them in when they are drawn, so they keep counting. Only `{part}`, `{timer}` and `{added}` (the points the rule added so far) are filled in when the rule runs.
+- **Teleporting holes (format 7):** a hole's `exit` is the id of the hole its balls come out of, or `self`. The ball is held in the first hole and thrown by the second, on that one's layer. If the exit is taken, the ball waits. `set_exit` changes it while playing.
+- **Spinners (format 7):** a `spinner` has no collision. A ball that crosses its line sets its speed, which runs down by itself. Every half turn is an event, up to 40 a second.
+- **Magnets (format 7):** a `magnet` changes the speed of balls within `reach`, and slows them, so they come to rest in the middle. There it holds one for `hold` seconds and then leaves it alone until it is out of reach. A `pull` below 0 pushes balls away. `set_magnet` switches it, and the variable `pull.<name>` changes its strength.
+- **Changing colors (format 7):** `set_color` recolors a part until the game ends, and `color_is` asks for it. A sprite is tinted with the color. Ramps and floors can't change.
+- **Points from a variable (format 7):** `add_score_var` adds a variable times a number, and the score multiplier applies.
 - **Drawing:** `PinballView` only reads the sim and its events. The editor draws parts with the same `PinballArt`, so a table looks the same while it is built.
+- **Tilted view:** with `PinballRuntime.tilted_view` the runtime shows the table through `PinballStage`, a 3D scene that only reads the same flat sim. Exported games use it; the editor's playtest and the teasers stay flat. Everything that lies flat (floor, lamps, texts, pictures, shadows) is still drawn by a `PinballView` and put on the floor as a picture, one per layer. What stands is built from simple solids (`SolidMesh`), and sprites on standing parts become a stack of slices. The camera leans by the table's slope: `MAX_TILT` at 100% and above, half of it at 50%. Shaders do the shading without engine lights, to stay fast in browsers. Heights are for show only: a ramp's comes from how far along it the ball is. A new part type that stands up needs a mesh in `PinballStage._mesh_of`, and its shadow in `PinballArt.draw_under`.
 - **Stuck balls:** a ball that has hardly moved for three seconds gets a push.
-- **Starlight** is the benchmark table, and **Sky Deck** the one with two layers. Both are made only of parts and rules that the editor offers. `tools/pinball_bot.gd` plays Starlight, or Sky Deck with the argument `decks`, and reports scores, game length and which parts were hit.
+- **Starlight** is the benchmark table, **Sky Deck** the one with two layers, and **Deep Space** the one with wormholes, a spinner, a magnet and changing colors. All are made only of parts and rules that the editor offers. `tools/pinball_bot.gd` plays Starlight, or the others with the argument `decks` or `space`, and reports scores, game length and which parts were hit.
 - **Opening files:** each studio refuses the other's designs with a message, by the genre in the manifest.
 
 Until Pinball is released, web builds without the feature tag `pinball` grey out the Pinball button and show "Upcoming feature" on hover (`pinball_locked` in `app/studio_host.gd`). Running the project from Godot has it open.

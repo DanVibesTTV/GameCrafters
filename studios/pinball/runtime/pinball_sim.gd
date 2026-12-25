@@ -40,6 +40,23 @@ const NUDGES := {"nudge_left": Vector2(-120, -40), "nudge_right": Vector2(120, -
 ## than [constant MAX_SWAY] is a warning, or a tilt when there are none left.
 const SWAY_CALM := 0.85
 const MAX_SWAY := 2.0
+## How hard a magnet pulls at its middle, in pixels per second squared, and the
+## part of that which is left at the edge of its reach.
+const MAGNET_PULL := 1600.0
+const MAGNET_EDGE := 0.4
+## Share of its speed a ball loses each second in a magnet's field, so it comes to rest.
+const MAGNET_DRAG := 4.0
+## A magnet holds a ball that is this near and this slow.
+const MAGNET_CATCH := 8.0
+const MAGNET_SPEED := 160.0
+## Half turns a second a spinner gets from a ball's speed (pixels per second), at
+## most, and how it slows down: by a share of its speed, and by a fixed amount.
+const SPIN_PER_SPEED := 0.03
+const MAX_SPIN := 40.0
+const SPIN_DRAG := 1.1
+const SPIN_FRICTION := 2.0
+## Most points one rule action adds, whatever a variable says.
+const MAX_POINTS := 1000000000.0
 const SWING_TIME := 0.035
 const LAUNCH_MIN := 560.0
 const LAUNCH_MAX := 1350.0
@@ -65,7 +82,7 @@ class Ball:
 	var auto := false
 	var lane_ticks := 0
 	var still_ticks := 0
-	## The hole holding it (-1 = none) and the tick it leaves.
+	## The hole or magnet holding it (-1 = none) and the tick it leaves.
 	var hole := -1
 	var hole_until := 0
 	## Rollovers and holes it is on now: part index -> true.
@@ -74,6 +91,8 @@ class Ball:
 	var ramp := -1
 	var progress := 0.0
 	var ramp_since := 0
+	## Magnets that let it go, until it is out of their reach: part index -> true.
+	var let_go := {}
 	## One-way walls it may pass now: part index -> true.
 	var open := {}
 	## 0 on the table, 1 on the upper floor.
@@ -104,6 +123,13 @@ var cabinet: PinballCabinet
 var lamps: Array[int] = []
 ## Per part index: 0 at rest to 1 up, for flippers.
 var swing: Array[float] = []
+## Per part index: half turns a second, and half turns so far, for spinners.
+var spin: Array[float] = []
+var turned: Array[float] = []
+## Per part index: true for a magnet that is on.
+var magnets_on: Array[bool] = []
+## Part index -> the color a rule gave it.
+var colors := {}
 ## How far the plunger is pulled back, 0 to 1.
 var charge := 0.0
 var outcome := ""
@@ -122,6 +148,12 @@ var _floors: Array[PackedVector2Array] = []
 ## Per part index: "kick", "hold" and "direction" -> the variable that holds it.
 var _live: Array[Dictionary] = []
 var _one_ways: Array[int] = []
+var _spinners: Array[int] = []
+var _magnets: Array[int] = []
+## Hole index -> index of the hole its balls come out of.
+var _exits := {}
+## Points the running rule added so far.
+var _added := 0
 var _timers := {}  # name -> tick it runs out
 ## Lamps that rules set while they handle one event.
 var _set_by_rules := {}
@@ -146,6 +178,9 @@ func setup(definition: Dictionary, program: Dictionary) -> void:
 	cabinet = PinballCabinet.new(definition["table"])
 	lamps.resize(parts.size())
 	swing.resize(parts.size())
+	spin.resize(parts.size())
+	turned.resize(parts.size())
+	magnets_on.resize(parts.size())
 	for g in definition["groups"]:
 		_groups[g["id"]] = []
 	for i in parts.size():
@@ -155,11 +190,15 @@ func setup(definition: Dictionary, program: Dictionary) -> void:
 		_build_part(i)
 		if PinballParts.has_lamp(parts[i]["type"]):
 			_show_lamp(i, PinballParts.LAMP_STATES.find(parts[i]["start"]))
+	for i in parts.size():
+		if parts[i]["type"] == "hole":
+			_exits[i] = _index.get(parts[i]["exit"], i)
 	for line in cabinet.walls():
 		_add_line(line, -1)
 	_add_line(cabinet.shell, -1).collision_layer = LAYER_UPPER
 	_add_line(cabinet.gate, -1).collision_layer = LAYER_GATE
 	interpreter = BlockInterpreter.new(program, _queries(), _actions())
+	interpreter.rule_fired.connect(func(_event, _rule): _added = 0)
 	for part in parts:
 		var own := {}
 		var names := PinballParts.variables(part)
@@ -199,6 +238,11 @@ func _build_part(i: int) -> void:
 		"one_way":
 			_add_line(PinballParts.one_way_line(part), i)
 			_one_ways.append(i)
+		"spinner":
+			_spinners.append(i)
+		"magnet":
+			_magnets.append(i)
+			magnets_on[i] = part["on"]
 		"floor":
 			_floors.append(PinballParts.floor_outline(part))
 			for rail in PinballParts.floor_rails(part):
@@ -443,6 +487,7 @@ func step(controls: Dictionary) -> void:
 	_nudge(controls, delta)
 	_move_flippers({} if tilted else controls, delta)
 	_handle_touches()
+	_turn_spinners(delta)
 	for ball: Ball in balls.duplicate():
 		_step_ball(ball)
 	_step_plunger(controls.get("launch", false), delta)
@@ -585,7 +630,10 @@ func _power(i: int) -> float:
 func _step_ball(ball: Ball) -> void:
 	var body := ball.body
 	if ball.hole >= 0:
-		if tick >= ball.hole_until:
+		if parts[ball.hole]["type"] == "magnet":
+			if tick >= ball.hole_until or not _pulls(ball.hole):
+				_let_go(ball)
+		elif tick >= ball.hole_until and not _must_wait(ball):
 			_leave_hole(ball)
 		return
 	var at := body.position
@@ -618,8 +666,10 @@ func _step_ball(ball: Ball) -> void:
 	ball.lane_ticks = ball.lane_ticks + 1 if _rests_on_plunger(ball) else 0
 	if ball.auto and ball.lane_ticks > TICK_RATE / 2:
 		_launch(ball, _rng.randf_range(0.6, 0.95))
+	_spin_spinners(ball, at)
 	_roll_over(ball, at)
 	_take_ramp(ball, at)
+	_attract(ball, at)
 	_free_if_stuck(ball)
 	ball.before = at
 
@@ -648,12 +698,86 @@ func _roll_over(ball: Ball, at: Vector2) -> void:
 			_part_event(&"layer_hole", PinballBlocks.EVENT_LAYER_HOLE, i)
 			_drop(ball, 1.0)
 			return
-		ball.hole = i
-		ball.hole_until = tick + int(value_of(i, "hold") * TICK_RATE)
-		place_ball(ball, center, Vector2.ZERO)
-		ball.body.freeze = true
+		_hold(ball, i)
 		_part_event(&"hole_entered", PinballBlocks.EVENT_HOLE, i)
 		return
+
+
+## A hole or a magnet keeps a ball for its time.
+func _hold(ball: Ball, i: int) -> void:
+	ball.hole = i
+	ball.hole_until = tick + int(value_of(i, "hold") * TICK_RATE)
+	place_ball(ball, PinballParts.position(parts[i]), Vector2.ZERO)
+	ball.body.freeze = true
+
+
+## A ball that rolls through a spinner sets how fast it turns.
+func _spin_spinners(ball: Ball, at: Vector2) -> void:
+	for i in _spinners:
+		if PinballParts.level(parts[i]) != ball.level:
+			continue
+		var line := PinballParts.spinner_line(parts[i])
+		if Geometry2D.segment_intersects_segment(ball.before, at, line[0], line[1]) == null:
+			continue
+		var across := (line[1] - line[0]).normalized().orthogonal()
+		var speed := ball.body.linear_velocity.dot(across) * SPIN_PER_SPEED * float(parts[i]["ease"]) / 100.0
+		if absf(speed) > absf(spin[i]):
+			spin[i] = clampf(speed, -MAX_SPIN, MAX_SPIN)
+
+
+func _turn_spinners(delta: float) -> void:
+	for i in _spinners:
+		if spin[i] == 0.0:
+			# It hangs down again.
+			turned[i] = move_toward(turned[i], roundf(turned[i]), delta * 4.0)
+			continue
+		var before := roundf(turned[i])
+		turned[i] += spin[i] * delta
+		if roundf(turned[i]) != before:
+			_part_event(&"spinner_turned", PinballBlocks.EVENT_SPINNER, i)
+		spin[i] = move_toward(spin[i], 0.0, (absf(spin[i]) * SPIN_DRAG + SPIN_FRICTION) * delta)
+
+
+## True for a magnet that is on and pulls balls in, or [param push]es them away.
+func _pulls(i: int, push := false) -> bool:
+	var pull := value_of(i, "pull")
+	return magnets_on[i] and not tilted and (pull < 0.0 if push else pull > 0.0)
+
+
+func _attract(ball: Ball, at: Vector2) -> void:
+	if ball.hole >= 0 or ball.in_lane or ball.flying or ball.ramp >= 0:
+		return
+	for i in _magnets:
+		if PinballParts.level(parts[i]) != ball.level:
+			continue
+		var to := PinballParts.position(parts[i]) - at
+		var far := to.length() / float(parts[i]["reach"])
+		if far >= 1.0:
+			ball.let_go.erase(i)
+			continue
+		var pulls := _pulls(i)
+		if ball.let_go.has(i) or not pulls and not _pulls(i, true):
+			continue
+		if pulls and to.length() < MAGNET_CATCH and ball.body.linear_velocity.length() < MAGNET_SPEED and not _hole_taken(i):
+			_hold(ball, i)
+			_part_event(&"magnet_caught", PinballBlocks.EVENT_MAGNET, i)
+			return
+		var strength := value_of(i, "pull") / 100.0
+		# Weaker right at the middle, where the direction flips.
+		var force := MAGNET_PULL * strength * lerpf(1.0, MAGNET_EDGE, far) * minf(1.0, to.length() / 5.0)
+		ball.body.linear_velocity += to.normalized() * force / TICK_RATE
+		if pulls:
+			ball.body.linear_velocity *= 1.0 - MAGNET_DRAG * minf(strength, 1.0) / TICK_RATE
+
+
+## A magnet lets its ball go, and leaves it alone until it is out of reach.
+func _let_go(ball: Ball) -> void:
+	var i := ball.hole
+	ball.hole = -1
+	ball.let_go[i] = true
+	ball.body.freeze = false
+	var power := 0.0 if tilted else _power(i)
+	place_ball(ball, ball.body.position, Vector2.from_angle(_rng.randf_range(0.0, TAU)) * HOLE_KICK * power)
 
 
 func _take_ramp(ball: Ball, at: Vector2) -> void:
@@ -743,7 +867,31 @@ func hole_angle(i: int) -> float:
 	return fposmod(value_of(i, "direction") + turned, 360.0)
 
 
+## True while the ball's exit still holds another one. Balls that wait for each
+## other in a ring all go at once.
+func _must_wait(ball: Ball) -> bool:
+	var asked: Array[Ball] = []
+	while not ball in asked:
+		asked.append(ball)
+		var exit: int = _exits[ball.hole]
+		var there := balls.filter(func(b): return b.hole == exit)
+		if there.is_empty():
+			return false
+		ball = there[0]
+		if tick < ball.hole_until:
+			return true
+	return false
+
+
 func _leave_hole(ball: Ball) -> void:
+	var exit: int = _exits[ball.hole]
+	if exit != ball.hole:
+		ball.hole = exit
+		ball.level = PinballParts.level(parts[exit])
+		# It must leave the exit before it can fall in there.
+		ball.over = {exit: true}
+		ball.let_go.clear()
+		_emit(&"teleported", {"part": exit, "pos": PinballParts.position(parts[exit])})
 	var part: Dictionary = parts[ball.hole]
 	var angle := hole_angle(ball.hole) + _rng.randf_range(-3.0, 3.0)
 	if part["aim"] == "random":
@@ -838,6 +986,8 @@ func _queries() -> Dictionary:
 		"timer_running": func(p, _c): return _timers.has(p["timer"]),
 		"light_is": func(p, _c): return lamps[_index[p["part"]]] == PinballParts.LAMP_STATES.find(p["state"]),
 		"group_lit": func(p, _c): return _group_lit(p["group"]),
+		"color_is": func(p, _c): return color_of(_index[p["part"]]) == p["color"],
+		"magnet_on": func(p, _c): return magnets_on[_index[p["magnet"]]],
 		"score_at_least": func(p, _c): return score >= p["amount"],
 		"balls_in_play": func(p, _c): return balls.size() >= p["amount"],
 		"balls_left": func(p, _c): return balls_left <= p["amount"],
@@ -847,9 +997,8 @@ func _queries() -> Dictionary:
 
 func _actions() -> Dictionary:
 	return {
-		"add_score": func(p, _c):
-			if not tilted or p["amount"] < 0:
-				score = maxi(0, score + roundi(p["amount"] * multiplier)),
+		"add_score": func(p, _c): _add_score(p["amount"]),
+		"add_score_var": func(p, _c): _add_score(float(interpreter.variables.get(p["var"], 0.0)) * p["times"]),
 		"add_multiplier": func(p, _c): multiplier = clampf(multiplier + p["value"], 1.0, 99.0),
 		"reset_multiplier": func(_p, _c): multiplier = 1.0,
 		"set_light": func(p, _c): _rule_sets(_index[p["part"]], PinballParts.LAMP_STATES.find(p["state"])),
@@ -861,6 +1010,9 @@ func _actions() -> Dictionary:
 			for i in _groups[p["group"]]:
 				_rule_sets(i, PinballParts.Lamp.OFF),
 		"cycle_group": _cycle_group,
+		"set_color": func(p, _c): colors[_index[p["part"]]] = p["color"],
+		"set_magnet": func(p, _c): magnets_on[_index[p["magnet"]]] = p["state"] == "on",
+		"set_exit": func(p, _c): _exits[_index[p["hole"]]] = _index[p["exit"]],
 		"start_timer": func(p, _c): _timers[p["timer"]] = tick + roundi(p["seconds"] * TICK_RATE),
 		"stop_timer": func(p, _c): _timers.erase(p["timer"]),
 		"add_ball": func(p, _c):
@@ -880,9 +1032,27 @@ func _actions() -> Dictionary:
 	}
 
 
-## The part and the timer a rule is about, by name.
+func _add_score(points: float) -> void:
+	if tilted and points >= 0.0 or not is_finite(points):
+		return
+	var before := score
+	score = maxi(0, score + roundi(clampf(points * multiplier, -MAX_POINTS, MAX_POINTS)))
+	_added += score - before
+
+
+## The color of a part now.
+func color_of(i: int) -> String:
+	return colors.get(i, parts[i]["color"])
+
+
+## The hole that balls in a hole come out of. The same one if it doesn't teleport.
+func exit_of(i: int) -> int:
+	return _exits[i]
+
+
+## What a rule's message can name: its part, its timer, and the points it added.
 func _names_in(context: Dictionary) -> Dictionary:
-	var out := {"timer": context.get("timer", "")}
+	var out := {"timer": context.get("timer", ""), "added": PinballView.commas(_added)}
 	if _index.has(context.get("part", "")):
 		out["part"] = parts[_index[context["part"]]]["name"]
 	return out

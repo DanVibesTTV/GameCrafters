@@ -65,6 +65,11 @@ func color(id: String) -> Color:
 	return _sprites[id]["color"]
 
 
+## The frame at [param tick] for drawing in 3D: [texture, Rect2 of the idle art on it].
+func picture(id: String, tick: int) -> Array:
+	return [_sprites[id]["states"][SpriteFormat.IDLE]["textures"][frame_at(id, tick)], _sprites[id]["art"]]
+
+
 ## Draws the sprite with the middle of its art on [param center], so where it
 ## sits on its canvas does not matter. Other states keep their place on the canvas
 ## next to the idle art, so a sprite does not jump when its state changes.

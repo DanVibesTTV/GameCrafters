@@ -18,6 +18,8 @@ const TOOLS := {
 	"sling_right": ["Sling right", "sling", {"side": "right"}],
 	"bumper": ["Bumper", "bumper", {}],
 	"hole": ["Hole", "hole", {}],
+	"spinner": ["Spinner", "spinner", {}],
+	"magnet": ["Magnet", "magnet", {}],
 	"target": ["Target", "target", {}],
 	"drop": ["Drop target", "target", {"drop": true}],
 	"rollover": ["Rollover", "rollover", {}],
@@ -29,6 +31,7 @@ const TOOLS := {
 }
 const HINT := "Click: place, select, drag\nShift+click or drag a box: select several\nRound grip: turn the selected part\nArrow keys: move by one pixel\nAlt while dragging: no grid\nRight click: erase\n1 and 2: work on layer 1 or 2\nCtrl+D: duplicate, Ctrl+Z: undo"
 const MACHINE_TIP := "Drag the points of the shell, the plunger, or the round grip where its lane ends. Click the shell's line for a new point, right click removes one."
+const PLAYER := preload("res://app/teaser/teaser_player.gd")
 const DIM := StudioTheme.MUTED
 
 var store := DesignStore.new("pinball", PinballFormat.prepare, _can_edit)
@@ -58,6 +61,11 @@ var _screen: TextureRect
 var _info: Label
 var _log_list: ItemList
 var _playtest_button: Button
+## The game as it will be when exported, played by the exported game's own player.
+var _final: Control
+var _final_area: Control
+var _final_button: Button
+var _left_panel: Control
 var _undo_button: Button
 var _redo_button: Button
 var _new_dialog: AcceptDialog
@@ -160,7 +168,7 @@ func _snapshot() -> Dictionary:
 
 
 func _step(from: Array, to: Array) -> void:
-	if from.is_empty() or _runtime:
+	if from.is_empty() or _runtime or _final:
 		return
 	to.append(_now)
 	var state: Dictionary = from.pop_back()
@@ -278,8 +286,11 @@ func _rebuild_rules() -> void:
 	var def := _definition()
 	var named := func(p): return {"id": p["id"], "label": p["name"]}
 	var choices := {
-		"part": def["parts"].filter(func(p): return p["type"] in ["bumper", "sling", "target", "one_way", "rollover", "hole", "layer_hole", "ramp"]).map(named),
+		"part": def["parts"].filter(func(p): return p["type"] in ["bumper", "sling", "target", "one_way", "rollover", "hole", "layer_hole", "ramp", "spinner", "magnet"]).map(named),
 		"lamp": def["parts"].filter(func(p): return PinballParts.has_lamp(p["type"])).map(named),
+		"hole": def["parts"].filter(func(p): return p["type"] == "hole").map(named),
+		"magnet": def["parts"].filter(func(p): return p["type"] == "magnet").map(named),
+		"colored": def["parts"].filter(func(p): return p["type"] in PinballParts.WITH_COLOR).map(named),
 		"group": def["groups"].map(named),
 	}
 	var suggestions := _suggestions()
@@ -357,10 +368,53 @@ func _ask_export() -> void:
 # --- Playtest -----------------------------------------------------------------------------------
 
 func _toggle_playtest() -> void:
+	if _final:
+		_stop_playtest()
 	if _runtime:
 		_stop_playtest()
 	else:
 		_start_playtest()
+
+
+## Plays the table exactly as "Export game" would put it online.
+func _toggle_final() -> void:
+	if _final:
+		_stop_playtest()
+		return
+	_stop_playtest()
+	if not PinballFormat.prepare(store.document).ok():
+		_set_status("Fix the problems on the right before playing.")
+		return
+	_music_panel.stop_preview()
+	_sound_panel.stop_preview()
+	_final = PLAYER.new()
+	_final.document = store.document.duplicate(true)
+	_final.teaser = false
+	_show_final(true)
+	_final_area.add_child(_final)
+	get_viewport().gui_release_focus()
+	_set_status("This is how the exported game looks and plays. Press F6 to go back to the editor.")
+
+
+func _show_final(on: bool) -> void:
+	for panel in [_canvas, _left_panel, _right_panel]:
+		panel.visible = not on
+	_final_area.visible = on
+	_final_button.text = "Stop" if on else "Final (F6)"
+	_final_button.theme_type_variation = "StudioStop" if on else ""
+	_final_button.flat = not on
+
+
+func _stop_final() -> void:
+	# Its mute buttons are for that game only.
+	for bus in [&"Music", &"Sounds"]:
+		AudioServer.set_bus_mute(AudioServer.get_bus_index(bus), false)
+	if _final.runtime:
+		_final.runtime.unload()
+	_final.queue_free()
+	_final = null
+	_show_final(false)
+	_set_status("Back in the editor.")
 
 
 func _start_playtest() -> void:
@@ -409,6 +463,8 @@ func _fit_screen() -> void:
 
 
 func _stop_playtest() -> void:
+	if _final:
+		_stop_final()
 	if not _runtime:
 		return
 	_runtime.unload()
@@ -431,7 +487,7 @@ func _restart_playtest() -> void:
 
 func _on_game_event(event: GameEvent) -> void:
 	match event.type:
-		&"flipper", &"nudged", &"ramp_entered", &"hole_left", &"sound", &"music":
+		&"flipper", &"nudged", &"ramp_entered", &"hole_left", &"spinner_turned", &"sound", &"music":
 			return
 		&"game_over":
 			_log("GAME OVER with %s points" % PinballView.commas(event.data["score"]))
@@ -509,11 +565,13 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if event.keycode == KEY_F5 and not event.echo:
 		_toggle_playtest()
+	elif event.keycode == KEY_F6 and not event.echo:
+		_toggle_final()
 	elif event.keycode == KEY_S and event.ctrl_pressed:
 		store.save()
 	elif event.keycode == KEY_R and _runtime:
 		_restart_playtest()
-	elif _runtime:
+	elif _runtime or _final:
 		return
 	elif event.keycode == KEY_Z and event.ctrl_pressed and not event.shift_pressed:
 		undo()
@@ -549,10 +607,16 @@ func _build_ui() -> void:
 	var left := ScrollContainer.new()
 	left.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	left.add_child(_margin(_build_left_panel(), 8))
+	_left_panel = left
 	body.add_child(left)
 	body.add_child(_canvas)
 	_playtest_area = _build_playtest_area()
 	body.add_child(_playtest_area)
+	_final_area = Control.new()
+	_final_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_final_area.clip_contents = true
+	_final_area.visible = false
+	body.add_child(_final_area)
 	_right_panel = _margin(_build_right_panel(), 8)
 	body.add_child(_right_panel)
 	_status = Label.new()
@@ -592,8 +656,10 @@ func _build_top_bar() -> Control:
 	row.add_child(VSeparator.new())
 	_playtest_button = _button("Playtest (F5)", _toggle_playtest, "Play the table right here (F5)")
 	_playtest_button.theme_type_variation = "StudioPlay"
-	_playtest_button.custom_minimum_size.x = 140
+	_playtest_button.custom_minimum_size.x = 120
 	row.add_child(_playtest_button)
+	_final_button = _button("Final (F6)", _toggle_final, "Play the table the way the exported game will look (F6)")
+	row.add_child(_final_button)
 	return document_bar.finish()
 
 
@@ -665,7 +731,7 @@ func _build_left_panel() -> Control:
 	_spin(panel, "ball_save", "Ball save (s)", 0, 60, 1, "A ball lost this soon after a launch comes back. 0 turns it off.", func(v): _definition()["ball_save"] = v)
 	_spin(panel, "nudge", "Nudge (%)", 0, 200, 10, "How hard the player can push the table with Q, E and Up. 0 turns it off.", func(v): _definition()["nudge"]["strength"] = v)
 	_spin(panel, "warnings", "Tilt warnings", 0, 5, 1, "Warnings per ball for nudging too much. After the last one the table tilts: flippers and scoring are off until the ball is lost.", func(v): _definition()["nudge"]["warnings"] = v)
-	_spin(panel, "gravity", "Slope (%)", 50, 200, 5, "How steep the table is. A steeper table plays faster.", func(v): _definition()["table"]["gravity"] = v)
+	_spin(panel, "gravity", "Slope (%)", 50, 200, 5, "How steep the table is. A steeper table plays faster. The exported game tilts with it, up to 100%.", func(v): _definition()["table"]["gravity"] = v)
 	panel.add_child(HSeparator.new())
 	_music_panel = MusicPanel.new()
 	_music_panel.changed.connect(func():

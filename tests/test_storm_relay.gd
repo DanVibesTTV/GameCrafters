@@ -158,10 +158,11 @@ func _test_player() -> void:
 	_check.call(Engine.physics_ticks_per_second == 60, "closing it gives the engine its speed back")
 
 
+## [param at]: a place on the scene, wherever that is in the window.
 func _touch(scene: Node, finger: int, at: Vector2, pressed: bool) -> void:
 	var event := InputEventScreenTouch.new()
 	event.index = finger
-	event.position = at
+	event.position = scene.get_global_transform_with_canvas() * at
 	event.pressed = pressed
 	scene._input(event)
 

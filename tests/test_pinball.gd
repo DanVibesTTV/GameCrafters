@@ -52,6 +52,9 @@ func _test_format(check: Callable) -> void:
 	check.call(broken.call(func(d): d["table"] = 5) != "" and broken.call(func(d): d["parts"] = [null]) != "", "junk is refused without a crash")
 	var old := PinballFormat.prepare(JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/pinball_v3.json")))
 	check.call(old.ok() and old.was_migrated(), "a table from format 3 still opens: %s" % " ".join(old.errors))
+	check.call(old.document["definition"]["parts"].filter(func(p): return p["type"] == "hole").all(func(p): return p["exit"] == "self"), "and its holes throw out themselves")
+	check.call(broken.call(func(d): d["parts"].filter(func(p): return p["type"] == "hole")[0]["exit"] = "gone").contains("no longer exists"), "a hole that leads nowhere is reported")
+	check.call(broken.call(func(d): d["rules"].append(_rule("bumper_hit", "set_magnet", {"magnet": "gone", "state": "on"}))).contains("a magnet that no longer exists"), "and so is a rule about a missing magnet")
 	var last := PinballFormat.prepare(JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/pinball_v4.json")))
 	check.call(last.ok() and last.document["definition"]["nudge"]["warnings"] == 2, "a table from format 4 can be nudged: %s" % " ".join(last.errors))
 	var used := PinballFormat.rule_blocks(old.document["definition"]["rules"]).map(func(b): return b["block"])
@@ -345,6 +348,37 @@ func _test_play(check: Callable) -> void:
 	var hardest := [0.0]
 	kicker.game_event.connect(func(e): if e.type == &"bumper_hit": hardest[0] = kicker.sim.balls[0].body.linear_velocity.length())
 
+	# Teleporting: into one hole, out of the other, on its layer. Two balls swap places.
+	var warp := _table([_part("hole", "a", Vector2(60, 300), {"exit": "b", "hold": 0.2}), _part("hole", "b", Vector2(240, 200), {"angle": 180, "hold": 0.2, "layer": "upper"}),
+		PinballParts.make_line("floor", "f", "F", [Vector2(160, 100), Vector2(280, 100), Vector2(280, 300), Vector2(160, 300)])])
+	_drop(warp, Vector2(60, 280), Vector2(0, 100))
+	var came_out := [Vector2.ZERO, 0, 0.0]
+	warp.game_event.connect(func(e): if e.type == &"hole_left": came_out[0] = warp.sim.balls[0].body.position; came_out[1] = warp.sim.balls[0].level; came_out[2] = warp.sim.balls[0].body.linear_velocity.x)
+	var swap := _table([_part("hole", "a", Vector2(60, 300), {"exit": "b", "hold": 0.3}), _part("hole", "b", Vector2(240, 300), {"exit": "a", "hold": 0.2})])
+	_drop(swap, Vector2(60, 285), Vector2(0, 100))
+	swap.sim._serve_ball()
+	swap.sim.place_ball(swap.sim.balls[1], Vector2(240, 285), Vector2(0, 100))
+	var swapped := [0]
+	swap.game_event.connect(func(e): swapped[0] += int(e.type == &"teleported"))
+	# A spinner turns longer after a fast ball, and doesn't stop it.
+	var spun := [80, 500, 1500].map(func(speed):
+		var t := _table([_part("spinner", "s", Vector2(150, 300), {"length": 40})], [score.call("spinner_turned", 1)])
+		_drop(t, Vector2(150, 290 if speed < 100 else 280), Vector2(0, speed))
+		return t)
+	var beside := _table([_part("spinner", "s", Vector2(150, 300), {"length": 40})], [score.call("spinner_turned", 1)])
+	_drop(beside, Vector2(200, 280), Vector2(0, 500))
+	# Magnets: one catches and lets go, one is off, one pushes away.
+	var magnet := func(settings: Dictionary, rules: Array = []) -> PinballRuntime:
+		var t := _table([_part("magnet", "m", Vector2(150, 300), settings)], [score.call("magnet_caught", 1)] + rules)
+		_drop(t, Vector2(130, 240), Vector2(0, 100))
+		return t
+	var pulled: PinballRuntime = magnet.call({"hold": 0.3})
+	var held := [Vector2.ZERO, false]
+	pulled.game_event.connect(func(e): if e.type == &"magnet_caught": held[0] = pulled.sim.balls[0].body.position)
+	var idle: PinballRuntime = magnet.call({"on": false})
+	var pushed: PinballRuntime = magnet.call({"pull": -200})
+	var switched: PinballRuntime = magnet.call({"hold": 10.0}, [_rule("magnet_caught", "set_magnet", {"magnet": "m", "state": "off"})])
+
 	check.call(Engine.physics_ticks_per_second == PinballSim.TICK_RATE, "a running table asks for 240 ticks")
 	await _wait(0.4)
 	bumper.pause()
@@ -369,6 +403,14 @@ func _test_play(check: Callable) -> void:
 	check.call(pass_over.sim.score == 0 and pass_under.sim.score == 0, "balls pass over and under the other layer's bumpers")
 	check.call(apart.sim.balls.size() < 2 or absf(apart.sim.balls[0].body.position.x - 150.0) < 1.0, "balls on two layers don't touch")
 	check.call(absf(hardest[0] - PinballSim.BUMPER_KICK * 2.0) < 30.0, "a rule makes a bumper kick harder, up to its limit (%d)" % hardest[0])
+	check.call(came_out[0].distance_to(Vector2(240, 200)) < 1.0 and came_out[1] == 1 and came_out[2] < -300.0, "a ball that falls in one hole is thrown out of the other, on its layer (%s)" % str(came_out))
+	check.call(swapped[0] >= 2, "two balls in holes that lead to each other don't block them (%d)" % swapped[0])
+	var turns := spun.map(func(t): return t.sim.score)
+	check.call(turns[0] > 0 and turns[1] > turns[0] and turns[2] > turns[1] and beside.sim.score == 0, "a faster ball spins a spinner for longer (%s)" % str(turns))
+	check.call(spun[2].sim.balls.is_empty() or spun[2].sim.balls[0].body.position.y > 320.0, "and rolls through it")
+	check.call(pulled.sim.score == 1 and held[0].distance_to(Vector2(150, 300)) < 1.0 and (pulled.sim.balls.is_empty() or pulled.sim.balls[0].body.position.y > 330.0), "a magnet catches a ball once, and lets it go (score %d, %s)" % [pulled.sim.score, held[0]])
+	check.call(idle.sim.score == 0 and pushed.sim.score == 0, "one that is off or pushes holds nothing")
+	check.call(switched.sim.score == 1 and (switched.sim.balls.is_empty() or switched.sim.balls[0].hole < 0), "a rule that switches it off frees the ball")
 	check.call(flat.sim.score >= 25, "a turned slingshot kicks")
 	check.call(absf(aimed.sim.hole_angle(0) - 270.0) < 0.1 and thrown[0].y < -200.0 and absf(thrown[0].x) < 80.0, "a rule turned the hole to throw up (%s)" % thrown[0])
 	check.call(not struck in hung.sim.balls or struck.body.position.distance_to(Vector2(196, 232)) > 40.0, "a turned flipper strikes the ball")
@@ -434,6 +476,7 @@ func _test_logic(check: Callable) -> void:
 	check.call(sim.lamps.slice(0, 4) == [BLINKING, BLINKING, BLINKING, BLINKING], "a whole group can blink")
 	_test_tilt(check)
 	_test_text(check)
+	_test_new_actions(check)
 	var own := {"type": "light", "sprite": "a"}
 	var art := PinballArt.new(PinballFormat.new_document()["definition"])
 	var sprites := {}
@@ -449,6 +492,37 @@ func _test_logic(check: Callable) -> void:
 	check.call(art._lamp_image(own, OFF, false) == ["a", true] and art._lamp_image(own, LIT, true) == ["b", true], "an image for each state")
 	own["sprite_blinking"] = "c"
 	check.call(art._lamp_image(own, BLINKING, false) == ["c", true], "an animated image blinks by itself")
+
+
+## Colors, exits and magnets that rules change, and points from a variable.
+func _test_new_actions(check: Callable) -> void:
+	var runtime := _table([_part("bumper", "b", Vector2(150, 300), {"color": "blue"}), _part("hole", "h1", Vector2(60, 200)), _part("hole", "h2", Vector2(200, 200)), _part("magnet", "m", Vector2(60, 60), {"on": false})], [
+		_rule("game_start", "set_var", {"var": "jackpot", "value": 1500.0}),
+		{"event": "bumper_hit", "actions": [{"block": "add_score", "params": {"amount": 100}}, {"block": "add_score_var", "params": {"var": "jackpot", "times": 2.0}},
+			{"block": "set_var", "params": {"var": "jackpot", "value": 0.0}}, {"block": "show_message", "params": {"text": "Jackpot {added}"}}],
+			"condition": {"block": "color_is", "params": {"part": "b", "color": "blue"}}},
+		_rule("bumper_hit", "set_color", {"part": "b", "color": "red"}),
+		_rule("bumper_hit", "set_exit", {"hole": "h1", "exit": "h2"}),
+		_rule("bumper_hit", "set_magnet", {"magnet": "m", "state": "on"}),
+		_rule("sling_hit", "set_var", {"var": "jackpot", "value": 1.0e300}), _rule("sling_hit", "add_score_var", {"var": "jackpot", "times": 1000000.0})])
+	var sim := runtime.sim
+	runtime.set_physics_process(false)
+	sim.step({})
+	sim.multiplier = 2.0
+	check.call(sim.exit_of(1) == 1 and not sim.magnets_on[3], "holes lead to themselves and the magnet is off at the start")
+	sim._part_event(&"bumper_hit", "bumper_hit", 0)
+	sim.step({})
+	check.call(sim.score == 6200, "a variable is added to the score, times the multiplier (%d)" % sim.score)
+	check.call(sim.events.any(func(e): return e.type == &"message" and e.data["text"] == "Jackpot 6,200"), "a message shows the points, also after the variable went back to 0")
+	check.call(sim.color_of(0) == "red" and runtime.view._state(0)["color"] == "red", "a rule changes a color")
+	check.call(sim.exit_of(1) == 2 and sim.magnets_on[3], "and an exit, and switches a magnet on")
+	sim._part_event(&"bumper_hit", "bumper_hit", 0)
+	sim.step({})
+	check.call(sim.score == 6200, "a rule can ask for a color")
+	sim._raise("sling_hit")
+	sim.step({})
+	check.call(sim.score == 6200 + int(PinballSim.MAX_POINTS), "a huge variable doesn't break the score")
+	check.call(runtime.restart() and runtime.sim.color_of(0) == "blue", "a new game starts with the old colors")
 
 
 func _test_text(check: Callable) -> void:
@@ -663,6 +737,17 @@ func _test_editor(check: Callable) -> void:
 	check.call(parts.call().filter(func(p): return p["type"] == "flipper")[0]["x"] == flipper_x + 26, "the parts move over for a plunger on the left")
 	editor.undo()
 	check.call(machine.call()["plunger"]["x"] != 17, "undo covers the machine")
+
+	editor.store.start_new(StarterTable.new_document("space"))
+	var holes: Array = parts.call().filter(func(p): return p["type"] == "hole")
+	canvas.select([holes[0]["id"]])
+	var exit_pick: Array = editor._part_panel.find_children("*", "OptionButton", true, false).filter(func(o): return o.item_count == 2 and o.get_item_text(0) == "This hole")
+	check.call(exit_pick.size() == 1 and exit_pick[0].get_item_text(exit_pick[0].selected) == "Green wormhole", "the panel shows where a hole leads")
+	exit_pick[0].item_selected.emit(0)
+	check.call(holes[0]["exit"] == "self", "and changes it")
+	editor._start_playtest()
+	check.call(editor._runtime != null, "the space table can be played")
+	editor._stop_playtest()
 
 	editor.store.start_new(StarterTable.new_document("classic"))
 	editor._start_playtest()

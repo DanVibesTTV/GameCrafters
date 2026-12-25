@@ -40,6 +40,11 @@ const MANIFEST_SCHEMA := {
 }
 
 
+## How an exported pinball table looks: tilted in 3D, unless its maker chose "flat".
+static func is_tilted(manifest: Dictionary) -> bool:
+	return str(manifest.get("view", "")) != "flat"
+
+
 static func new_manifest(genre: String, title: String) -> Dictionary:
 	return {
 		"format": FORMAT_ID,
