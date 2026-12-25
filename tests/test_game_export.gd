@@ -257,6 +257,20 @@ func _test_final() -> void:
 	_check.call(not AudioServer.is_bus_mute(AudioServer.get_bus_index(&"Music")), "a mute ends with the final playtest")
 	editor._toggle_final()
 	_check.call(editor._runtime == null and editor._final != null, "and F6 back")
+	for visit in 3:
+		for i in 120:
+			await _root.get_tree().process_frame
+			if editor._final.screen != editor._final.Screen.LOADING:
+				break
+		player = editor._final
+		_check.call(player.size == editor._final_area.size and player.size.x > 600.0 and player._view.size.y > 300.0, "opened again (%d), it fills its place" % visit)
+		player._start()
+		_check.call(player.runtime.lifecycle.is_in(GameLifecycle.State.RUNNING), "and plays again")
+		editor._toggle_final()
+		await _root.get_tree().process_frame
+		editor.store.start_new(StarterTable.new_document(["classic", "decks", "space"][visit]))
+		editor.store.dirty = false
+		editor._toggle_final()
 	editor.studio_hidden()
 	_check.call(editor._final == null and editor._canvas.visible and not editor.store.dirty, "leaving the studio stops it, and the table is unchanged")
 	editor.queue_free()
