@@ -18,6 +18,7 @@ A larger table than Storm Relay, in the vein of Space Cadet: long games, a chain
 - The vault pays and counts only while all three ICE targets are down.
 - Three keys clear the current job, except the finale.
 - The score multiplier stops at 10. Rules can't read it, so the variable `Mult` follows it. Change both together.
+- The ball weighs 200%, so it leaves the flippers and bumpers more calmly. Players found the normal ball too quick.
 
 ## Files
 

@@ -66,6 +66,8 @@ const NEXT_BALL_TIME := 1.0
 ## A ball that lies still this long gets a push, so no table can trap it.
 const STUCK_TIME := 3.0
 const RAIL_BOUNCE := 0.2
+## Even the lightest ball loses some speed when it bounces.
+const MAX_BOUNCE := 0.9
 ## Speed a ball keeps when it drops off a ramp.
 const DROP_SPEED := 0.7
 ## A ball that a ramp doesn't let go falls through it after this long.
@@ -133,6 +135,10 @@ var colors := {}
 ## How far the plunger is pulled back, 0 to 1.
 var charge := 0.0
 var outcome := ""
+## How fast kicks and flippers send the ball, and how much it bounces: 1 for a normal
+## ball, less for a heavy one. The same push gives a ball of twice the weight
+## 1 / sqrt(2) of the speed. Rolling down the slope doesn't depend on the weight.
+var _ease := 1.0
 ## Nudged too hard: flippers, kicks and scoring are off until the ball is lost.
 var tilted := false
 ## Tilt warnings given on this ball.
@@ -174,6 +180,7 @@ func setup(definition: Dictionary, program: Dictionary) -> void:
 	_definition = definition
 	parts = definition["parts"]
 	balls_left = int(definition["balls"])
+	_ease = sqrt(100.0 / float(definition["ball_weight"]))
 	_rng.seed = int(definition["seed"])
 	cabinet = PinballCabinet.new(definition["table"])
 	lamps.resize(parts.size())
@@ -300,7 +307,7 @@ func _add_line(line: PackedVector2Array, i: int) -> PhysicsBody2D:
 func _add_body(body: PhysicsBody2D, i: int, bounce: float) -> PhysicsBody2D:
 	body.collision_layer = _table_layer(i)
 	body.collision_mask = 0
-	body.set("physics_material_override", _material(bounce))
+	body.set("physics_material_override", _material(minf(bounce * _ease, MAX_BOUNCE)))
 	body.set_meta("part", i)
 	add_child(body)
 	if i >= 0:
@@ -588,7 +595,7 @@ func _move_flippers(controls: Dictionary, delta: float) -> void:
 			continue
 		var time := delta if _flipper_down[parts[i]["side"]] else -delta * 0.6
 		# The swing speeds up on the way: the angle grows with the square of the time.
-		swing[i] = clampf(swing[i] + time / SWING_TIME, 0.0, 1.0)
+		swing[i] = clampf(swing[i] + time * _ease / SWING_TIME, 0.0, 1.0)
 		_bodies[i].rotation = PinballParts.flipper_angle(parts[i], swing[i] * swing[i])
 
 
@@ -607,7 +614,7 @@ func _handle_touches() -> void:
 		match part["type"]:
 			"bumper":
 				var away := (body.position - PinballParts.position(part)).normalized()
-				body.linear_velocity = away * BUMPER_KICK * _power(i)
+				body.linear_velocity = away * BUMPER_KICK * _power(i) * _ease
 				_part_event(&"bumper_hit", PinballBlocks.EVENT_BUMPER, i)
 			"sling":
 				var out := PinballParts.sling_out(part)
@@ -615,7 +622,7 @@ func _handle_touches() -> void:
 				if (body.position - points[0]).dot(out) < PinballParts.BALL_RADIUS * 0.7:
 					continue  # touched one of the other sides
 				var along := (points[2] - points[0]).normalized()
-				body.linear_velocity = out * SLING_KICK * _power(i) + along * body.linear_velocity.dot(along)
+				body.linear_velocity = out * SLING_KICK * _power(i) * _ease + along * body.linear_velocity.dot(along)
 				_part_event(&"sling_hit", PinballBlocks.EVENT_SLING, i)
 			"target":
 				if part["drop"] and is_lit(i):

@@ -49,6 +49,7 @@ func _test_format(check: Callable) -> void:
 	check.call(broken.call(func(d): d["parts"].assign(d["parts"].filter(func(p): return p["name"] != "Hole arrow"))).contains("a light that no longer exists"), "a rule about a removed light is reported")
 	check.call(broken.call(func(d): d["parts"][2]["sprite"] = "gone").contains("missing"), "a missing sprite is reported")
 	check.call(broken.call(func(d): d["nudge"] = {"strength": 900, "warnings": 1}).contains("nudge"), "nudging has limits")
+	check.call(broken.call(func(d): d["ball_weight"] = 900).contains("weight"), "and so has the ball's weight")
 	check.call(broken.call(func(d): d["table"] = 5) != "" and broken.call(func(d): d["parts"] = [null]) != "", "junk is refused without a crash")
 	var old := PinballFormat.prepare(JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/pinball_v3.json")))
 	check.call(old.ok() and old.was_migrated(), "a table from format 3 still opens: %s" % " ".join(old.errors))
@@ -57,6 +58,7 @@ func _test_format(check: Callable) -> void:
 	check.call(broken.call(func(d): d["rules"].append(_rule("bumper_hit", "set_magnet", {"magnet": "gone", "state": "on"}))).contains("a magnet that no longer exists"), "and so is a rule about a missing magnet")
 	var last := PinballFormat.prepare(JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/pinball_v4.json")))
 	check.call(last.ok() and last.document["definition"]["nudge"]["warnings"] == 2, "a table from format 4 can be nudged: %s" % " ".join(last.errors))
+	check.call(last.ok() and last.document["definition"]["ball_weight"] == 100, "and has a normal ball")
 	var used := PinballFormat.rule_blocks(old.document["definition"]["rules"]).map(func(b): return b["block"])
 	check.call("set_light" in used and "light_is" in used and not "light" in used and not "light_on" in used, "its light rules have the new blocks")
 	var with := func(change: Callable) -> String:
@@ -348,6 +350,13 @@ func _test_play(check: Callable) -> void:
 	var hardest := [0.0]
 	kicker.game_event.connect(func(e): if e.type == &"bumper_hit": hardest[0] = kicker.sim.balls[0].body.linear_velocity.length())
 
+	# A ball of four times the weight of another leaves the same bumper at half its speed.
+	var by_weight := {}
+	for weight in [75, 300]:
+		var scale := _table([_part("bumper", "b", Vector2(80, 300))], [], func(d): d["ball_weight"] = weight)
+		_drop(scale, Vector2(80, 270))
+		scale.game_event.connect(func(e): if e.type == &"bumper_hit" and not weight in by_weight: by_weight[weight] = scale.sim.balls[0].body.linear_velocity.length())
+
 	# Teleporting: into one hole, out of the other, on its layer. Two balls swap places.
 	var warp := _table([_part("hole", "a", Vector2(60, 300), {"exit": "b", "hold": 0.2}), _part("hole", "b", Vector2(240, 200), {"angle": 180, "hold": 0.2, "layer": "upper"}),
 		PinballParts.make_line("floor", "f", "F", [Vector2(160, 100), Vector2(280, 100), Vector2(280, 300), Vector2(160, 300)])])
@@ -403,6 +412,7 @@ func _test_play(check: Callable) -> void:
 	check.call(pass_over.sim.score == 0 and pass_under.sim.score == 0, "balls pass over and under the other layer's bumpers")
 	check.call(apart.sim.balls.size() < 2 or absf(apart.sim.balls[0].body.position.x - 150.0) < 1.0, "balls on two layers don't touch")
 	check.call(absf(hardest[0] - PinballSim.BUMPER_KICK * 2.0) < 30.0, "a rule makes a bumper kick harder, up to its limit (%d)" % hardest[0])
+	check.call(by_weight.size() == 2 and absf(by_weight[75] / by_weight[300] - 2.0) < 0.1, "a heavy ball leaves a bumper more slowly than a light one (%s)" % by_weight)
 	check.call(came_out[0].distance_to(Vector2(240, 200)) < 1.0 and came_out[1] == 1 and came_out[2] < -300.0, "a ball that falls in one hole is thrown out of the other, on its layer (%s)" % str(came_out))
 	check.call(swapped[0] >= 2, "two balls in holes that lead to each other don't block them (%d)" % swapped[0])
 	var turns := spun.map(func(t): return t.sim.score)
@@ -682,6 +692,11 @@ func _test_editor(check: Callable) -> void:
 	name_edit.text_changed.emit("Left flipper")
 	check.call(hole["name"] == "Kicker", "a name that is taken is refused")
 	check.call("hold.Kicker" in editor._suggestions()["var"], "rules offer the part's settings as variables")
+
+	editor._weight_slider.value = 180
+	check.call(editor._definition()["ball_weight"] == 180 and editor._spins["ball_weight"].value == 180, "the slider changes the ball's weight")
+	editor._spins["ball_weight"].value = 100
+	check.call(editor._definition()["ball_weight"] == 100 and editor._weight_slider.value == 100, "and follows the number beside it")
 
 	var field := LineEdit.new()
 	field.text = "TEXT"

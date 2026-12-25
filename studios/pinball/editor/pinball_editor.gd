@@ -47,6 +47,7 @@ var _part_panel: PartPanel
 var _title_edit: LineEdit
 var _theme_pick: OptionButton
 var _spins := {}
+var _weight_slider := HSlider.new()
 var _shell_pick: OptionButton
 var _shell_color_pick: OptionButton
 var _plunger_pick: OptionButton
@@ -137,6 +138,9 @@ func _refresh_all() -> void:
 	_spins["nudge"].set_value_no_signal(def["nudge"]["strength"])
 	_spins["warnings"].set_value_no_signal(def["nudge"]["warnings"])
 	_spins["gravity"].set_value_no_signal(def["table"]["gravity"])
+	_spins["ball_weight"].set_value_no_signal(def["ball_weight"])
+	# It shares the value, but doesn't hear about it without the signal.
+	_weight_slider.queue_redraw()
 	_refresh_machine()
 	_music_panel.set_document(store.document)
 	_sound_panel.set_document(store.document)
@@ -775,6 +779,12 @@ func _build_left_panel() -> Control:
 	_labelled(panel, "Shell color", _shell_color_pick)
 	_plunger_pick = _presets(panel, "Plunger", PinballCabinet.PLUNGERS, _use_plunger, "Where the ball is launched. To put it anywhere else, use the tool \"Shell, plunger\".")
 	_spin(panel, "balls", "Balls per game", 1, 9, 1, "", func(v): _definition()["balls"] = v)
+	_spin(panel, "ball_weight", "Ball weight (%)", PinballFormat.MIN_WEIGHT, PinballFormat.MAX_WEIGHT, 10, "A heavier ball leaves flippers, bumpers and slingshots more slowly and bounces less. A lighter one is quick and lively. How it rolls down is set by the slope.", func(v): _definition()["ball_weight"] = v)
+	_spins["ball_weight"].share(_weight_slider)
+	_weight_slider.scrollable = false
+	_weight_slider.focus_mode = Control.FOCUS_NONE
+	_weight_slider.tooltip_text = _spins["ball_weight"].tooltip_text
+	panel.add_child(_weight_slider)
 	_spin(panel, "ball_save", "Ball save (s)", 0, 60, 1, "A ball lost this soon after a launch comes back. 0 turns it off.", func(v): _definition()["ball_save"] = v)
 	_spin(panel, "nudge", "Nudge (%)", 0, 200, 10, "How hard the player can push the table with Q, E and Up. 0 turns it off.", func(v): _definition()["nudge"]["strength"] = v)
 	_spin(panel, "warnings", "Tilt warnings", 0, 5, 1, "Warnings per ball for nudging too much. After the last one the table tilts: flippers and scoring are off until the ball is lost.", func(v): _definition()["nudge"]["warnings"] = v)
