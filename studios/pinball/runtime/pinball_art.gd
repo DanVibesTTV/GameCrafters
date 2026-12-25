@@ -39,6 +39,10 @@ func set_table(table: Dictionary) -> void:
 	_shell_color = PinballParts.COLORS.get(table["shell"]["color"], theme["wall"])
 
 
+func shell_color() -> Color:
+	return _shell_color
+
+
 # --- The table ------------------------------------------------------------------------
 
 ## The playfield with rays from the flippers, the drain and the launcher lane.
@@ -81,20 +85,24 @@ func draw_cabinet(c: CanvasItem) -> void:
 
 
 ## An upper floor: see-through, cut off at the shell, with its rails.
-func draw_upper_floor(c: CanvasItem, part: Dictionary) -> void:
+## Without [param solid] only the plate, for the 3D view.
+func draw_upper_floor(c: CanvasItem, part: Dictionary, solid := true) -> void:
 	var color: Color = PinballParts.COLORS[part["color"]]
 	var alpha := 1.0 - float(part["clear"]) / 100.0
 	var pieces := Geometry2D.intersect_polygons(PinballParts.floor_outline(part), cabinet.shell)
 	for piece in pieces:
 		if Geometry2D.triangulate_polygon(piece).is_empty():
 			continue
-		c.draw_set_transform(SHADOW_BY * 2.0)
-		c.draw_colored_polygon(piece, Color(SHADOW, SHADOW.a * alpha))
-		c.draw_set_transform(Vector2.ZERO)
+		if solid:
+			c.draw_set_transform(SHADOW_BY * 2.0)
+			c.draw_colored_polygon(piece, Color(SHADOW, SHADOW.a * alpha))
+			c.draw_set_transform(Vector2.ZERO)
 		c.draw_colored_polygon(piece, Color(theme["rays"].lerp(color, 0.22), alpha))
 		var rim := piece.duplicate()
 		rim.append(piece[0])
 		c.draw_polyline(rim, Color(color.lerp(Color.WHITE, 0.3), 0.8), 2.0)
+	if not solid:
+		return
 	for rail in PinballParts.floor_rails(part):
 		for seen in Geometry2D.intersect_polyline_with_polygon(rail, cabinet.shell):
 			_draw_wall(c, seen, color)
@@ -139,7 +147,7 @@ static func is_flat(part: Dictionary) -> bool:
 func draw_part(c: CanvasItem, part: Dictionary, state: Dictionary = IDLE, tick: int = 0) -> void:
 	var at := PinballParts.position(part)
 	var lamp: int = state["lamp"]
-	var lit := lamp == PinballParts.Lamp.LIT or lamp == PinballParts.Lamp.BLINKING and tick % (BLINK * 2) < BLINK
+	var lit := shines(lamp, tick)
 	var angle := float(state.get("angle", part.get("angle", 0)))
 	if part["type"] == "target" and part["drop"] and lamp == PinballParts.Lamp.LIT:
 		c.draw_colored_polygon(PinballParts.target_outline(part), Color(OUTLINE, 0.6))
@@ -179,6 +187,45 @@ func draw_part(c: CanvasItem, part: Dictionary, state: Dictionary = IDLE, tick: 
 			c.draw_set_transform(Vector2.ZERO)
 
 
+## True while a lamp shines, which a blinking one does half of the time.
+static func shines(lamp: int, tick: int) -> bool:
+	return lamp == PinballParts.Lamp.LIT or lamp == PinballParts.Lamp.BLINKING and tick % (BLINK * 2) < BLINK
+
+
+## What a standing part leaves on the floor around it in the 3D view: its shadow, and its light.
+func draw_under(c: CanvasItem, part: Dictionary, state: Dictionary, tick: int) -> void:
+	var at := PinballParts.position(part)
+	var color: Color = PinballParts.COLORS.get(state.get("color", part.get("color", "white")), Color.WHITE)
+	var by := SHADOW_BY * 1.6
+	var outline := PackedVector2Array()
+	match part["type"]:
+		"bumper", "post":
+			c.draw_circle(at + by, part["radius"], SHADOW)
+			if part["type"] == "bumper" and state["flash"] > 0.0:
+				_glow(c, at, float(part["radius"]) + 18.0 * state["flash"], color)
+		"wall": c.draw_polyline(Transform2D(0.0, by) * PinballParts.wall_line(part), SHADOW, PinballParts.WALL)
+		"ramp": c.draw_polyline(Transform2D(0.0, by * 2.5) * PinballParts.wall_line(part), Color(0, 0, 0, 0.2), float(part["width"]))
+		"spinner": c.draw_polyline(Transform2D(0.0, by) * PinballParts.spinner_line(part), SHADOW, 3.0)
+		"sling": outline = PinballParts.sling_points(part)
+		"flipper": outline = Transform2D(PinballParts.flipper_angle(part, state["swing"]), at) * PinballParts.flipper_outline(part)
+		"target":
+			if part["drop"] and state["lamp"] == PinballParts.Lamp.LIT:
+				draw_part(c, part, state, tick)
+				return
+			if shines(state["lamp"], tick):
+				_glow(c, at, float(part["length"]) / 2.0 + 12.0, color)
+			outline = PinballParts.target_outline(part)
+	if not outline.is_empty():
+		c.draw_colored_polygon(Transform2D(0.0, by) * outline, SHADOW)
+
+
+## The shadow of an upper floor on the table below.
+func draw_floor_shadow(c: CanvasItem, part: Dictionary) -> void:
+	for piece in Geometry2D.intersect_polygons(Transform2D(0.0, SHADOW_BY * 4.0) * PinballParts.floor_outline(part), cabinet.shell):
+		if not Geometry2D.triangulate_polygon(piece).is_empty():
+			c.draw_colored_polygon(piece, Color(SHADOW, SHADOW.a * (1.0 - float(part["clear"]) / 100.0)))
+
+
 ## The image for what a lamp does now: [sprite id, true if it shows the state by itself].
 ## [param on]: a blinking lamp is in its bright half.
 func _lamp_image(part: Dictionary, lamp: int, on: bool) -> Array:
@@ -192,18 +239,23 @@ func _lamp_image(part: Dictionary, lamp: int, on: bool) -> Array:
 
 
 func _draw_sprite(c: CanvasItem, part: Dictionary, at: Vector2, lamp: int, lit: bool, flash: float, color: Color, tick: int, angle: float, paint: Color) -> void:
+	var look := sprite_look(part, lamp, lit, flash, paint)
+	var sprite: String = look[0]
+	if look[2]:
+		_glow(c, at, PinballParts.radius(part) + 8.0, color)
+	if not is_flat(part):
+		_draw_turned(c, sprite, at + SHADOW_BY, SHADOW, tick, angle)
+	_draw_turned(c, sprite, at - Vector2(0, roundf(flash * 2.0)), look[1], tick, angle)
+
+
+## What a part with a sprite shows now: [sprite id, tint, true if it glows].
+func sprite_look(part: Dictionary, lamp: int, lit: bool, flash: float, paint: Color) -> Array:
 	var has_lamp := PinballParts.has_lamp(part["type"])
 	var look := _lamp_image(part, lamp, lit) if has_lamp else [part["sprite"], true]
-	var sprite: String = look[0]
-	if lit and has_lamp and not look[1]:
-		_glow(c, at, PinballParts.radius(part) + 8.0, color)
 	# Without an image of its own for "lit", a lamp that is off is dimmer.
 	# A hit makes any sprite jump and light up.
 	var tint := Color.WHITE if lit or look[1] or part["type"] == "target" else Color(0.6, 0.6, 0.65)
-	tint = (tint * paint).lerp(Color(1.8, 1.8, 1.8), flash)
-	if not is_flat(part):
-		_draw_turned(c, sprite, at + SHADOW_BY, SHADOW, tick, angle)
-	_draw_turned(c, sprite, at - Vector2(0, roundf(flash * 2.0)), tint, tick, angle)
+	return [look[0], (tint * paint).lerp(Color(1.8, 1.8, 1.8), flash), lit and has_lamp and not look[1]]
 
 
 func _draw_turned(c: CanvasItem, sprite: String, at: Vector2, tint: Color, tick: int, angle: float) -> void:

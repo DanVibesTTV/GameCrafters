@@ -19,6 +19,10 @@ func run(check: Callable, root: Node, name: Callable) -> void:
 	await _test_dialog()
 	name.call("game_export_player")
 	await _test_player()
+	name.call("game_export_stage")
+	await _test_stage()
+	name.call("game_export_final")
+	await _test_final()
 	name.call("game_export_tap")
 	await _test_tap()
 
@@ -79,6 +83,13 @@ func _test_dialog() -> void:
 	dialog.hide()
 	editor._ask_export()
 	_check.call(dialog._author.text == "Dana", "and are there the next time")
+	_check.call(dialog._look.selected == 0 and not manifest.has("view"), "a table is tilted unless its maker says otherwise")
+	dialog._look.select(1)
+	dialog.apply()
+	_check.call(manifest["view"] == "flat" and not GamePackage.is_tilted(manifest), "the flat look can be chosen")
+	dialog._look.select(0)
+	dialog.apply()
+	_check.call(GamePackage.is_tilted(manifest), "and taken back")
 	dialog.hide()
 	editor.store.document["definition"]["rules"] = [{"event": "nope", "actions": []}]
 	editor._ask_export()
@@ -109,12 +120,124 @@ func _test_player() -> void:
 	_check.call(not player._side.text.contains("Coming soon") and player._side.text.contains("GameCrafters: Pinball"), "and a small credit instead of the teaser's text")
 	_check.call(player._guide.text == doc["manifest"]["guide"] and player._guide.visible and player._guide.get_line_count() * player._guide.get_line_height() <= player.size.y, "a long guide gets smaller letters")
 	_check.call(is_equal_approx(player._guide.size.y, player.size.y), "and stays centered beside the table")
+	_check.call(player.runtime.stage != null, "an exported game shows the table tilted")
 	_test_mutes(player)
 	player._start()
 	_check.call(player.runtime.lifecycle.is_in(GameLifecycle.State.RUNNING), "and it plays")
 	player.queue_free()
 	await _root.get_tree().process_frame
 	DirAccess.remove_absolute(path)
+
+
+func _tilted(slope: int) -> PinballRuntime:
+	var doc := StarterTable.new_document("classic")
+	doc["definition"]["table"]["gravity"] = slope
+	var runtime := PinballRuntime.new()
+	runtime.tilted_view = true
+	_root.add_child(runtime)
+	runtime.load_game(PinballFormat.prepare(doc).document["definition"], GameSession.new("slope", true))
+	return runtime
+
+
+## The tilted view follows the simulation, which knows nothing about it.
+func _test_stage() -> void:
+	for look in ["classic", "decks", "space"]:
+		var result := PinballFormat.prepare(StarterTable.new_document(look))
+		var definition: Dictionary = result.document["definition"]
+		var runtime := PinballRuntime.new()
+		runtime.tilted_view = true
+		_root.add_child(runtime)
+		var errors := runtime.load_game(definition, GameSession.new("stage", true))
+		_check.call(errors.is_empty() and runtime.stage != null, "%s loads with the tilted view" % look)
+		runtime.start()
+		runtime.set_physics_process(false)
+		var stage := runtime.stage
+		var sim := runtime.sim
+		stage._process(0.0)
+		_check.call(stage._balls.filter(func(b): return b.visible).size() == sim.balls.size(), "%s: every ball shows" % look)
+		var camera := stage._camera
+		var seen := Rect2(Vector2(0, PinballRuntime.DISPLAY_HEIGHT), Vector2(runtime.screen.x, runtime.screen.y - PinballRuntime.DISPLAY_HEIGHT)).grow(1.0)
+		var zoom := float(runtime.viewport.size.x) / runtime.screen.x
+		var corners := [Vector2.ZERO, Vector2(320, 0), Vector2(0, 560), Vector2(320, 560)]
+		_check.call(corners.all(func(c): return seen.has_point(camera.unproject_position(SolidMesh.at(c, 0.0)) / zoom)), "%s: the whole table is in the picture, below the display" % look)
+		for solid in stage._solids:
+			var part: Dictionary = definition["parts"][solid.part]
+			if part["type"] == "target" and part["drop"]:
+				sim.lamps[solid.part] = PinballParts.Lamp.LIT
+				stage._process(0.0)
+				_check.call(not solid.node.visible, "%s: a hit drop target is down" % look)
+				break
+		if look == "space":
+			var bumper: PinballStage.Solid = stage._solids.filter(func(s): return definition["parts"][s.part]["type"] == "bumper")[0]
+			var before := bumper.node.mesh
+			sim.colors[bumper.part] = "green"
+			stage._process(0.0)
+			_check.call(bumper.node.mesh != before and bumper.look.begins_with("green"), "a rule's color reaches the solid part")
+		if look == "decks":
+			var ball: PinballSim.Ball = sim.balls[0]
+			var ramp: int = stage._ramps.keys()[0]
+			var path: RampPath = stage._ramps[ramp]
+			_check.call(stage.ramp_height(ramp, 0.0) == 0.0 and stage.ramp_height(ramp, path.length) > PinballStage.FLOOR_HEIGHT and stage.ramp_height(ramp, path.climb_length) > PinballStage.FLOOR_HEIGHT, "a ramp climbs to the upper floor")
+			ball.level = 1
+			stage._process(0.0)
+			_check.call(is_equal_approx(stage._balls[0].position.y, PinballStage.FLOOR_HEIGHT + PinballParts.BALL_RADIUS), "a ball on the upper floor is higher")
+			ball.level = 0
+			stage._process(0.05)
+			var falling := stage._balls[0].position.y
+			stage._process(1.0)
+			_check.call(falling > PinballParts.BALL_RADIUS and stage._balls[0].position.y == PinballParts.BALL_RADIUS, "and falls back to the table")
+		runtime.set_picture_size(Vector2(runtime.screen) * 3.0)
+		_check.call(runtime.viewport.size == runtime.screen * 3, "%s: the picture is as sharp as the window" % look)
+		runtime.unload()
+		runtime.queue_free()
+		await _root.get_tree().process_frame
+
+
+	var lean := {}
+	for slope in [50, 100, 200]:
+		var runtime := _tilted(slope)
+		lean[slope] = 90.0 + rad_to_deg(runtime.stage._camera.rotation.x)
+		var fits := [Vector2.ZERO, Vector2(320, 0), Vector2(0, 560), Vector2(320, 560)].all(func(c):
+			var at := runtime.stage._camera.unproject_position(SolidMesh.at(c, 0.0)) * runtime.screen.x / runtime.viewport.size.x
+			return at.x >= -1.0 and at.x <= 321.0 and at.y >= PinballRuntime.DISPLAY_HEIGHT - 1.0 and at.y <= runtime.screen.y + 1.0)
+		_check.call(fits, "the whole table shows at a slope of %d%%" % slope)
+		runtime.unload()
+		runtime.queue_free()
+	_check.call(is_equal_approx(lean[100], PinballStage.MAX_TILT) and is_equal_approx(lean[50], lean[100] / 2.0) and is_equal_approx(lean[200], lean[100]), "the slope sets the tilt, 100% is the most")
+	await _root.get_tree().process_frame
+
+
+## The editor's second playtest is the exported game's own player.
+func _test_final() -> void:
+	var editor: Control = load("res://studios/pinball/editor/pinball_editor.gd").new()
+	editor.size = Vector2(1280, 690)
+	_root.add_child(editor)
+	await _root.get_tree().process_frame
+	editor.store.start_new(StarterTable.new_document("empty"))
+	editor.store.document["manifest"]["author"] = "Dana"
+	editor.store.dirty = false
+	var title := _root.get_window().title
+	editor._toggle_final()
+	for i in 120:
+		await _root.get_tree().process_frame
+		if editor._final.screen != editor._final.Screen.LOADING:
+			break
+	var player: Control = editor._final
+	_check.call(player.screen == player.Screen.TITLE and player._small.text.begins_with("BY DANA\n"), "the final playtest opens on the game's title")
+	_check.call(player.runtime.stage != null and not editor._canvas.visible and editor._final_area.visible, "tilted, in place of the editor")
+	_check.call(_root.get_window().title == title, "the window keeps its title")
+	player._start()
+	_check.call(player.runtime.lifecycle.is_in(GameLifecycle.State.RUNNING), "and it plays")
+	player._mutes[&"Music"].button_pressed = true
+	editor._toggle_playtest()
+	_check.call(editor._final == null and editor._runtime != null and editor._runtime.stage == null, "F5 switches to the flat playtest")
+	_check.call(not AudioServer.is_bus_mute(AudioServer.get_bus_index(&"Music")), "a mute ends with the final playtest")
+	editor._toggle_final()
+	_check.call(editor._runtime == null and editor._final != null, "and F6 back")
+	editor.studio_hidden()
+	_check.call(editor._final == null and editor._canvas.visible and not editor.store.dirty, "leaving the studio stops it, and the table is unchanged")
+	editor.queue_free()
+	await _root.get_tree().process_frame
 
 
 ## What the start scene of an exported game does, with a real tap.

@@ -11,8 +11,15 @@ const SHAKE_TIME := 0.16
 const AMBER := Color("ffb02e")
 const DISPLAY := Rect2(0, -PinballRuntime.DISPLAY_HEIGHT, PinballParts.SIZE.x, PinballRuntime.DISPLAY_HEIGHT)
 
+## What a view shows. The 3D view ([PinballStage]) puts three together: FLAT ones
+## for the table and the upper floor, and a DISPLAY on top.
+enum Show { ALL, FLAT, DISPLAY }
+
 var sim: PinballSim
 var art: PinballArt
+
+## True for a FLAT view, which lies still. The 3D view shakes its camera.
+var is_flat := false
 
 var _definition: Dictionary
 ## Seconds since the view started, and when each part was hit last.
@@ -40,9 +47,13 @@ var _live_pictures := {}
 var _moving: Array[Layer] = []
 
 
-func setup(definition: Dictionary, assets: Dictionary) -> void:
+## [param level]: the layer a FLAT view shows.
+func setup(definition: Dictionary, assets: Dictionary, show := Show.ALL, level := 0) -> void:
 	_definition = definition
 	art = PinballArt.new(definition, assets)
+	if show == Show.DISPLAY:
+		_add_layer(_draw_display, true)
+		return
 	z_index = 1
 	var used := PinballFormat.rule_names(definition["rules"], "var")
 	for i in definition["parts"].size():
@@ -50,6 +61,10 @@ func setup(definition: Dictionary, assets: Dictionary) -> void:
 		if part["type"] == "picture" and art.sprites.has(part.get("sprite", "")) \
 				and (art.sprites.frame_count(part["sprite"]) > 1 or PinballParts.variables(part).keys().any(func(v): return v in used)):
 			_live_pictures[i] = true
+	if show == Show.FLAT:
+		is_flat = true
+		_add_flat(level)
+		return
 	_add_level(0)
 	if definition["parts"].any(func(p): return PinballParts.level(p) == 1 or p["type"] == "ramp" and p["to"] == "upper"):
 		_add_level(1)
@@ -79,6 +94,35 @@ func _add_level(level: int) -> void:
 		else:
 			art.draw_shell(c), false)
 	_add_layer(_draw_middle.bind(level), true)
+
+
+## What lies flat on one layer, and what the standing parts leave around them.
+func _add_flat(level: int) -> void:
+	var here := func(p): return PinballParts.level(p) == level
+	_add_layer(func(c):
+		if level == 0:
+			art.draw_floor(c)
+		else:
+			for part in _definition["parts"]:
+				if part["type"] == "floor":
+					art.draw_upper_floor(c, part, false)
+		_draw_pictures(c, level, false)
+		for i in _definition["parts"].size():
+			var part: Dictionary = _definition["parts"][i]
+			if part["type"] == "floor" and level == 0:
+				art.draw_floor_shadow(c, part)
+			elif PinballArt.is_fixed(part) and here.call(part) and not part["type"] in ["floor", "picture"]:
+				art.draw_under(c, part, PinballArt.IDLE, 0), false)
+	_add_layer(func(c):
+		_draw_pictures(c, level, true)
+		_draw_parts(c, func(p): return here.call(p) and (PinballArt.is_flat(p) and p["type"] != "picture" or p["type"] == "one_way"))
+		for i in _definition["parts"].size():
+			var part: Dictionary = _definition["parts"][i]
+			if here.call(part) and not PinballArt.is_flat(part) and not PinballArt.is_fixed(part) and part["type"] != "one_way":
+				art.draw_under(c, part, _state(i), tick())
+		for ball in sim.balls:
+			if ball.level == level and shows_ball(ball):
+				PinballArt.draw_ball_shadow(c, ball.body.position), true)
 
 
 func _draw_pictures(c: CanvasItem, level: int, live: bool) -> void:
@@ -118,14 +162,29 @@ func on_event(event: GameEvent) -> void:
 func _process(delta: float) -> void:
 	if sim == null:
 		return
-	if PhysicsServer2D.space_is_active(get_viewport().find_world_2d().space) or sim.is_over():
+	if PhysicsServer2D.space_is_active(sim.get_viewport().find_world_2d().space) or sim.is_over():
 		_time += delta
 	for layer in _moving:
 		layer.queue_redraw()
+	if get_child_count() > 1 and not is_flat:
+		for layer in get_children():
+			layer.position = shake().round()
+
+
+## How far a nudged table is from its place now.
+func shake() -> Vector2:
 	var left := clampf(1.0 - (_time - _nudged_at) / SHAKE_TIME, 0.0, 1.0) if _nudged_at >= 0.0 else 0.0
-	var shake := (_nudged_by * SHAKE * left).round()
-	for layer in get_children():
-		layer.position = shake
+	return _nudged_by * SHAKE * left
+
+
+## The view's clock for blinking lamps and animated sprites, 60 a second.
+func tick() -> int:
+	return int(_time * 60.0)
+
+
+## A hole hides its ball, a magnet doesn't.
+func shows_ball(ball: PinballSim.Ball) -> bool:
+	return ball.hole < 0 or sim.parts[ball.hole]["type"] == "magnet"
 
 
 func _draw_parts(c: CanvasItem, wanted: Callable) -> void:
@@ -173,8 +232,7 @@ func _draw_middle(c: CanvasItem, level: int) -> void:
 		art.draw_plunger(c, sim.charge)
 		art.draw_gate(c, sim.balls.any(func(b): return b.in_lane and b.body.position.y < art.cabinet.lane_top + 20.0))
 	for ball in sim.balls:
-		# A hole hides its ball, a magnet doesn't.
-		if (ball.hole < 0 or sim.parts[ball.hole]["type"] == "magnet") and _is_down(ball) and ball.level == level:
+		if shows_ball(ball) and _is_down(ball) and ball.level == level:
 			art.draw_ball(c, ball.body.position.round())
 	_draw_parts(c, func(p): return not PinballArt.is_flat(p) and not PinballArt.is_fixed(p) and PinballParts.level(p) == level)
 

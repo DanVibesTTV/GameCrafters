@@ -14,6 +14,7 @@ const UNAVAILABLE := "This only works in the browser version of GameCrafters: Pi
 var _store: DesignStore
 var _author := LineEdit.new()
 var _guide := TextEdit.new()
+var _look := OptionButton.new()
 var _busy := false
 
 
@@ -28,6 +29,11 @@ func _init(store: DesignStore) -> void:
 	_author.placeholder_text = "Your name, shown under the title"
 	_author.max_length = MAX_AUTHOR
 	box.add_child(_author)
+	box.add_child(_text("How the table looks"))
+	_look.add_item("Tilted, in 3D")
+	_look.add_item("Flat, like in the editor")
+	_look.tooltip_text = "Press \"Final (F6)\" in the editor to see it"
+	box.add_child(_look)
 	box.add_child(_text("Guide beside the table (up to %d characters)" % MAX_GUIDE))
 	_guide.placeholder_text = "What to aim for, and how to score big"
 	_guide.custom_minimum_size.y = 130
@@ -45,13 +51,16 @@ func ask() -> void:
 	var manifest: Dictionary = _store.document["manifest"]
 	_author.text = str(manifest.get("author", ""))
 	_guide.text = str(manifest.get("guide", ""))
+	_look.select(0 if GamePackage.is_tilted(manifest) else 1)
 	popup_centered()
 
 
-## Keeps the two texts in the design.
+## Keeps the two texts and the look in the design.
 func apply() -> void:
 	var manifest: Dictionary = _store.document["manifest"]
 	var texts := {"author": _author.text.strip_edges(), "guide": _guide.text.strip_edges().left(MAX_GUIDE)}
+	if (_look.selected == 0) != GamePackage.is_tilted(manifest):
+		texts["view"] = "flat" if _look.selected == 1 else "tilted"
 	for key in texts:
 		if texts[key] == str(manifest.get(key, "")):
 			continue

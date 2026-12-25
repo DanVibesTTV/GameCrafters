@@ -11,6 +11,9 @@ extends Control
 
 ## The design this teaser plays. Set it in the teaser's scene.
 @export_file("*.gwgame") var design_path := ""
+## A design to play instead of a file, for trying a game out in the editor. Then
+## nothing is stored, and the window keeps its title.
+var document := {}
 ## Line under the title.
 @export var tagline := ""
 ## What to do in the game, on the left of a pinball table. Wide windows only.
@@ -74,7 +77,7 @@ func _ready() -> void:
 
 func _load() -> void:
 	var errors := PackedStringArray()
-	var doc := GamePackage.read_file(design_path, errors)
+	var doc := document.duplicate(true) if _is_trial() else GamePackage.read_file(design_path, errors)
 	if not errors.is_empty():
 		_fail(errors)
 		return
@@ -88,6 +91,8 @@ func _load() -> void:
 	if not teaser:
 		_show_maker(result.document["manifest"])
 	runtime = PinballRuntime.new() if _pinball else ShooterRuntime.new()
+	if _pinball and not teaser:
+		(runtime as PinballRuntime).tilted_view = GamePackage.is_tilted(result.document["manifest"])
 	add_child(runtime)
 	runtime.assets = result.document.get("assets", {})
 	errors = runtime.load_game(result.document["definition"], GameSession.new(_game_id, false))
@@ -105,8 +110,13 @@ func _load() -> void:
 	_show_title()
 
 
+func _is_trial() -> bool:
+	return not document.is_empty()
+
+
 func _show_maker(manifest: Dictionary) -> void:
-	get_window().title = _title
+	if not _is_trial():
+		get_window().title = _title
 	var author := str(manifest.get("author", ""))
 	tagline = "BY %s" % author.to_upper() if author != "" else ""
 	guide = str(manifest.get("guide", ""))
@@ -198,17 +208,20 @@ func _input(event: InputEvent) -> void:
 		return
 	if event.pressed and _mutes.values().any(func(b): return b.visible and b.get_global_rect().has_point(event.position)):
 		return
+	var at: Vector2 = make_input_local(event).position
+	if event.pressed and not Rect2(Vector2.ZERO, size).has_point(at):
+		return
 	get_viewport().set_input_as_handled()
 	if not event.pressed:
 		_touches.erase(event.index)
 		return
-	var zoom := _view.size.y / PinballRuntime.SCREEN.y
-	if event.position.y < _view.position.y + PinballRuntime.DISPLAY_HEIGHT * zoom:
+	var zoom := _view.size.y / (runtime as PinballRuntime).screen.y
+	if at.y < _view.position.y + PinballRuntime.DISPLAY_HEIGHT * zoom:
 		runtime.pause()
 	elif (runtime as PinballRuntime).sim.ball_ready():
 		_touches[event.index] = "launch"
 	else:
-		_touches[event.index] = "left" if event.position.x < size.x / 2.0 else "right"
+		_touches[event.index] = "left" if at.x < size.x / 2.0 else "right"
 
 
 func _pinball_controls() -> Dictionary:
@@ -247,12 +260,14 @@ func _notification(what: int) -> void:
 
 func _load_best() -> int:
 	var cfg := ConfigFile.new()
-	if cfg.load(BEST_FILE) != OK:
+	if _is_trial() or cfg.load(BEST_FILE) != OK:
 		return 0
 	return int(cfg.get_value("best", _game_id, 0))
 
 
 func _save_best() -> void:
+	if _is_trial():
+		return
 	var cfg := ConfigFile.new()
 	cfg.load(BEST_FILE)
 	cfg.set_value("best", _game_id, best)
@@ -263,13 +278,15 @@ func _save_best() -> void:
 
 func _load_mutes() -> void:
 	var cfg := ConfigFile.new()
-	if cfg.load(BEST_FILE) != OK:
+	if _is_trial() or cfg.load(BEST_FILE) != OK:
 		return
 	for bus in _mutes:
 		_mutes[bus].set_muted(bool(cfg.get_value("muted", bus, false)))
 
 
 func _save_mutes() -> void:
+	if _is_trial():
+		return
 	var cfg := ConfigFile.new()
 	cfg.load(BEST_FILE)
 	for bus in _mutes:
@@ -284,7 +301,7 @@ func _show_mutes() -> void:
 	var above := _view.position.y >= MUTE_BUTTON
 	var at := Vector2(size.x, 0)
 	if not beside and not above and _pinball:
-		at.y = _view.position.y + PinballRuntime.DISPLAY_HEIGHT * _view.size.y / PinballRuntime.SCREEN.y
+		at.y = _view.position.y + PinballRuntime.DISPLAY_HEIGHT * _view.size.y / (runtime as PinballRuntime).screen.y
 	for button: MuteButton in _mutes.values():
 		at.x -= MUTE_BUTTON
 		button.position = at
@@ -374,10 +391,12 @@ func _dress_for_pinball() -> void:
 
 ## A table as tall as the window, with text on both sides if there is room.
 func _layout_pinball() -> void:
-	var field := Vector2(PinballRuntime.SCREEN)
+	var table := runtime as PinballRuntime
+	var field := Vector2(table.screen)
 	var zoom := minf(size.x / field.x, size.y / field.y)
 	_view.size = (field * zoom).floor()
 	_view.position = ((size - _view.size) / 2.0).floor()
+	table.set_picture_size(_view.size * get_viewport().get_final_transform().get_scale())
 	# On a phone the table moves down a little when that makes room for the mute buttons.
 	if size.y - _view.size.y >= MUTE_BUTTON:
 		_view.position.y = maxf(_view.position.y, MUTE_BUTTON)
