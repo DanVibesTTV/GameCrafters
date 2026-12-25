@@ -20,6 +20,8 @@ var document := {}
 @export_multiline var guide := ""
 ## Teasers advertise the editor. An exported game shows its maker and guide instead.
 @export var teaser := true
+## Shows a teaser's pinball table tilted in 3D. An exported game's file says that itself.
+@export var tilted := false
 
 enum Screen { LOADING, TITLE, PLAYING, PAUSED, RESULTS, ERROR }
 
@@ -90,8 +92,8 @@ func _load() -> void:
 	if not teaser:
 		_show_maker(result.document["manifest"])
 	runtime = PinballRuntime.new() if _pinball else ShooterRuntime.new()
-	if _pinball and not teaser:
-		(runtime as PinballRuntime).tilted_view = GamePackage.is_tilted(result.document["manifest"])
+	if _pinball:
+		(runtime as PinballRuntime).tilted_view = tilted if teaser else GamePackage.is_tilted(result.document["manifest"])
 	add_child(runtime)
 	runtime.assets = result.document.get("assets", {})
 	errors = runtime.load_game(result.document["definition"], GameSession.new(_game_id, false))

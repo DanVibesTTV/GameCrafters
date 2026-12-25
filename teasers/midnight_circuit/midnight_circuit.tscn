@@ -1,0 +1,36 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://app/teaser/teaser_player.gd" id="1"]
+
+[node name="MidnightCircuit" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+design_path = "res://teasers/midnight_circuit/midnight_circuit.gwgame"
+tagline = "A GAMECRAFTERS: PINBALL TEASER"
+tilted = true
+guide = "SEVEN JOBS TO GET
+BACK ON AIR
+
+1  Hit 12 bumpers
+2  Spin a turnstile
+3  Finish a ramp
+4  Cross 6 rollovers
+5  Drop the ICE wall,
+then hit the vault
+6  Slow ball into
+the magnet
+7  Multiball: 3 ramp
+or vault shots in
+45 seconds
+
+The strip below the
+logo shows your job.
+
+TIP  Tap to launch
+softly and land in
+the Ghost socket."
