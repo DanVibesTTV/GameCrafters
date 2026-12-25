@@ -59,8 +59,7 @@ var _guide: Label
 ## Bus -> its button.
 var _mutes := {}
 var _pinball := false
-## Fingers on the screen: index -> "left", "right" or "launch".
-var _touches := {}
+var _touch := PinballTouch.new()
 var _results_at := 0
 ## Counts games started, so a late results screen never covers a new game.
 var _run := 0
@@ -132,7 +131,7 @@ func _show_title() -> void:
 	if _pinball:
 		_overlay.color.a = 0.66
 		_show(Screen.TITLE, _title.to_upper(), ("%s\n\nPRESS SPACE OR TAP TO START" % tagline).strip_edges())
-		_hint.text = "Launch: hold and release Space\nFlippers: left and right arrows, or A and D\nNudge: Q, W and E   Pause: P or Esc\nTouch: hold to launch, tap a side to flip"
+		_hint.text = "Launch: hold and release Space\nFlippers: left and right arrows, or A and D\nNudge: Q, W and E   Pause: P or Esc\nTouch: hold to launch, tap to flip, swipe to nudge"
 		return
 	_overlay.color.a = 0.9
 	_show(Screen.TITLE, _title.to_upper(), ("%s\n\nPRESS SPACE OR ENTER TO START" % tagline).strip_edges())
@@ -144,7 +143,7 @@ func _start() -> void:
 		runtime.restart()
 	runtime.start()
 	_overlay.color.a = 0.72
-	_touches.clear()
+	_touch.clear()
 	_run += 1
 	_show(Screen.PLAYING, "", "")
 	_hint.text = ""
@@ -152,7 +151,7 @@ func _start() -> void:
 
 func _on_lifecycle(_from: GameLifecycle.State, to: GameLifecycle.State) -> void:
 	if to == GameLifecycle.State.PAUSED:
-		_touches.clear()
+		_touch.clear()
 		_show(Screen.PAUSED, "PAUSED", "PRESS SPACE OR TAP TO GO ON" if _pinball else "PRESS P, ESC OR SPACE TO GO ON")
 	elif to == GameLifecycle.State.RUNNING and screen == Screen.PAUSED:
 		_show(Screen.PLAYING, "", "")
@@ -200,38 +199,35 @@ func _refresh_side() -> void:
 
 # --- Input -----------------------------------------------------------------------
 
-## Touch for pinball: the left and the right half are the flipper buttons. While
-## a ball waits on the plunger, a finger anywhere pulls it back, and lifting it
-## launches. A tap on the score display pauses.
+## Touch for pinball, see [PinballTouch]. The whole window counts, not only the table.
 func _input(event: InputEvent) -> void:
-	if not _pinball or screen != Screen.PLAYING or not event is InputEventScreenTouch:
+	if not _pinball or screen != Screen.PLAYING:
 		return
-	if event.pressed and _mutes.values().any(func(b): return b.visible and b.get_global_rect().has_point(event.position)):
-		return
-	var at: Vector2 = make_input_local(event).position
-	if event.pressed and not Rect2(Vector2.ZERO, size).has_point(at):
-		return
-	get_viewport().set_input_as_handled()
-	if not event.pressed:
-		_touches.erase(event.index)
-		return
-	var zoom := _view.size.y / (runtime as PinballRuntime).screen.y
-	if at.y < _view.position.y + PinballRuntime.DISPLAY_HEIGHT * zoom:
-		runtime.pause()
-	elif (runtime as PinballRuntime).sim.ball_ready():
-		_touches[event.index] = "launch"
-	else:
-		_touches[event.index] = "left" if at.x < size.x / 2.0 else "right"
+	var table := _view.get_rect()
+	if event is InputEventScreenDrag:
+		_touch.drag(event.index, make_input_local(event).position, table)
+	elif event is InputEventScreenTouch:
+		if event.pressed and _mutes.values().any(func(b): return b.visible and b.get_global_rect().has_point(event.position)):
+			return
+		var at: Vector2 = make_input_local(event).position
+		if event.pressed and not Rect2(Vector2.ZERO, size).has_point(at):
+			return
+		get_viewport().set_input_as_handled()
+		if event.pressed:
+			_touch.press(event.index, at, table, runtime as PinballRuntime)
+		else:
+			_touch.lift(event.index)
 
 
 func _pinball_controls() -> Dictionary:
-	var controls := PinballRuntime.read_controls()
-	for control: String in _touches.values():
-		controls[control] = true
-	return controls
+	return _touch.add_to(PinballRuntime.read_controls())
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# A tap comes twice, first as a click. Taking the click would leave the tap
+	# itself to the table: it would launch the ball, or pause again.
+	if event is InputEventMouseButton and event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
 	var go: bool = event.is_action_pressed("arcade_fire") or event.is_action_pressed("ui_accept") \
 		or (event is InputEventMouseButton and event.pressed) or (event is InputEventScreenTouch and event.pressed)
 	match screen:
