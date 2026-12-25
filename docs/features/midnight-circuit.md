@@ -18,7 +18,8 @@ A larger table than Storm Relay, in the vein of Space Cadet: long games, a chain
 - The vault pays and counts only while all three ICE targets are down.
 - Three keys clear the current job, except the finale.
 - The score multiplier stops at 10. Rules can't read it, so the variable `Mult` follows it. Change both together.
-- The ball weighs 200%, so it leaves the flippers and bumpers more calmly. Players found the normal ball too quick.
+- The ball weighs 120% and the table has 100% friction, so shots slow down on the way. Players found the ball without them too quick.
+- The Night Bus throws at 217 degrees with a kick of 90%. That depends on the friction: on a smooth table 205 degrees and 80% are right, otherwise the ball falls straight back in. Check it again when the friction changes.
 
 ## Files
 

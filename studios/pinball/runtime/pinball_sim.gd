@@ -24,6 +24,12 @@ const LAYER_HOLE_KEEP := 0.1
 ## Pixels per second squared: 9.81 m/s² on a 6.5° slope, for a rolling ball.
 const GRAVITY := 470.0
 const MAX_SPEED := 1900.0
+## The table's own friction, at 100%. It works on a ball in proportion to the force that
+## presses it down: [constant WEIGHT_PULL] times the cosine of the slope, per unit of mass.
+const WEIGHT_PULL := 5810.0  # 9.81 m/s² in pixels
+const SLOPE_SINE := 0.1132  # of 6.5°
+const SLIDE_FRICTION := 0.15
+const ROLL_FRICTION := 0.005
 const FRICTION := 0.3
 const WALL_BOUNCE := 0.4
 const POST_BOUNCE := 0.7
@@ -32,6 +38,10 @@ const TARGET_BOUNCE := 0.35
 const BUMPER_KICK := 620.0
 const SLING_KICK := 560.0
 const HOLE_KICK := 520.0
+## Two slingshots could play a ball back and forth forever. After this many kicks in a
+## row, with nothing else touched, every further one has only this share of the last one's speed.
+const SLING_ROW := 4
+const SLING_FADE := 0.85
 ## A ball faster than this jumps over a hole.
 const HOLE_SPEED := 900.0
 ## Speed a nudge gives the balls. Up is a push from the front of the machine.
@@ -101,6 +111,13 @@ class Ball:
 	var level := 0
 	## Dropped off a ramp or a floor, but not down yet, because something is in the way.
 	var flying := false
+	## Slingshots that kicked it since it last touched anything else.
+	var slung := 0
+	## The velocity it would have if it rolled the way it spins now. A push changes only the
+	## speed, so after one the ball slides until friction has made the two equal.
+	var roll := Vector2.ZERO
+	## Its velocity when the last tick was done.
+	var velocity := Vector2.ZERO
 
 
 class Ramp:
@@ -139,6 +156,11 @@ var outcome := ""
 ## ball, less for a heavy one. The same push gives a ball of twice the weight
 ## 1 / sqrt(2) of the speed. Rolling down the slope doesn't depend on the weight.
 var _ease := 1.0
+## How fast the table's friction slows a sliding and a rolling ball, in pixels per second
+## squared. Both are 0 on a table without friction. A ball's weight makes no difference:
+## a heavy one is pressed down harder, but is also harder to slow down.
+var _slide_drag := 0.0
+var _roll_drag := 0.0
 ## Nudged too hard: flippers, kicks and scoring are off until the ball is lost.
 var tilted := false
 ## Tilt warnings given on this ball.
@@ -181,6 +203,10 @@ func setup(definition: Dictionary, program: Dictionary) -> void:
 	parts = definition["parts"]
 	balls_left = int(definition["balls"])
 	_ease = sqrt(100.0 / float(definition["ball_weight"]))
+	var tilt := asin(minf(1.0, SLOPE_SINE * float(definition["table"]["gravity"]) / 100.0))
+	var pressed := WEIGHT_PULL * cos(tilt) * float(definition["table"]["friction"]) / 100.0
+	_slide_drag = SLIDE_FRICTION * pressed
+	_roll_drag = ROLL_FRICTION * pressed
 	_rng.seed = int(definition["seed"])
 	cabinet = PinballCabinet.new(definition["table"])
 	lamps.resize(parts.size())
@@ -381,6 +407,8 @@ func place_ball(ball: Ball, at: Vector2, velocity: Vector2) -> void:
 	ball.body.position = at
 	ball.body.linear_velocity = velocity
 	ball.body.angular_velocity = 0.0
+	ball.roll = velocity
+	ball.velocity = velocity
 	ball.before = at
 	ball.in_lane = ball.level == 0 and cabinet.in_lane(at)
 	ball.ramp = -1
@@ -611,6 +639,8 @@ func _handle_touches() -> void:
 			continue
 		var part: Dictionary = parts[i]
 		var body := ball.body
+		if part["type"] != "sling":
+			ball.slung = 0
 		match part["type"]:
 			"bumper":
 				var away := (body.position - PinballParts.position(part)).normalized()
@@ -622,7 +652,9 @@ func _handle_touches() -> void:
 				if (body.position - points[0]).dot(out) < PinballParts.BALL_RADIUS * 0.7:
 					continue  # touched one of the other sides
 				var along := (points[2] - points[0]).normalized()
-				body.linear_velocity = out * SLING_KICK * _power(i) * _ease + along * body.linear_velocity.dot(along)
+				ball.slung += 1
+				var fade := pow(SLING_FADE, maxi(0, ball.slung - SLING_ROW))
+				body.linear_velocity = out * SLING_KICK * _power(i) * _ease * fade + along * body.linear_velocity.dot(along)
 				_part_event(&"sling_hit", PinballBlocks.EVENT_SLING, i)
 			"target":
 				if part["drop"] and is_lit(i):
@@ -656,6 +688,7 @@ func _step_ball(ball: Ball) -> void:
 	elif ball.ramp >= 0:
 		_step_ramp(ball, at)
 	if ball.flying or ball.ramp >= 0:
+		_rub(ball)
 		ball.before = at
 		return
 	if ball.level == 1 and not _on_floor(at):
@@ -678,7 +711,36 @@ func _step_ball(ball: Ball) -> void:
 	_take_ramp(ball, at)
 	_attract(ball, at)
 	_free_if_stuck(ball)
+	_rub(ball)
 	ball.before = at
+
+
+## The table's friction. A ball that slides, because a flipper or a bumper just hit it, loses
+## speed to its spin until it rolls: a solid ball without spin ends up with 5/7 of its speed.
+## A ball that still spins the way it came from loses more. A rolling ball hardly slows down.
+func _rub(ball: Ball) -> void:
+	if _slide_drag <= 0.0 or ball.hole >= 0:
+		return
+	var velocity := ball.body.linear_velocity
+	if ball.flying:
+		ball.velocity = velocity
+		return
+	var delta := 1.0 / TICK_RATE
+	if ball.in_lane or ball.ramp >= 0:
+		ball.roll = velocity  # guided on both sides, and launches are aimed
+	else:
+		# The slope makes a ball roll by itself, which GRAVITY already counts.
+		var fallen := GRAVITY * float(_definition["table"]["gravity"]) / 100.0 * delta
+		ball.roll.y += clampf(velocity.y - ball.velocity.y, 0.0, fallen)
+		# Friction turns speed into spin. For a solid ball the spin gains 5/2 of what the speed loses.
+		var lost := (velocity - ball.roll).limit_length(_slide_drag * delta * 3.5) / 3.5
+		velocity -= lost
+		ball.roll += lost * 2.5
+	if not ball.in_lane:
+		velocity = velocity.move_toward(Vector2.ZERO, _roll_drag * delta)
+		ball.roll = ball.roll.move_toward(Vector2.ZERO, _roll_drag * delta)
+	ball.body.linear_velocity = velocity
+	ball.velocity = velocity
 
 
 ## Lights rollovers and falls into holes on the way since the last tick.

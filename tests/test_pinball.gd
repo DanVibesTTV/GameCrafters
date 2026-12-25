@@ -50,6 +50,7 @@ func _test_format(check: Callable) -> void:
 	check.call(broken.call(func(d): d["parts"][2]["sprite"] = "gone").contains("missing"), "a missing sprite is reported")
 	check.call(broken.call(func(d): d["nudge"] = {"strength": 900, "warnings": 1}).contains("nudge"), "nudging has limits")
 	check.call(broken.call(func(d): d["ball_weight"] = 900).contains("weight"), "and so has the ball's weight")
+	check.call(broken.call(func(d): d["table"]["friction"] = -10).contains("friction"), "and the table's friction")
 	check.call(broken.call(func(d): d["table"] = 5) != "" and broken.call(func(d): d["parts"] = [null]) != "", "junk is refused without a crash")
 	var old := PinballFormat.prepare(JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/pinball_v3.json")))
 	check.call(old.ok() and old.was_migrated(), "a table from format 3 still opens: %s" % " ".join(old.errors))
@@ -58,7 +59,7 @@ func _test_format(check: Callable) -> void:
 	check.call(broken.call(func(d): d["rules"].append(_rule("bumper_hit", "set_magnet", {"magnet": "gone", "state": "on"}))).contains("a magnet that no longer exists"), "and so is a rule about a missing magnet")
 	var last := PinballFormat.prepare(JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/pinball_v4.json")))
 	check.call(last.ok() and last.document["definition"]["nudge"]["warnings"] == 2, "a table from format 4 can be nudged: %s" % " ".join(last.errors))
-	check.call(last.ok() and last.document["definition"]["ball_weight"] == 100, "and has a normal ball")
+	check.call(last.ok() and last.document["definition"]["ball_weight"] == 100 and last.document["definition"]["table"]["friction"] == 0, "and has a normal ball and no friction")
 	var used := PinballFormat.rule_blocks(old.document["definition"]["rules"]).map(func(b): return b["block"])
 	check.call("set_light" in used and "light_is" in used and not "light" in used and not "light_on" in used, "its light rules have the new blocks")
 	var with := func(change: Callable) -> String:
@@ -357,6 +358,25 @@ func _test_play(check: Callable) -> void:
 		_drop(scale, Vector2(80, 270))
 		scale.game_event.connect(func(e): if e.type == &"bumper_hit" and not weight in by_weight: by_weight[weight] = scale.sim.balls[0].body.linear_velocity.length())
 
+	# A ball that was hit slides until it rolls: 0.3 seconds later it has 5/7 of its speed, if the table has friction.
+	var slid := {}
+	for friction in [0, 100]:
+		var cloth := _table([], [], func(d): d["table"]["friction"] = friction)
+		var ball := _drop(cloth, Vector2(50, 150), Vector2(560, 0))
+		ball.roll = Vector2.ZERO
+		cloth.controls_provider = func():
+			if cloth.sim.tick == 72:
+				slid[friction] = ball.body.linear_velocity.x
+			return {}
+
+	# Two slingshots that play a ball back and forth get tired of it.
+	var pair := _table([_part("sling", "l", Vector2(90, 300)), _part("sling", "r", Vector2(204, 300), {"side": "right"})])
+	var tired := _drop(pair, Vector2(150, 200))
+	tired.slung = 20
+	pair.sim._touches.append([tired, 0])
+	var tired_at := [0.0]
+	pair.game_event.connect(func(e): if e.type == &"sling_hit" and tired_at[0] == 0.0: tired_at[0] = tired.body.linear_velocity.length())
+
 	# Teleporting: into one hole, out of the other, on its layer. Two balls swap places.
 	var warp := _table([_part("hole", "a", Vector2(60, 300), {"exit": "b", "hold": 0.2}), _part("hole", "b", Vector2(240, 200), {"angle": 180, "hold": 0.2, "layer": "upper"}),
 		PinballParts.make_line("floor", "f", "F", [Vector2(160, 100), Vector2(280, 100), Vector2(280, 300), Vector2(160, 300)])])
@@ -413,6 +433,8 @@ func _test_play(check: Callable) -> void:
 	check.call(apart.sim.balls.size() < 2 or absf(apart.sim.balls[0].body.position.x - 150.0) < 1.0, "balls on two layers don't touch")
 	check.call(absf(hardest[0] - PinballSim.BUMPER_KICK * 2.0) < 30.0, "a rule makes a bumper kick harder, up to its limit (%d)" % hardest[0])
 	check.call(by_weight.size() == 2 and absf(by_weight[75] / by_weight[300] - 2.0) < 0.1, "a heavy ball leaves a bumper more slowly than a light one (%s)" % by_weight)
+	check.call(absf(slid[0] - 560.0) < 1.0 and absf(slid[100] - 400.0) < 15.0, "friction makes a sliding ball roll, at 5/7 of its speed (%s)" % slid)
+	check.call(tired_at[0] < PinballSim.SLING_KICK * 0.3, "slingshots kick a ball less that only they have touched for long (%d)" % tired_at[0])
 	check.call(came_out[0].distance_to(Vector2(240, 200)) < 1.0 and came_out[1] == 1 and came_out[2] < -300.0, "a ball that falls in one hole is thrown out of the other, on its layer (%s)" % str(came_out))
 	check.call(swapped[0] >= 2, "two balls in holes that lead to each other don't block them (%d)" % swapped[0])
 	var turns := spun.map(func(t): return t.sim.score)
@@ -693,10 +715,12 @@ func _test_editor(check: Callable) -> void:
 	check.call(hole["name"] == "Kicker", "a name that is taken is refused")
 	check.call("hold.Kicker" in editor._suggestions()["var"], "rules offer the part's settings as variables")
 
-	editor._weight_slider.value = 180
+	editor._sliders["ball_weight"].value = 180
 	check.call(editor._definition()["ball_weight"] == 180 and editor._spins["ball_weight"].value == 180, "the slider changes the ball's weight")
 	editor._spins["ball_weight"].value = 100
-	check.call(editor._definition()["ball_weight"] == 100 and editor._weight_slider.value == 100, "and follows the number beside it")
+	check.call(editor._definition()["ball_weight"] == 100 and editor._sliders["ball_weight"].value == 100, "and follows the number beside it")
+	editor._sliders["friction"].value = 60
+	check.call(editor._definition()["table"]["friction"] == 60, "the friction has a slider too")
 
 	var field := LineEdit.new()
 	field.text = "TEXT"

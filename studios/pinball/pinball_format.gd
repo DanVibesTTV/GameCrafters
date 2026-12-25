@@ -12,10 +12,12 @@ extends RefCounted
 ##    6  the part "text", and values in braces in messages (PinballText)
 ##    7  holes have an "exit", the parts "spinner" and "magnet", and rules change colors
 ##    8  "ball_weight"
+##    9  "table" has "friction"
 ##
 ## Definition:
 ##   seed         random seed, so rules with a chance repeat
 ##   table        { "theme": PinballArt.THEMES, "gravity": percent of a normal table's slope,
+##                  "friction": percent of a real table's friction (0 = perfectly smooth),
 ##                  "shell": { "points": [[x, y], ...], "round": corner radius, "color": "theme" or a part color },
 ##                  "plunger": { "x", "y": where a ball waits, "top": where its lane ends } }. See PinballCabinet.
 ##   balls        balls per game
@@ -33,11 +35,13 @@ extends RefCounted
 ## Pinball counts its format versions apart from the arcade's.
 
 const GENRE := "pinball.table"
-const CURRENT_VERSION := 8
+const CURRENT_VERSION := 9
 const MAX_PARTS := 300
 ## Of a ball, in percent.
 const MIN_WEIGHT := 50
 const MAX_WEIGHT := 300
+## Of a table, in percent of a real one's.
+const MAX_FRICTION := 200
 const MAX_POINTS := 40
 ## Every ramp needs a collision layer of its own.
 const MAX_RAMPS := 12
@@ -49,7 +53,7 @@ const MARGIN := 20
 
 ## Source version -> function, one per step. Add one with every format change.
 static func migrations() -> Dictionary:
-	return {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5, 5: func(document): return document, 6: _v6_to_v7, 7: _v7_to_v8}
+	return {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5, 5: func(document): return document, 6: _v6_to_v7, 7: _v7_to_v8, 8: _v8_to_v9}
 
 
 ## Every table had this shell and plunger before they could be changed.
@@ -117,6 +121,12 @@ static func _v7_to_v8(document: Dictionary) -> Dictionary:
 	return document
 
 
+static func _v8_to_v9(document: Dictionary) -> Dictionary:
+	if typeof(document.get("definition")) == TYPE_DICTIONARY and typeof(document["definition"].get("table")) == TYPE_DICTIONARY:
+		document["definition"]["table"].merge({"friction": 0})
+	return document
+
+
 ## Every condition and action of the rules, also those inside others. Skips broken ones.
 static func rule_blocks(rules: Array) -> Array:
 	var out := []
@@ -154,7 +164,7 @@ static func _standard_machine() -> Dictionary:
 
 
 static func new_document(title: String = "Untitled table") -> Dictionary:
-	var table := {"theme": PinballArt.THEMES.keys()[0], "gravity": 100}
+	var table := {"theme": PinballArt.THEMES.keys()[0], "gravity": 100, "friction": 0}
 	table.merge(_standard_machine())
 	return {
 		"format_version": CURRENT_VERSION,
@@ -218,6 +228,8 @@ static func check_shape(definition) -> PackedStringArray:
 		errors.append("The table's colors are unknown.")
 	if not _in_range(definition["table"].get("gravity"), 50, 200):
 		errors.append("The table's slope must be between 50% and 200%.")
+	if not _in_range(definition["table"].get("friction"), 0, MAX_FRICTION):
+		errors.append("The table's friction must be between 0%% and %d%%." % MAX_FRICTION)
 	errors.append_array(_check_machine(definition["table"]))
 	if not _in_range(definition.get("balls"), 1, 9):
 		errors.append("A game needs 1 to 9 balls.")

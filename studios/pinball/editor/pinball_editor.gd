@@ -47,7 +47,8 @@ var _part_panel: PartPanel
 var _title_edit: LineEdit
 var _theme_pick: OptionButton
 var _spins := {}
-var _weight_slider := HSlider.new()
+## Sliders that share their value with one of [member _spins].
+var _sliders := {}
 var _shell_pick: OptionButton
 var _shell_color_pick: OptionButton
 var _plunger_pick: OptionButton
@@ -139,8 +140,9 @@ func _refresh_all() -> void:
 	_spins["warnings"].set_value_no_signal(def["nudge"]["warnings"])
 	_spins["gravity"].set_value_no_signal(def["table"]["gravity"])
 	_spins["ball_weight"].set_value_no_signal(def["ball_weight"])
-	# It shares the value, but doesn't hear about it without the signal.
-	_weight_slider.queue_redraw()
+	_spins["friction"].set_value_no_signal(def["table"]["friction"])
+	for slider in _sliders.values():
+		slider.queue_redraw()  # it isn't told without the signal
 	_refresh_machine()
 	_music_panel.set_document(store.document)
 	_sound_panel.set_document(store.document)
@@ -780,15 +782,13 @@ func _build_left_panel() -> Control:
 	_plunger_pick = _presets(panel, "Plunger", PinballCabinet.PLUNGERS, _use_plunger, "Where the ball is launched. To put it anywhere else, use the tool \"Shell, plunger\".")
 	_spin(panel, "balls", "Balls per game", 1, 9, 1, "", func(v): _definition()["balls"] = v)
 	_spin(panel, "ball_weight", "Ball weight (%)", PinballFormat.MIN_WEIGHT, PinballFormat.MAX_WEIGHT, 10, "A heavier ball leaves flippers, bumpers and slingshots more slowly and bounces less. A lighter one is quick and lively. How it rolls down is set by the slope.", func(v): _definition()["ball_weight"] = v)
-	_spins["ball_weight"].share(_weight_slider)
-	_weight_slider.scrollable = false
-	_weight_slider.focus_mode = Control.FOCUS_NONE
-	_weight_slider.tooltip_text = _spins["ball_weight"].tooltip_text
-	panel.add_child(_weight_slider)
+	_add_slider(panel, "ball_weight")
 	_spin(panel, "ball_save", "Ball save (s)", 0, 60, 1, "A ball lost this soon after a launch comes back. 0 turns it off.", func(v): _definition()["ball_save"] = v)
 	_spin(panel, "nudge", "Nudge (%)", 0, 200, 10, "How hard the player can push the table with Q, E and Up. 0 turns it off.", func(v): _definition()["nudge"]["strength"] = v)
 	_spin(panel, "warnings", "Tilt warnings", 0, 5, 1, "Warnings per ball for nudging too much. After the last one the table tilts: flippers and scoring are off until the ball is lost.", func(v): _definition()["nudge"]["warnings"] = v)
 	_spin(panel, "gravity", "Slope (%)", 50, 200, 5, "How steep the table is. A steeper table plays faster. The exported game tilts with it, up to 100%.", func(v): _definition()["table"]["gravity"] = v)
+	_spin(panel, "friction", "Table friction (%)", 0, PinballFormat.MAX_FRICTION, 10, "At 100% the ball slides after a hit until it rolls, and loses speed on the way, like on a real table. At 0 the table is perfectly smooth. Set how heavy hits feel with the ball weight.", func(v): _definition()["table"]["friction"] = v)
+	_add_slider(panel, "friction")
 	panel.add_child(HSeparator.new())
 	_music_panel = MusicPanel.new()
 	_music_panel.changed.connect(func():
@@ -935,6 +935,17 @@ func _presets(panel: Control, text: String, presets: Dictionary, apply: Callable
 	pick.item_selected.connect(func(i): apply.call(presets.keys()[i]))
 	_labelled(panel, text, pick)
 	return pick
+
+
+## A slider below a number from [method _spin], for the same value.
+func _add_slider(panel: Control, key: String) -> void:
+	var slider := HSlider.new()
+	_spins[key].share(slider)
+	slider.scrollable = false
+	slider.focus_mode = Control.FOCUS_NONE
+	slider.tooltip_text = _spins[key].tooltip_text
+	panel.add_child(slider)
+	_sliders[key] = slider
 
 
 func _spin(panel: Control, key: String, text: String, lo: float, hi: float, step: float, tip: String, apply: Callable) -> void:
