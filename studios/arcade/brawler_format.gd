@@ -5,7 +5,9 @@ extends RefCounted
 ## arcade game; this holds what only beat 'em ups have.
 ##
 ## The stage is a row of segments, from left to right:
-##   "segments": [{"id", "name", "look" (BrawlerBlocks.LOOKS), "length"}]
+##   "segments": [{"id", "name", "look" (BrawlerBlocks.LOOKS), "length",
+##     "picture"}]. "picture" is optional: a stage from PixelStudio to show
+##     instead of the built-in look (a sprite id).
 ## The player walks along it. At the end of each segment the screen stops until
 ## the segment's waves are beaten. Neighbors with the same look join into one
 ## longer street; into another look the player walks off the screen to the right
@@ -13,6 +15,9 @@ extends RefCounted
 ##   "waves": [BrawlerBlocks.default_wave()]. A wave belongs to a "segment", or
 ##   is "on_cue" and comes with "Send wave".
 ##   "props": [{"type" (BrawlerBlocks.PROPS), "x", "y", "holds" (an item or "")}]
+##   "decor_sprites" (optional): ids of the sprites used as decorations.
+##   "decor" (optional): [{"sprite", "x", "y" (its lower edge), "place"
+##   (DECOR_PLACES), "flip"}]. Pictures only, nobody bumps into them.
 ##   "player": lives, speed, health, combo (a list of BrawlerBlocks.MOVES),
 ##   special (BrawlerBlocks.SPECIALS), grab (whether walking into an enemy grabs
 ##   it; true if missing), x, y and sprite.
@@ -25,6 +30,9 @@ const FLOOR_BOTTOM := 230
 const MAX_SEGMENTS := 24
 const MAX_LENGTH := 3200
 const MAX_PROPS := 200
+const MAX_DECOR := 300
+const MAX_DECOR_SPRITES := 40
+const DECOR_PLACES := {"behind": "behind the fighters", "between": "on the street", "front": "in front of the fighters"}
 
 
 static func default_definition() -> Dictionary:
@@ -62,7 +70,12 @@ static func stage_length(definition: Dictionary) -> int:
 
 ## True if a segment runs on into the next one, because both look the same.
 static func joins_next(segments: Array, index: int) -> bool:
-	return index + 1 < segments.size() and segments[index]["look"] == segments[index + 1]["look"]
+	return index + 1 < segments.size() and look_of(segments[index]) == look_of(segments[index + 1])
+
+
+## What a segment looks like: its own picture, or else the built-in look.
+static func look_of(segment: Dictionary) -> String:
+	return segment["look"] if segment.get("picture", "") == "" else "own:" + segment["picture"]
 
 
 ## Index of the segment at a place of the stage.
@@ -75,13 +88,18 @@ static func segment_at(definition: Dictionary, x: float) -> int:
 	return definition["segments"].size() - 1
 
 
+## Everything that stands on the stage: crates, barrels and decorations.
+static func _things(definition: Dictionary) -> Array:
+	return definition["props"] + definition.get("decor", [])
+
+
 ## Changes a segment's length. What stands behind it moves along, and what
 ## stood in a part that is cut off moves back into the segment.
 static func set_segment_length(definition: Dictionary, index: int, length: int) -> void:
 	length = clampi(length, SCREEN.x, MAX_LENGTH)
 	var start := segment_start(definition, index)
 	var old := int(definition["segments"][index]["length"])
-	for p in definition["props"]:
+	for p in _things(definition):
 		if p["x"] >= start + old:
 			p["x"] = int(p["x"]) + length - old
 		elif p["x"] > start + length - 12:
@@ -94,8 +112,9 @@ static func remove_segment(definition: Dictionary, index: int) -> void:
 	var start := segment_start(definition, index)
 	var gone: Dictionary = definition["segments"][index]
 	var end := start + int(gone["length"])
-	definition["props"].assign(definition["props"].filter(func(p): return p["x"] < start or p["x"] >= end))
-	for p in definition["props"]:
+	for things: Array in [definition["props"], definition.get("decor", [])]:
+		things.assign(things.filter(func(p): return p["x"] < start or p["x"] >= end))
+	for p in _things(definition):
 		if p["x"] >= end:
 			p["x"] = int(p["x"]) - int(gone["length"])
 	definition["waves"].assign(definition["waves"].filter(func(w): return w["on_cue"] or w["segment"] != gone["id"]))
@@ -107,7 +126,7 @@ static func swap_segments(definition: Dictionary, index: int) -> void:
 	var start := segment_start(definition, index)
 	var one := int(definition["segments"][index]["length"])
 	var two := int(definition["segments"][index + 1]["length"])
-	for p in definition["props"]:
+	for p in _things(definition):
 		if p["x"] >= start and p["x"] < start + one:
 			p["x"] = int(p["x"]) + two
 		elif p["x"] >= start + one and p["x"] < start + one + two:
@@ -157,6 +176,14 @@ static func _check_shape(definition: Dictionary) -> PackedStringArray:
 			return typeof(p) == TYPE_DICTIONARY and BrawlerBlocks.PROPS.has(p.get("type")) and _number(p.get("x"), 0, INF) \
 				and _number(p.get("y"), 0, SCREEN.y)):
 		errors.append("The crates and barrels are broken, or there are more than %d." % MAX_PROPS)
+	var kinds = definition.get("decor_sprites", [])
+	if typeof(kinds) != TYPE_ARRAY or kinds.size() > MAX_DECOR_SPRITES or not kinds.all(func(id): return typeof(id) == TYPE_STRING):
+		errors.append("The list of decorations is broken or has more than %d sprites." % MAX_DECOR_SPRITES)
+	var decor = definition.get("decor", [])
+	if typeof(decor) != TYPE_ARRAY or decor.size() > MAX_DECOR or not decor.all(func(d):
+			return typeof(d) == TYPE_DICTIONARY and typeof(d.get("sprite")) == TYPE_STRING and _number(d.get("x"), 0, MAX_SEGMENTS * MAX_LENGTH) \
+				and _number(d.get("y"), 0, SCREEN.y) and typeof(d.get("place")) == TYPE_STRING and DECOR_PLACES.has(d["place"]) and typeof(d.get("flip")) == TYPE_BOOL):
+		errors.append("The decorations are broken, or there are more than %d." % MAX_DECOR)
 	return errors
 
 
@@ -190,6 +217,8 @@ static func check(definition: Dictionary, enemy_types: Dictionary) -> PackedStri
 		segment_names[s["id"]] = s["name"]
 		if not BrawlerBlocks.LOOKS.has(s.get("look")):
 			errors.append("Segment \"%s\" has an unknown look." % s["name"])
+		if typeof(s.get("picture", "")) != TYPE_STRING:
+			errors.append("Segment \"%s\" has a broken picture." % s["name"])
 	var wave_names := {}
 	for w in definition["waves"]:
 		if wave_names.has(w["id"]):

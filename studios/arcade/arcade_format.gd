@@ -216,6 +216,14 @@ static func sprite_uses(definition: Dictionary) -> Array:
 		uses.append({"name": "The background", "sprite": definition["background"]["sprite"]})
 	for t in definition["enemy_types"] + definition["block_types"]:
 		uses.append({"name": "\"%s\"" % t["name"], "sprite": t["sprite"]})
+	for s in definition.get("segments", []):
+		if s.get("picture", "") != "":
+			uses.append({"name": "Segment \"%s\"" % s["name"], "sprite": s["picture"], "stage": true})
+	var decor := {}
+	for id in definition.get("decor_sprites", []) + definition.get("decor", []).map(func(d): return d["sprite"]):
+		decor[id] = true
+	for id in decor:
+		uses.append({"name": "A decoration", "sprite": id})
 	return uses
 
 

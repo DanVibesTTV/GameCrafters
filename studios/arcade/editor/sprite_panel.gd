@@ -1,8 +1,8 @@
 class_name SpritePanel
 extends VBoxContainer
 ## The Arcade editor's "My sprites": gives sprites saved in PixelStudio a role
-## in this game, as an enemy, a block type, the player's
-## ship or a background tile.
+## in this game, as an enemy, a block type, the player's ship, a background
+## tile or, in beat 'em ups, a decoration for the stage.
 ##
 ## An enemy or block made from a sprite behaves like a built-in type and has its
 ## own name, so rules can use it ("Enemy is Slime"). Adding a sprite copies it
@@ -15,8 +15,8 @@ signal tool_picked(id: String)
 ## An own type was taken out. Its id is no longer a tool.
 signal tool_removed(id: String)
 
-const ROLES := ["enemy", "block", "player", "background"]
-const ROLE_LABELS := {"enemy": "Enemy", "block": "Block type", "player": "Player ship", "background": "Background tile"}
+const ROLES := ["enemy", "block", "player", "background", "decor"]
+const ROLE_LABELS := {"enemy": "Enemy", "block": "Block type", "player": "Player ship", "background": "Background tile", "decor": "Decoration"}
 
 var document: Dictionary
 ## Shared with the built-in tools, so one tool is active at a time.
@@ -32,6 +32,8 @@ var _info: Label
 var _active_tool := ""
 ## Sprites in _sprite_pick order.
 var _saved: Array = []
+## Saved stages. They are picked as the look of a segment, not here.
+var _saved_stages: Array = []
 
 
 func _ready() -> void:
@@ -77,7 +79,9 @@ func refresh() -> void:
 	if document.is_empty() or _rows == null:
 		return
 	var picked: String = _saved[_sprite_pick.selected]["sprite_id"] if _sprite_pick.selected >= 0 and not _saved.is_empty() else ""
-	_saved = SpriteLibrary.list_saved()
+	var all := SpriteLibrary.list_saved()
+	_saved = all.filter(func(s): return not SpriteFormat.is_stage(s))
+	_saved_stages = all.filter(SpriteFormat.is_stage)
 	_sprite_pick.clear()
 	for i in _saved.size():
 		_sprite_pick.add_icon_item(SpriteSet.icon(SpriteFormat.images(_saved[i])[0]), _saved[i]["title"])
@@ -90,7 +94,7 @@ func refresh() -> void:
 	else:
 		_info.text = "Blocks are 16 x 16 pixels; other sizes are scaled. The ship keeps its small hit area."
 		if ScrollFrame.is_walking(document["definition"]):
-			_info.text = "In PixelStudio, press New and pick a fighter: it has frame types for walking, hits, throws and more. Draw it facing right, about 24 x 44 pixels. It turns around by itself."
+			_info.text = "In PixelStudio, press New and pick a fighter: it has frame types for walking, hits, throws and more. Draw it facing right, about 24 x 44 pixels. It turns around by itself. Signs, doors and other things for the stage are used as a Decoration."
 		elif ScrollFrame.is_sideways(document["definition"]):
 			_info.text += " Sprites show as drawn: in a side-scroller, draw the ship facing right and enemies facing left."
 		elif ScrollFrame.is_still(document["definition"]):
@@ -98,7 +102,7 @@ func refresh() -> void:
 	# Only the arcade's flying games have blocks and a background tile.
 	var walks := ScrollFrame.is_walking(document["definition"])
 	for i in ROLES.size():
-		_role_pick.set_item_disabled(i, walks and ROLES[i] in ["block", "background"])
+		_role_pick.set_item_disabled(i, ROLES[i] in ["block", "background"] if walks else ROLES[i] == "decor")
 	_role_pick.set_item_text(ROLES.find("player"), "Player" if walks else ROLE_LABELS["player"])
 	if _role_pick.is_item_disabled(maxi(0, _role_pick.selected)):
 		_role_pick.select(0)
@@ -116,6 +120,14 @@ func add_role(sprite: Dictionary, role: String, base: String) -> String:
 		def["player"]["sprite"] = sprite["sprite_id"]
 	elif role == "background":
 		def.get_or_add("background", GameBackground.default_settings())["sprite"] = sprite["sprite_id"]
+	elif role == "decor":
+		var kinds: Array = def.get_or_add("decor_sprites", [])
+		if not sprite["sprite_id"] in kinds:
+			if kinds.size() >= BrawlerFormat.MAX_DECOR_SPRITES:
+				_info.text = "A game can have up to %d decorations to place." % BrawlerFormat.MAX_DECOR_SPRITES
+				return ""
+			kinds.append(sprite["sprite_id"])
+		id = StageCanvas.DECOR + sprite["sprite_id"]
 	else:
 		var types: Array = def["enemy_types" if role == "enemy" else "block_types"]
 		if types.size() >= ArcadeFormat.MAX_OWN_TYPES:
@@ -137,6 +149,33 @@ func add_role(sprite: Dictionary, role: String, base: String) -> String:
 	return id
 
 
+## The stages a segment can show: those saved in PixelStudio, and those that
+## came with the game.
+func stages() -> Array:
+	var out := _saved_stages.duplicate()
+	var own: Dictionary = document.get("assets", {}).get("sprites", {})
+	for id in own:
+		if SpriteFormat.is_stage(own[id]) and not out.any(func(s): return s["sprite_id"] == id):
+			out.append(own[id])
+	return out
+
+
+## Shows [param stage] in a segment of the game, or with {} its built-in look.
+func use_stage(segment: Dictionary, stage: Dictionary) -> void:
+	if stage.is_empty():
+		segment.erase("picture")
+	else:
+		segment["picture"] = stage["sprite_id"]
+		_store(stage)
+	_prune()
+	changed.emit()
+
+
+## Drops sprites that nothing uses any more, for example after a segment is gone.
+func drop_unused() -> void:
+	_prune()
+
+
 ## Takes the ship's sprite off, so it looks like the built-in ship again.
 func clear_player() -> void:
 	document["definition"]["player"]["sprite"] = ""
@@ -151,6 +190,21 @@ func clear_background() -> void:
 		return
 	document["definition"]["background"]["sprite"] = ""
 	_prune()
+	changed.emit()
+	_rebuild_rows()
+
+
+## Takes a decoration out of the game, with every one that was placed.
+func remove_decor(sprite: String) -> void:
+	var def: Dictionary = document["definition"]
+	def["decor_sprites"].erase(sprite)
+	var pieces: Array = def.get("decor", [])
+	pieces.assign(pieces.filter(func(d): return d["sprite"] != sprite))
+	_prune()
+	var tool := StageCanvas.DECOR + sprite
+	if _active_tool == tool:
+		_active_tool = ""
+	tool_removed.emit(tool)
 	changed.emit()
 	_rebuild_rows()
 
@@ -285,6 +339,8 @@ func _rebuild_rows() -> void:
 	for kind in ["enemy_types", "block_types"]:
 		for t in def[kind]:
 			_rows.add_child(_type_row(kind, t, art))
+	for id: String in def.get("decor_sprites", []):
+		_rows.add_child(_decor_row(id, art))
 
 
 func _turns_check(settings: Dictionary, text: String) -> CheckBox:
@@ -310,6 +366,25 @@ func _single_row(text: String, sprite: String, art: GameArt, on_remove: Callable
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(label)
 	row.add_child(_x_button(on_remove, tip))
+	return row
+
+
+func _decor_row(sprite: String, art: GameArt) -> Control:
+	var row := HBoxContainer.new()
+	var pick := Button.new()
+	pick.text = String(document.get("assets", {}).get("sprites", {}).get(sprite, {}).get("title", "Decoration"))
+	pick.clip_text = true
+	pick.icon = SpriteSet.icon(art.sprites.image(sprite)) if art.sprites.has(sprite) else null
+	pick.toggle_mode = true
+	pick.button_group = tool_group
+	pick.button_pressed = _active_tool == StageCanvas.DECOR + sprite
+	pick.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pick.focus_mode = Control.FOCUS_NONE
+	pick.tooltip_text = "Place this decoration on the stage"
+	pick.pressed.connect(func(): _pick_tool(StageCanvas.DECOR + sprite))
+	row.add_child(pick)
+	row.add_child(_x_button(func(): remove_decor(sprite), "Take it out of this game, with every one on the stage"))
 	return row
 
 

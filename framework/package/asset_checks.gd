@@ -42,7 +42,8 @@ static func check_music(document: Dictionary, lib: BlockLibrary) -> PackedString
 
 
 ## Every sprite the game uses must be in its assets, and valid. [param uses]:
-## [{"name", "sprite"}]. [param fix] tells the player what to do about a missing one.
+## [{"name", "sprite"}], with "stage": true where a stage is meant.
+## [param fix] tells the player what to do about a missing one.
 static func check_sprites(document: Dictionary, uses: Array, fix: String) -> PackedStringArray:
 	var errors := PackedStringArray()
 	var sprites = document.get("assets", {}).get("sprites", {})
@@ -54,6 +55,8 @@ static func check_sprites(document: Dictionary, uses: Array, fix: String) -> Pac
 		var prepared := SpriteFormat.prepare(sprite)
 		if prepared.ok():
 			sprites[use["sprite"]] = prepared.document
+			if SpriteFormat.is_stage(prepared.document) != use.get("stage", false):
+				errors.append("%s uses %s. %s" % [use["name"], "a sprite that is not a stage" if use.get("stage", false) else "a stage as its sprite", fix])
 		else:
 			errors.append("%s uses a broken sprite: %s" % [use["name"], prepared.errors[0]])
 	return errors

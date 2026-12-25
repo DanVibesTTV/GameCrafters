@@ -892,6 +892,7 @@ func _group_row(group: Dictionary, color: Color, kind: String, count: int, on_se
 
 func _rebuild_waves() -> void:
 	if _walking():
+		_stage.stages = _sprite_panel.stages()
 		_stage.show_waves(document["definition"], _canvas.art.enemy_types)
 		return
 	if _still():
@@ -995,6 +996,7 @@ func _wave_settings(wave: Dictionary) -> Control:
 func _on_stage_changed() -> void:
 	_stage_canvas.segment = mini(_stage_canvas.segment, document["definition"]["segments"].size() - 1)
 	_stage_canvas.select_prop(-1)
+	_sprite_panel.drop_unused()
 	_rebuild_rules()
 	_on_changed()
 
@@ -1177,6 +1179,8 @@ func _build_ui() -> void:
 		_editor_area.add_child(canvas)
 	_level_canvas.selection_changed.connect(_on_selection)
 	_stage_canvas.prop_selected.connect(_stage.show_prop)
+	_stage_canvas.decor_selected.connect(_stage.show_decor)
+	_stage.decor_moved.connect(_stage_canvas.select_decor)
 	_stage_canvas.segment_picked.connect(_stage.open_segment)
 	_canvas = _level_canvas
 	_canvas_scroll = VScrollBar.new()
@@ -1266,6 +1270,7 @@ func _build_left_panel() -> Control:
 	_sprite_panel.changed.connect(_on_types_changed)
 	_sprite_panel.tool_picked.connect(_on_own_tool)
 	_sprite_panel.tool_removed.connect(func(id):
+		_stage_canvas.select_decor(-1)
 		if _canvas.tool == id:
 			_use_select_tool())
 	panel.add_child(_sprite_panel)
@@ -1283,6 +1288,7 @@ func _build_left_panel() -> Control:
 	_stage.changed.connect(_on_changed)
 	_stage.waves_changed.connect(_on_stage_changed)
 	_stage.segments_changed.connect(_on_stage_changed)
+	_stage.stage_picked.connect(func(segment, stage): _sprite_panel.use_stage(segment, stage))
 	_stage.wave_renamed.connect(_rebuild_rules)
 	_stage.segment_opened.connect(func(i): _stage_canvas.show_segment(i))
 	panel.add_child(_stage)
@@ -1441,6 +1447,8 @@ func _on_own_tool(id: String) -> void:
 		_set_status("\"%s\" is in the game. Add it to a wave under %s." % [_canvas.art.enemy_types[id]["label"], _waves_title.text])
 		return
 	_canvas.tool = id
+	if id.begins_with(StageCanvas.DECOR):
+		_set_status("Click on the stage to place it, and drag to move it. Delete or right click takes it away.")
 
 
 func _build_right_panel() -> Control:

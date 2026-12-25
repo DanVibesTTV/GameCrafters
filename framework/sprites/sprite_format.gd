@@ -15,7 +15,9 @@ extends RefCounted
 ##   2  "states": optional extra frames for moving and turning (STATES).
 ##      Older sprites have none and look as before.
 ##   3  "use": what the sprite is drawn for (USES), and states for the moves of a
-##      fighter. Older sprites are for "ship".
+##      fighter. Older sprites are for "ship". Also the "stage": a picture for the
+##      background of a beat 'em up, much bigger than a sprite, whose states are
+##      its layers.
 ##
 ## Document:
 ##   { "format": "gamecrafters.sprite", "format_version": 3, "type": "sprite",
@@ -27,6 +29,9 @@ extends RefCounted
 ##     "palette": "",                # SpritePalettes id the artist draws with, "" = any color
 ##     "frames": [ base64 text ],    # raw RGBA8 pixels, top row first
 ##     "states": { "left": [ base64 text ] } }   # the same for other states
+##
+## A stage is STAGE_HEIGHT high and has one frame per layer. Its pixels are
+## deflated before they become text, because a layer alone has 300 KB.
 ##
 ## "frames" is the idle state, which every sprite has. A state that a sprite does
 ## not have shows the idle frames.
@@ -41,16 +46,25 @@ const CURRENT_VERSION := 3
 const IDLE := "idle"
 const SHIP := "ship"
 const FIGHTER := "fighter"
-const USES := {SHIP: "Ship, enemy or block", FIGHTER: "Fighter (Beat 'em up)"}
+const STAGE := "stage"
+const USES := {SHIP: "Ship, enemy or block", FIGHTER: "Fighter (Beat 'em up)", STAGE: "Stage (Beat 'em up)"}
 ## The optional states. Those of a ship are directions, as seen from the
 ## picture's front; the others are what a fighter does.
 const STATES := {"forward": "Forward", "back": "Back", "left": "Left", "right": "Right", "turn": "Turning",
 	"walk": "Walk", "jump": "Jump", "punch": "Punch", "kick": "Kick", "jump_kick": "Jump kick", "special": "Special",
-	"hold": "Hold", "throw": "Throw", "hurt": "Hurt", "fall": "Knocked down", "rise": "Get up", "win": "Win"}
+	"hold": "Hold", "throw": "Throw", "hurt": "Hurt", "fall": "Knocked down", "rise": "Get up", "win": "Win",
+	"sky": "Background", "wall": "Wall", "front": "Foreground"}
 const STATES_OF := {
 	SHIP: ["forward", "back", "left", "right", "turn"],
 	FIGHTER: ["walk", "jump", "punch", "kick", "jump_kick", "special", "hold", "throw", "hurt", "fall", "rise", "win"],
+	STAGE: ["sky", "wall", "front"],
 }
+## The layers of a stage from back to front. The idle picture is the street,
+## which every stage has.
+const STAGE_LAYERS := ["sky", "wall", IDLE, "front"]
+const STAGE_HEIGHT := 240
+## A stage repeats sideways, so narrow ones are fine too.
+const STAGE_WIDTHS := [80, 160, 240, 320]
 const EXTENSION := "gwsprite"
 
 const MAX_SIZE := 64
@@ -115,7 +129,32 @@ static func new_image(width: int, height: int) -> Image:
 static func images(sprite: Dictionary, state: String = IDLE) -> Array[Image]:
 	var out: Array[Image] = []
 	for f in sprite["frames"] if state == IDLE else sprite["states"][state]:
-		out.append(Image.create_from_data(int(sprite["width"]), int(sprite["height"]), false, Image.FORMAT_RGBA8, Marshalls.base64_to_raw(f)))
+		out.append(Image.create_from_data(int(sprite["width"]), int(sprite["height"]), false, Image.FORMAT_RGBA8, _pixels(sprite, f)))
+	return out
+
+
+static func is_stage(sprite) -> bool:
+	return typeof(sprite) == TYPE_DICTIONARY and typeof(sprite.get("use")) == TYPE_STRING and sprite["use"] == STAGE
+
+
+## One picture that shows the sprite in a list. Expects a valid sprite.
+static func cover(sprite: Dictionary) -> Image:
+	if not is_stage(sprite):
+		return images(sprite)[0]
+	var layers := {}
+	for s in STAGE_LAYERS:
+		if s == IDLE or sprite["states"].has(s):
+			layers[s] = images(sprite, s)[0]
+	return stack(layers)
+
+
+## The layers of a stage ({state: image}) on top of each other.
+static func stack(layers: Dictionary) -> Image:
+	var size: Vector2i = layers[IDLE].get_size()
+	var out := new_image(size.x, size.y)
+	for s in STAGE_LAYERS:
+		if layers.has(s):
+			out.blend_rect(layers[s], Rect2i(Vector2i.ZERO, size), Vector2i.ZERO)
 	return out
 
 
@@ -123,16 +162,29 @@ static func images(sprite: Dictionary, state: String = IDLE) -> Array[Image]:
 static func set_images(sprite: Dictionary, frames: Array) -> void:
 	sprite["width"] = frames[0].get_width()
 	sprite["height"] = frames[0].get_height()
-	sprite["frames"] = _to_text(frames)
+	sprite["frames"] = _to_text(sprite, frames)
 
 
 ## Stores the frames of an optional state. They have the size of the idle ones.
 static func set_state_images(sprite: Dictionary, state: String, frames: Array) -> void:
-	sprite.get_or_add("states", {})[state] = _to_text(frames)
+	sprite.get_or_add("states", {})[state] = _to_text(sprite, frames)
 
 
-static func _to_text(frames: Array) -> Array:
-	return frames.map(func(img): return Marshalls.raw_to_base64(img.get_data()))
+static func _to_text(sprite: Dictionary, frames: Array) -> Array:
+	return frames.map(func(img): return frame_text(sprite, img))
+
+
+## One frame as it is saved in [param sprite].
+static func frame_text(sprite: Dictionary, img: Image) -> String:
+	var bytes := img.get_data()
+	return Marshalls.raw_to_base64(bytes.compress(FileAccess.COMPRESSION_DEFLATE) if is_stage(sprite) else bytes)
+
+
+## The raw pixels of a frame. Of a broken one, the size is wrong.
+static func _pixels(sprite: Dictionary, text: String) -> PackedByteArray:
+	var bytes := Marshalls.base64_to_raw(text)
+	# Never unpacks more than the picture needs, whatever the file claims.
+	return bytes.decompress(int(sprite["width"]) * int(sprite["height"]) * 4, FileAccess.COMPRESSION_DEFLATE) if is_stage(sprite) else bytes
 
 
 ## The smallest box around everything drawn, over all frames.
@@ -175,35 +227,45 @@ static func validate(sprite: Dictionary) -> PackedStringArray:
 		errors.append("The sprite's version number is broken.")
 	if not _is_whole(sprite.get("fps"), MIN_FPS, MAX_FPS):
 		errors.append("The animation speed must be between %d and %d frames per second." % [MIN_FPS, MAX_FPS])
-	if not _is_whole(sprite.get("width"), 1, MAX_SIZE) or not _is_whole(sprite.get("height"), 1, MAX_SIZE):
+	var stage := is_stage(sprite)
+	if stage and (not _is_whole(sprite.get("width"), 1, STAGE_WIDTHS.back()) or not int(sprite["width"]) in STAGE_WIDTHS or not _is_whole(sprite.get("height"), STAGE_HEIGHT, STAGE_HEIGHT)):
+		errors.append("A stage is %d pixels high and up to %d wide." % [STAGE_HEIGHT, STAGE_WIDTHS.back()])
+		return errors
+	if not stage and (not _is_whole(sprite.get("width"), 1, MAX_SIZE) or not _is_whole(sprite.get("height"), 1, MAX_SIZE)):
 		errors.append("A sprite can be up to %d x %d pixels." % [MAX_SIZE, MAX_SIZE])
 		return errors
 	var frames = sprite.get("frames")
-	if typeof(frames) != TYPE_ARRAY or frames.is_empty() or frames.size() > MAX_FRAMES:
-		errors.append("A sprite needs 1 to %d frames." % MAX_FRAMES)
+	var most := 1 if stage else MAX_FRAMES
+	if typeof(frames) != TYPE_ARRAY or frames.is_empty() or frames.size() > most:
+		errors.append("A layer of a stage has one picture." if stage else "A sprite needs 1 to %d frames." % MAX_FRAMES)
 		return errors
-	var byte_count := int(sprite["width"]) * int(sprite["height"]) * 4
-	var text_length := ceili(byte_count / 3.0) * 4
 	for i in frames.size():
-		if not _is_frame(frames[i], text_length, byte_count):
+		if not _is_frame(sprite, frames[i]):
 			errors.append("Frame %d is broken." % (i + 1))
 	var states = sprite.get("states")
-	if typeof(states) != TYPE_DICTIONARY or not states.keys().all(func(s): return STATES.has(s)):
+	if typeof(states) != TYPE_DICTIONARY or not states.keys().all(func(s): return STATES.has(s) and (not stage or s in STAGE_LAYERS)):
 		errors.append("The sprite's states are broken.")
 		return errors
 	for s in states:
-		if typeof(states[s]) != TYPE_ARRAY or states[s].is_empty() or states[s].size() > MAX_FRAMES \
-				or not states[s].all(func(f): return _is_frame(f, text_length, byte_count)):
+		if typeof(states[s]) != TYPE_ARRAY or states[s].is_empty() or states[s].size() > most \
+				or not states[s].all(func(f): return _is_frame(sprite, f)):
 			errors.append("The frames of \"%s\" are broken." % STATES[s])
 		elif errors.is_empty() and not art_rect(images(sprite, s)).has_area():
 			errors.append("Nothing is drawn for \"%s\" yet. Draw it, or remove this state." % STATES[s])
 	if errors.is_empty() and not art_rect(images(sprite)).has_area():
-		errors.append("Nothing is drawn yet.")
+		errors.append("Nothing is drawn on the street yet. Every stage needs one." if stage else "Nothing is drawn yet.")
 	return errors
 
 
-static func _is_frame(text, text_length: int, byte_count: int) -> bool:
-	return typeof(text) == TYPE_STRING and text.length() == text_length and Marshalls.base64_to_raw(text).size() == byte_count
+static func _is_frame(sprite: Dictionary, text) -> bool:
+	var byte_count := int(sprite["width"]) * int(sprite["height"]) * 4
+	var text_length := ceili(byte_count / 3.0) * 4
+	if typeof(text) != TYPE_STRING or text.is_empty():
+		return false
+	# Deflated noise can be a little longer than the pixels themselves.
+	if text.length() > text_length + 512 if is_stage(sprite) else text.length() != text_length:
+		return false
+	return _pixels(sprite, text).size() == byte_count
 
 
 ## Ids become file names, so only letters, digits, "-" and "_" are allowed.

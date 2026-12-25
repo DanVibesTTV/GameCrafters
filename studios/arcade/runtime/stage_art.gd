@@ -3,6 +3,7 @@ extends RefCounted
 ## The built-in looks of a beat 'em up's stage segments (BrawlerBlocks.LOOKS):
 ## a wall and floor that move with the stage, and a view far behind that moves
 ## slower. Every picture is drawn once, pixel by pixel, and kept.
+## A segment can show a stage from PixelStudio instead ([StagePicture]).
 
 const WIDTH := 320
 const HEIGHT := 240
@@ -10,41 +11,102 @@ const HEIGHT := 240
 const WALL := 138
 const FAR := 0.3
 
+## How fast an own foreground passes. It is closer than the fighters.
+const NEAR := 1.25
+## Width of the strips in which a foreground fades, and how much stays of it.
+const STRIP := 4
+const FADED := 0.3
+
 static var _made := {}
 
 
 ## Draws the stage as it shows in [param area] of the canvas, from stage
-## distance [param camera] on.
-static func draw(canvas: CanvasItem, segments: Array, camera: float, area: Rect2, scale := 1.0) -> void:
+## distance [param camera] on. [param art] has the game's own stages.
+static func draw(canvas: CanvasItem, segments: Array, camera: float, area: Rect2, scale := 1.0, art: GameArt = null) -> void:
+	for p in _parts(segments, camera, area, scale):
+		var s: Dictionary = p["segment"]
+		var own := art.stage(s) if art else null
+		if own == null:
+			_tile(canvas, _picture(s["look"], "far", 0), null, p["area"], camera * FAR + (p["left"] - camera), scale)
+			_tile(canvas, _picture(s["look"], "near", 0), _picture(s["look"], "near", 1), p["area"], p["left"] - p["began"], scale)
+			continue
+		canvas.draw_rect(p["area"], GameBackground.BASE)
+		for layer in own.layers:
+			if layer != "front":
+				_tile(canvas, own.layers[layer], null, p["area"], _offset(p, camera, FAR if layer == "sky" else 1.0), scale)
+
+
+## Draws what own stages have in front of everyone. It fades around
+## [param behind] (areas in stage pixels next to the camera), so nobody
+## disappears behind it.
+static func draw_front(canvas: CanvasItem, segments: Array, camera: float, area: Rect2, scale: float, art: GameArt, behind: Array[Rect2]) -> void:
+	for p in _parts(segments, camera, area, scale):
+		var own := art.stage(p["segment"])
+		if own == null or not own.layers.has("front"):
+			continue
+		var picture: Texture2D = own.layers["front"]
+		var offset := floorf(_offset(p, camera, NEAR))
+		var at: Rect2 = p["area"]
+		var total := at.size.x / scale
+		var from: float = p["left"] - camera
+		# Strips that are as strong as the one before are drawn in one go.
+		var start := 0.0
+		var strength := -1.0
+		var x := 0.0
+		while x < total:
+			var into := fposmod(offset + x, picture.get_width())
+			var wide := minf(STRIP - fposmod(into, STRIP), total - x)
+			var now := own.strength(int(into) / STRIP, from + x + wide / 2.0, behind)
+			if x > 0.0 and (now != strength or into == 0.0):
+				_front_strip(canvas, picture, at, offset, start, x, scale, strength)
+				start = x
+			strength = now
+			x += wide
+		_front_strip(canvas, picture, at, offset, start, total, scale, strength)
+
+
+static func _front_strip(canvas: CanvasItem, picture: Texture2D, area: Rect2, offset: float, from: float, to: float, scale: float, strength: float) -> void:
+	canvas.draw_texture_rect_region(picture, Rect2(area.position + Vector2(from * scale, 0), Vector2(to - from, picture.get_height()) * scale),
+		Rect2(fposmod(offset + from, picture.get_width()), 0, to - from, picture.get_height()), Color(1, 1, 1, strength))
+
+
+## How far into its picture a layer is where a part begins. When the screen
+## stands at the start of a look, every layer begins at the left edge.
+static func _offset(part: Dictionary, camera: float, speed: float) -> float:
+	return (camera - part["began"]) * speed + (part["left"] - camera)
+
+
+## The segments that show: {segment, area (on the canvas), left (stage distance), began}
+static func _parts(segments: Array, camera: float, area: Rect2, scale: float) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
 	var from := 0.0
 	var shown := area.size.x / scale
 	# Where the look of this segment began. The wall runs on through segments that join.
 	var began := 0.0
 	for i in segments.size():
-		var s: Dictionary = segments[i]
-		var length := float(s["length"])
-		# Looks run on past the ends of the stage, so there is no hole.
+		var length := float(segments[i]["length"])
 		var left := maxf(from, camera)
 		var right := minf(from + length, camera + shown)
 		if right > left:
-			var part := Rect2(area.position.x + (left - camera) * scale, area.position.y, (right - left) * scale, HEIGHT * scale)
-			_tile(canvas, _picture(s["look"], "far", 0), null, part, camera * FAR + (left - camera), scale)
-			_tile(canvas, _picture(s["look"], "near", 0), _picture(s["look"], "near", 1), part, left - began, scale)
+			out.append({"segment": segments[i], "left": left, "began": began,
+				"area": Rect2(area.position.x + (left - camera) * scale, area.position.y, (right - left) * scale, HEIGHT * scale)})
 		from += length
 		if not BrawlerFormat.joins_next(segments, i):
 			began = from
+	return out
 
 
 ## Repeats a picture (or two in turn) to the right, beginning [param offset] pixels into it.
 static func _tile(canvas: CanvasItem, one: Texture2D, other: Texture2D, area: Rect2, offset: float, scale: float) -> void:
 	offset = floorf(offset)
+	var width := one.get_width()
 	var x := 0.0
 	var total := area.size.x / scale
 	while x < total:
 		var place := offset + x
-		var into := fposmod(place, WIDTH)
-		var wide := minf(WIDTH - into, total - x)
-		var picture := one if other == null or posmod(floori(place / WIDTH), 2) == 0 else other
+		var into := fposmod(place, width)
+		var wide := minf(width - into, total - x)
+		var picture := one if other == null or posmod(floori(place / width), 2) == 0 else other
 		canvas.draw_texture_rect_region(picture, Rect2(area.position + Vector2(x * scale, 0), Vector2(wide, picture.get_height()) * scale), Rect2(into, 0, wide, picture.get_height()))
 		x += wide
 
