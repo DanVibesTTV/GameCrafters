@@ -310,7 +310,8 @@ func _show_mutes() -> void:
 func _build_ui() -> void:
 	# Or clicks and taps would end here, and never reach _unhandled_input.
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	# With the offsets: anchors alone would keep the size of 0 it has now, in a parent that has one.
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var bg := ColorRect.new()
 	bg.color = Color("05060f")
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
