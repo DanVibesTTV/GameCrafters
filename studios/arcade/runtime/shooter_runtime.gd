@@ -1,6 +1,6 @@
 class_name ShooterRuntime
 extends GameRuntime
-## Arcade space-shooter runtime. Plays a definition without the editor: the
+## Runtime of the arcade games: shooters, Wave Survival and beat 'em ups. Plays a definition without the editor: the
 ## browser editor's playtest, standalone itch.io exports and (later) café
 ## cabinets all host it the same way, through [GameRuntime].
 ##
@@ -33,6 +33,8 @@ var sounds: ShooterSounds
 
 
 func get_genre() -> String:
+	if frame.walking:
+		return ArcadeFormat.GENRE_BRAWLER
 	return ArcadeFormat.GENRE_SURVIVAL if frame.still else ArcadeFormat.GENRE
 
 
@@ -55,7 +57,7 @@ func _on_load(game_definition: Dictionary) -> PackedStringArray:
 	viewport.snap_2d_transforms_to_pixel = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	add_child(viewport)
-	view = ShooterView.new()
+	view = BrawlerView.new() if frame.walking else ShooterView.new()
 	view.art = GameArt.new(game_definition, assets)
 	view.frame = frame
 	viewport.add_child(view)
@@ -106,7 +108,10 @@ func _on_initialize() -> PackedStringArray:
 		music.start_section = String(definition.get("music", {}).get("start_section", music.start_section))
 	if sounds:
 		sounds.reset()
-	sim = ArenaSim.new() if frame.still else ShooterSim.new()
+	if frame.walking:
+		sim = BrawlerSim.new()
+	else:
+		sim = ArenaSim.new() if frame.still else ShooterSim.new()
 	sim.setup(definition, program)
 	sim.interpreter.rule_fired.connect(func(e, i): rule_fired.emit(e, i))
 	sim.interpreter.runtime_error.connect(func(m): rule_error.emit(m))

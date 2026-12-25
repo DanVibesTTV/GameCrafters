@@ -60,6 +60,11 @@ func image(id: String, frame: int = 0) -> Image:
 	return _sprites[id]["images"][frame]
 
 
+## Size of what is drawn on the idle picture, without the empty space around it.
+func art_size(id: String) -> Vector2:
+	return _sprites[id]["art"].size
+
+
 ## Average color, for minimaps.
 func color(id: String) -> Color:
 	return _sprites[id]["color"]

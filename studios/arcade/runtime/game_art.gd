@@ -1,8 +1,12 @@
 class_name GameArt
 extends RefCounted
-## What everything in one shooter looks like: the game's PixelStudio sprites
+## What everything in one arcade game looks like: the game's PixelStudio sprites
 ## where it uses them, and the built-in pixel art everywhere else. The level map
 ## and the running game both draw through this, so they always match.
+
+## How far a beat 'em up's own sprites lean in some poses (to the front, in radians).
+const SPRITE_LEAN := {"hurt": -0.3, "fall": -1.1, "lie": -PI / 2, "rise": -0.6, "wind": -0.15, "lunge_wind": -0.2, "lunge": 0.5,
+	"throw_wind": -0.25, "throw": 0.25, "slam_wind": -0.3, "slam": 0.4, "jump_kick": -0.35}
 
 ## The game's enemy and block types, built-in and its own.
 var enemy_types: Dictionary
@@ -14,6 +18,8 @@ var background: GameBackground
 var sideways := false
 ## In Wave Survival the built-in ship turns to where it aims.
 var turns := false
+## In a beat 'em up everyone is a fighter (FighterArt) that stands on its feet.
+var walks := false
 
 var _player_sprite: String
 ## In Wave Survival the ship's own sprite can turn as well.
@@ -28,6 +34,7 @@ func _init(definition: Dictionary = {}, assets: Dictionary = {}) -> void:
 	background = GameBackground.new(definition, sprites)
 	sideways = ScrollFrame.is_sideways(definition)
 	turns = ScrollFrame.is_still(definition)
+	walks = ScrollFrame.is_walking(definition)
 	_player_sprite = String(definition.get("player", {}).get("sprite", ""))
 	_player_turns = turns and definition.get("player", {}).get("turns", false)
 
@@ -37,8 +44,52 @@ func draw_enemy(canvas: CanvasItem, type: String, center: Vector2, scale: float 
 	var sprite := _sprite_of(enemy_types, type)
 	if sprite != "":
 		sprites.draw(canvas, sprite, center, scale, tint, tick, state, _eighth(heading) if enemy_turns(type) else 0)
+	elif walks:
+		draw_fighter(canvas, type, "idle", 0, center + Vector2(0, FighterArt.HALF * scale), -1.0, tint, scale)
 	else:
 		PixelSprites.draw(canvas, _base(enemy_types, type), center, scale, tint, sideways)
+
+
+## A fighter of a beat 'em up in a pose of [FighterArt], with its feet on
+## [param feet]. [param type] "" is the player. [param facing]: 1.0 or -1.0.
+## Own sprites are drawn facing right. They have no poses, so they lean instead.
+func draw_fighter(canvas: CanvasItem, type: String, pose: String, frame: int, feet: Vector2, facing := 1.0, tint := Color.WHITE, scale := 1.0, hands := "", tick := 0, state := SpriteFormat.IDLE) -> void:
+	var sprite := _fighter_sprite(type)
+	if sprite == "":
+		FighterArt.draw(canvas, "player" if type == "" else _base(enemy_types, type), pose, frame, feet, facing, scale, tint, hands)
+		return
+	var lean: float = SPRITE_LEAN.get(pose, 0.0)
+	var ahead := 0.0
+	if frame == 1 and FighterArt.frames(pose) == 3:  # the moment a move hits
+		lean = 0.2
+		ahead = 5.0
+	canvas.draw_set_transform((feet + Vector2(ahead * facing * scale, 0)).floor(), lean * facing, Vector2(facing * scale, scale))
+	var art_size: Vector2 = sprites.art_size(sprite)
+	# Lying down, it rests on its back instead of its feet.
+	sprites.draw(canvas, sprite, Vector2(-art_size.x / 2.0 if absf(lean) > 1.0 else 0.0, -art_size.y / 2.0), 1.0, tint, tick, state)
+	canvas.draw_set_transform(Vector2.ZERO)
+
+
+## The head of a fighter for the health bars. "" is the player.
+func draw_face(canvas: CanvasItem, type: String, area: Rect2) -> void:
+	canvas.draw_rect(area.grow(1), Color("0c0a18"))
+	canvas.draw_rect(area, Color("3a3560"))
+	canvas.draw_texture_rect(fighter_icon(type), area, false)
+
+
+## A square picture of a fighter, for lists and bars. "" is the player.
+func fighter_icon(type: String) -> Texture2D:
+	var key := "icon:%s" % type
+	if not _tiles.has(key):
+		var sprite := _fighter_sprite(type)
+		_tiles[key] = SpriteSet.icon(sprites.image(sprite)) if sprite != "" else FighterArt.icon("player" if type == "" else _base(enemy_types, type))
+	return _tiles[key]
+
+
+func _fighter_sprite(type: String) -> String:
+	if type == "":
+		return _player_sprite if sprites.has(_player_sprite) else ""
+	return _sprite_of(enemy_types, type)
 
 
 ## [param heading]: where the ship aims, as an angle. Only used if [member turns].
@@ -46,6 +97,8 @@ func draw_enemy(canvas: CanvasItem, type: String, center: Vector2, scale: float 
 func draw_player(canvas: CanvasItem, center: Vector2, scale: float = 1.0, tick: int = 0, heading: float = -PI / 2, state: String = SpriteFormat.IDLE) -> void:
 	if sprites.has(_player_sprite):
 		sprites.draw(canvas, _player_sprite, center, scale, Color.WHITE, tick, state, _eighth(heading) if _player_turns else 0)
+	elif walks:
+		draw_fighter(canvas, "", "idle", 0, center + Vector2(0, FighterArt.HALF * scale), 1.0, Color.WHITE, scale)
 	elif turns:
 		PixelSprites.draw_ship_facing(canvas, center, scale, heading)
 	else:
@@ -78,6 +131,9 @@ static func _eighth(heading: float) -> int:
 
 ## The small ship that counts lives. A sprite is shrunk to fit.
 func draw_life(canvas: CanvasItem, center: Vector2) -> void:
+	if walks:
+		draw_face(canvas, "", Rect2(center - Vector2(4, 4), Vector2(9, 9)))
+		return
 	if not sprites.has(_player_sprite):
 		PixelSprites.draw(canvas, "player", center, 1.0, Color(1, 1, 1, 0.9), sideways)
 		return
@@ -103,7 +159,9 @@ func block_texture(type: String, hits: int = 0, tick: int = 0) -> Texture2D:
 
 func enemy_color(type: String) -> Color:
 	var sprite := _sprite_of(enemy_types, type)
-	return sprites.color(sprite) if sprite != "" else PixelSprites.COLORS.get(_base(enemy_types, type), Color.WHITE)
+	if sprite != "":
+		return sprites.color(sprite)
+	return (BrawlerBlocks.COLORS if walks else PixelSprites.COLORS).get(_base(enemy_types, type), Color.WHITE)
 
 
 func block_color(type: String) -> Color:

@@ -59,7 +59,7 @@ func _ready() -> void:
 
 ## Gives a new design the starter set of sound effects. Loops stay off.
 static func apply_default(doc: Dictionary) -> void:
-	doc["definition"]["sounds"]["moments"] = ShooterBlocks.DEFAULT_SOUNDS.duplicate()
+	doc["definition"]["sounds"]["moments"] = ShooterBlocks.default_sounds(doc["definition"]).duplicate()
 	sync_assets(doc)
 
 
@@ -148,7 +148,7 @@ func refresh() -> void:
 		var looped := all.filter(func(s): return s["loop"])
 		_row(_loops_box, "Background", looped, sounds["background"], func(id): sounds["background"] = id)
 		if moving:
-			_row(_loops_box, "Ship moves", looped, sounds["ship"], func(id): sounds["ship"] = id)
+			_row(_loops_box, "Player walks" if ScrollFrame.is_walking(document["definition"]) else "Ship moves", looped, sounds["ship"], func(id): sounds["ship"] = id)
 		for type in enemy_types if moving else {}:
 			_row(_loops_box, "%s on screen" % enemy_types[type]["label"], looped, sounds["enemies"].get(type, ""), _set_in.bind(sounds["enemies"], type))
 	var hint := Label.new()

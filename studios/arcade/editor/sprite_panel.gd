@@ -89,10 +89,20 @@ func refresh() -> void:
 		_info.text = "No saved sprites yet. Draw one in PixelStudio under Shared Tools and press Save there."
 	else:
 		_info.text = "Blocks are 16 x 16 pixels; other sizes are scaled. The ship keeps its small hit area."
-		if ScrollFrame.is_sideways(document["definition"]):
+		if ScrollFrame.is_walking(document["definition"]):
+			_info.text = "Draw fighters facing right, about 24 x 44 pixels. They stand on the lower edge of what you draw, turn around by themselves and lean into their moves."
+		elif ScrollFrame.is_sideways(document["definition"]):
 			_info.text += " Sprites show as drawn: in a side-scroller, draw the ship facing right and enemies facing left."
 		elif ScrollFrame.is_still(document["definition"]):
 			_info.text += " Sprites show as drawn. With \"Turns\" they face where they aim or go: draw those facing up."
+	# Only the arcade's flying games have blocks and a background tile.
+	var walks := ScrollFrame.is_walking(document["definition"])
+	for i in ROLES.size():
+		_role_pick.set_item_disabled(i, walks and ROLES[i] in ["block", "background"])
+	_role_pick.set_item_text(ROLES.find("player"), "Player" if walks else ROLE_LABELS["player"])
+	if _role_pick.is_item_disabled(maxi(0, _role_pick.selected)):
+		_role_pick.select(0)
+	_fill_bases()
 	_rebuild_rows()
 
 
@@ -114,9 +124,9 @@ func add_role(sprite: Dictionary, role: String, base: String) -> String:
 		id = _free("my-%s-%%d" % role, types, "id", 1)
 		var type := {"id": id, "name": _free_name(sprite["title"], types), "sprite": sprite["sprite_id"], "base": base}
 		if role == "enemy":
-			type.merge(_body(sprite))
+			type.merge(_body(sprite, ScrollFrame.is_walking(def)))
 			# Like the built-in enemies, it scores right away. The rule can be changed.
-			def["rules"].append(ArcadeFormat.points_rule(id, ShooterBlocks.DEFAULT_POINTS[base]))
+			def["rules"].append(ArcadeFormat.points_rule(id, ShooterBlocks.default_points(def)[base]))
 		types.append(type)
 	_store(sprite)
 	_prune()
@@ -184,8 +194,9 @@ func update_from_library() -> PackedStringArray:
 		var latest := SpriteLibrary.find(id) if SpriteFormat.is_valid_id(id) else {}
 		if latest.is_empty() or not SpriteFormat.prepare(old).ok() or int(latest["version"]) <= int(old["version"]):
 			continue
-		var old_body := _body(old)
 		var def: Dictionary = document["definition"]
+		var walks := ScrollFrame.is_walking(def)
+		var old_body := _body(old, walks)
 		for types: Array in [def["enemy_types"], def["block_types"]]:
 			for t in types:
 				if t["sprite"] != id:
@@ -193,7 +204,7 @@ func update_from_library() -> PackedStringArray:
 				if t["name"] == old["title"] and latest["title"] != old["title"]:
 					t["name"] = _free_name(latest["title"], types)
 				if t.has("radius"):
-					var body := _body(latest)
+					var body := _body(latest, walks)
 					if int(t["radius"]) != old_body["radius"]:
 						body["radius"] = t["radius"]  # set by hand: keep it
 					t.merge(body, true)
@@ -210,10 +221,11 @@ func clear_tool() -> void:
 	_active_tool = ""
 
 
-## Hit size and height of an enemy, taken from what is drawn.
-static func _body(sprite: Dictionary) -> Dictionary:
+## Hit size and height of an enemy, taken from what is drawn. A fighter that
+## [param stands] is as wide as its body, however tall it is.
+static func _body(sprite: Dictionary, stands := false) -> Dictionary:
 	var art := SpriteFormat.art_rect(SpriteFormat.images(sprite)).size
-	return {"radius": clampi(roundi((art.x + art.y) / 4.0), 3, ArcadeFormat.MAX_HIT_RADIUS), "width": art.x, "height": art.y}
+	return {"radius": clampi(roundi(art.x / 3.0 if stands else (art.x + art.y) / 4.0), 3, ArcadeFormat.MAX_HIT_RADIUS), "width": art.x, "height": art.y}
 
 
 func _store(sprite: Dictionary) -> void:
@@ -254,7 +266,7 @@ func _rebuild_rows() -> void:
 	var art := GameArt.new(def, document.get("assets", {}))
 	var ship: String = def["player"].get("sprite", "")
 	if ship != "":
-		_rows.add_child(_single_row("Player ship", ship, art, clear_player, "Use the built-in ship again"))
+		_rows.add_child(_single_row("Player" if ScrollFrame.is_walking(def) else "Player ship", ship, art, clear_player, "Use the built-in picture again"))
 		if ScrollFrame.is_still(def):
 			_rows.add_child(_turns_check(def["player"], "Turns to where it aims"))
 	var tile: String = GameBackground.settings_of(def)["sprite"]
@@ -315,14 +327,14 @@ func _type_row(kind: String, type: Dictionary, art: GameArt) -> Control:
 	pick.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pick.focus_mode = Control.FOCUS_NONE
-	pick.tooltip_text = "Its enemies come in waves" if kind == "enemy_types" and ScrollFrame.is_still(document["definition"]) \
+	pick.tooltip_text = "Its enemies come in waves" if kind == "enemy_types" and (ScrollFrame.is_still(document["definition"]) or ScrollFrame.is_walking(document["definition"])) \
 		else "Place this %s on the level map" % ("enemy" if kind == "enemy_types" else "block. Drag to paint")
 	pick.pressed.connect(func(): _pick_tool(type["id"]))
 	row.add_child(pick)
 	row.add_child(_x_button(func(): remove_type(kind, type["id"]), "Take it out of this game. Placed ones turn into the built-in type."))
 	var settings := HBoxContainer.new()
 	box.add_child(settings)
-	var bases: Dictionary = ShooterBlocks.ENEMY_TYPES if kind == "enemy_types" else ShooterBlocks.BLOCK_TYPES
+	var bases: Dictionary = ShooterBlocks.builtin_enemies(document["definition"]) if kind == "enemy_types" else ShooterBlocks.BLOCK_TYPES
 	var base_pick := OptionButton.new()
 	base_pick.tooltip_text = "Acts like this built-in type"
 	base_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -366,7 +378,7 @@ func _x_button(on_press: Callable, tip: String) -> Button:
 
 ## Built-in types the chosen role can behave like (none for the ship).
 func _bases() -> Dictionary:
-	return {"enemy": ShooterBlocks.ENEMY_TYPES, "block": ShooterBlocks.BLOCK_TYPES}.get(ROLES[_role_pick.selected], {})
+	return {"enemy": ShooterBlocks.builtin_enemies(document.get("definition", {})), "block": ShooterBlocks.BLOCK_TYPES}.get(ROLES[_role_pick.selected], {})
 
 
 func _fill_bases() -> void:

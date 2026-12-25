@@ -11,6 +11,7 @@ var player := SoundPlayer.new()
 var _settings: Dictionary = ArcadeFormat.no_sounds()
 ## The background loop now playing (rules can change it).
 var _background := ""
+var _walking := false
 
 
 func _init() -> void:
@@ -20,6 +21,7 @@ func _init() -> void:
 ## Renders the sounds the design uses. Returns readable problems.
 func setup(definition: Dictionary, assets: Dictionary) -> PackedStringArray:
 	_settings = definition["sounds"]
+	_walking = ScrollFrame.is_walking(definition)
 	_background = _settings["background"]
 	var ids := []
 	for use in ArcadeFormat.sound_uses(definition):
@@ -45,7 +47,7 @@ func on_event(event: GameEvent) -> void:
 		else:
 			_background = event.data["sound"]
 		return
-	var moment := moment_of(event)
+	var moment := BrawlerBlocks.moment_of(event) if _walking else moment_of(event)
 	if moment != "" and _settings["moments"].has(moment):
 		player.play(_settings["moments"][moment])
 	if event.type == &"game_over":

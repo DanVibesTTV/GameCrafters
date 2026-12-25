@@ -19,13 +19,16 @@ framework/            shared by every studio, no genre code
   storage/            WebStorage (what the browser build has to know about saving), DesignStore
                       (save, open, drafts, import and export for a game studio; Pinball uses it)
   sprites/            SpriteFormat, SpriteLibrary, SpritePalettes, SpriteSet (draws a game's sprites)
-studios/arcade/       the arcade studio (scrolling shooters and Wave Survival)
+studios/arcade/       the arcade studio (scrolling shooters, Wave Survival, beat 'em ups)
   arcade_format.gd    definition schema, validation, migrations
-  blocks/             shooter block set (events, conditions, actions, enemy catalog)
+  brawler_format.gd   what only beat 'em ups have in their definition
+  blocks/             block sets (events, conditions, actions, enemy catalog): ShooterBlocks, BrawlerBlocks
   runtime/            ShooterSim (logic), ArenaSim (its Wave Survival version), ShooterView (presentation), GameArt (built-in art
-                      or the game's sprites), GameBackground, SpriteMotion, ShooterSounds, ShooterRuntime
+                      or the game's sprites), GameBackground, SpriteMotion, ShooterSounds, ShooterRuntime;
+                      BrawlerSim, BrawlerView, FighterArt, StageArt and ItemArt (beat 'em ups)
   editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SoundPanel, SpritePanel,
                       ArenaWavesPanel and StarterArena (Wave Survival),
+                      StageCanvas, StagePanel, FighterPanel and StarterStage (beat 'em ups),
                       WelcomeDialog, GuidedStart
 studios/pinball/      Pinball Studio
   pinball_format.gd   definition schema and validation, with format versions of its own
@@ -177,6 +180,19 @@ What a definition has instead of placed enemies, sections and a level length:
 
 The migration to v14 changes nothing in older designs.
 
+## Beat 'em ups (format 15)
+
+The third arcade genre: `"genre": "arcade.brawler"` in the manifest and `"scroll": "walk"` in `definition.field`. `ScrollFrame.is_walking(definition)` tells it apart. `ArcadeFormat` still loads, upgrades and checks every game and hands the parts that only beat 'em ups have to `BrawlerFormat`.
+
+- **Definition:** `segments` (id, name, look, length) in a row, `waves` that belong to a segment or are `on_cue`, `props` (crates and barrels, `holds` an item or `""`), and a `player` with health, combo and special. `x` runs along the stage, and `y` is where the feet are on the floor. `BrawlerFormat` also changes, moves and removes segments, so what stands in them moves along.
+- **Simulation:** `BrawlerSim` extends `ShooterSim`, like `ArenaSim`. It keeps score, lives, waves, healing, boss phases and the rule interpreter, and replaces movement, attacks and collisions. `distance` is the left edge of the screen. Height above the floor is a separate `z`. A hit needs the same line (11 pixels of depth) and the move's reach. After a hit everything stands still for a few ticks.
+- **Blocks:** `BrawlerBlocks` has the moves, enemy types, items and looks. Its library takes the shared blocks from the shooter's library and adds its own. Always use `ShooterBlocks.library_for(definition)`. Rules name a segment with the parameter type `segment`.
+- **Pictures:** `FighterArt` draws jointed figures from a look (colors, sizes) and a pose (joint angles), `StageArt` the walls and floors, `ItemArt` items and props. Each picture is drawn once and kept. `GameArt.draw_fighter` draws them or an own sprite, which stands on its lower edge, faces right and leans in place of poses. `BrawlerView` sorts everyone by depth and picks poses from the simulation's state.
+- **Editor:** `StageCanvas` (a `LevelCanvas` with segments) and `StagePanel` (an `ArenaWavesPanel` with segments) take the place of the level map and the wave lists. `FighterPanel` edits the combo.
+- **Testing:** `tools/brawler_pilot.gd` is a simple player for tests, balance checks and pictures.
+
+The migration to v15 changes nothing in older designs.
+
 ## Inertia and backgrounds (format 14)
 
 Both are optional settings of every arcade game. A definition without them plays and looks as before, so they needed no migration.
@@ -235,7 +251,7 @@ The rule showcase (`showcase/`) hosts the same `ShooterRuntime`, but steps it it
 
 ## Not built yet
 
-These come later on the roadmap: pinball and board-game studios, more package assets (a thumbnail), the asset browser, multiple block sets per arcade genre (beat 'em ups), and standalone per-genre export templates. Café integration comes later too.
+These come later on the roadmap: pinball and board-game studios, more package assets (a thumbnail), the asset browser, and standalone per-genre export templates. Café integration comes later too.
 
 ## Pinball (genre `pinball.table`, format 7)
 
