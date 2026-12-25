@@ -14,19 +14,31 @@ const NEON_RUN_ID := "builtin-neon-run"
 const PIXEL_CAFE_ID := "builtin-pixel-cafe"
 const UNDER_CONSTRUCTION_ID := "builtin-under-construction"
 
-const UNDER_CONSTRUCTION_PATH := "res://framework/audio/songs/under_construction.gwsong"
+const MEGACITY_THEME_ID := "builtin-megacity-theme"
+const MEGACITY_THEME_FAST_ID := "builtin-megacity-theme-fast-edit"
+
+## Full tracks by DanVibes, arranged for 8 channels from the original FL Studio
+## projects. They are too long for the lane notation, so they are song files.
+## The builds that offer songs to pick include them (include_filter in
+## export_presets.cfg).
+const TRACK_PATHS := {
+	UNDER_CONSTRUCTION_ID: "res://framework/audio/songs/under_construction.gwsong",
+	MEGACITY_THEME_ID: "res://framework/audio/songs/megacity_theme.gwsong",
+	MEGACITY_THEME_FAST_ID: "res://framework/audio/songs/megacity_theme_fast_edit.gwsong",
+}
 
 ## Drum letters: instrument index and note.
 const DRUMS := {"K": [3, 36], "S": [4, 60], "H": [5, 84]}
 
-static var _under_construction := {}
+static var _tracks := {}
 
 
 static func all() -> Array:
 	var out := [neon_run(), pixel_cafe()]
-	var track := under_construction()
-	if not track.is_empty():
-		out.append(track)
+	for id in TRACK_PATHS:
+		var song := track(id)
+		if not song.is_empty():
+			out.append(song)
 	return out
 
 
@@ -37,15 +49,11 @@ static func by_id(song_id: String) -> Dictionary:
 	return {}
 
 
-## "Under Construction" by DanVibes: a full track of five minutes in twelve
-## sections, arranged for 8 channels from the original FL Studio project. It is
-## too long for the lane notation, so it is a song file. The builds that offer
-## songs to pick include it (include_filter in export_presets.cfg); elsewhere
-## this returns {}.
-static func under_construction() -> Dictionary:
-	if _under_construction.is_empty() and FileAccess.file_exists(UNDER_CONSTRUCTION_PATH):
-		_under_construction = SongLibrary.read_file(UNDER_CONSTRUCTION_PATH, PackedStringArray())
-	return _under_construction.duplicate(true)
+## One of the full tracks in TRACK_PATHS, or {} in a build without its file.
+static func track(song_id: String) -> Dictionary:
+	if not _tracks.has(song_id) and FileAccess.file_exists(TRACK_PATHS[song_id]):
+		_tracks[song_id] = SongLibrary.read_file(TRACK_PATHS[song_id], PackedStringArray())
+	return _tracks.get(song_id, {}).duplicate(true)
 
 
 ## Driving A-minor shooter theme: intro, a looping main part, a boss loop and a

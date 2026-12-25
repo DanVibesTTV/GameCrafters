@@ -32,20 +32,25 @@ func test_builtin_songs_are_valid_and_survive_json() -> void:
 	check.call(neon["channels"] == 4, "four channels")
 
 
-func test_under_construction_is_a_full_track() -> void:
-	var s := BuiltinSongs.under_construction()
-	check.call(s["author"] == "DanVibes" and s["channels"] == 8, "credited, on 8 channels")
-	check.call(BuiltinSongs.by_id(BuiltinSongs.UNDER_CONSTRUCTION_ID) == s, "found by its id")
-	check.call(BuiltinSongs.all().size() == 3, "listed with the pre-made songs")
-	var rows := 0
-	for i in s["sections"].size():
-		var last: bool = i == s["sections"].size() - 1
-		check.call(s["sections"][i]["next"] == ("" if last else s["sections"][i + 1]["name"]), "section %d leads on" % i)
-		for p in s["sections"][i]["order"]:
-			rows += SongFormat.pattern_rows(s, p)
-	check.call(rows * SongFormat.row_frames(s, SongRenderer.SAMPLE_HZ) <= SongRenderer.MAX_SECONDS * SongRenderer.SAMPLE_HZ, "games can play it to the end")
-	s["title"] = "Changed"
-	check.call(BuiltinSongs.under_construction()["title"] == "Under Construction", "a copy, so edits stay out of the original")
+func test_full_tracks_are_ready_to_use() -> void:
+	check.call(BuiltinSongs.all().size() == 5, "listed with the pre-made songs")
+	for id in BuiltinSongs.TRACK_PATHS:
+		var s := BuiltinSongs.track(id)
+		check.call(s.get("song_id", "") == id, "%s loads under its own id" % id)
+		if s.is_empty():
+			continue
+		check.call(s["author"] == "DanVibes" and s["channels"] == 8, "%s: credited, on 8 channels" % id)
+		check.call(BuiltinSongs.by_id(id) == s, "%s: found by its id" % id)
+		var rows := 0
+		for i in s["sections"].size():
+			var last: bool = i == s["sections"].size() - 1
+			check.call(s["sections"][i]["next"] == ("" if last else s["sections"][i + 1]["name"]), "%s: section %d leads on" % [id, i])
+			for p in s["sections"][i]["order"]:
+				rows += SongFormat.pattern_rows(s, p)
+		check.call(rows * SongFormat.row_frames(s, SongRenderer.SAMPLE_HZ) <= SongRenderer.MAX_SECONDS * SongRenderer.SAMPLE_HZ, "%s: games can play it to the end" % id)
+		var title: String = s["title"]
+		s["title"] = "Changed"
+		check.call(BuiltinSongs.track(id)["title"] == title, "%s: a copy, so edits stay out of the original" % id)
 
 
 func test_note_names() -> void:
