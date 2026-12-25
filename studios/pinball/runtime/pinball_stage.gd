@@ -30,6 +30,8 @@ const FRAME := 9.0
 const BACKBOX_OVER := 14.0
 const BACKBOX_FRAME := 8.0
 const BACKBOX_DEPTH := 16.0
+## How high things still are in the flat view, or their tops would flicker through each other.
+const FLAT_HEIGHT := 0.1
 ## The angle between the camera's view and the display. At 90 it would face the camera.
 const DISPLAY_FACING := 66.0
 const BACKGROUND := Color("05060f")
@@ -115,6 +117,9 @@ var _flats: Array[PinballView] = []
 var _solids: Array[Solid] = []
 var _camera := Camera3D.new()
 var _camera_at: Vector3
+## The angle the table leans back by, in radians.
+var _lean := 0.0
+var _backbox := Node3D.new()
 var _balls: Array[MeshInstance3D] = []
 ## Ball -> its height now.
 var _heights := {}
@@ -176,6 +181,17 @@ func display_bottom() -> float:
 	return _display_bottom
 
 
+## Stops the work of the 3D view while the flat one covers it.
+func set_shown(shown: bool) -> void:
+	set_process(shown)
+	visible = shown
+	# Or their layers would go on drawing for a picture nobody sees.
+	for flat in _flats + [_view]:
+		flat.visible = shown
+	for picture in find_children("*", "SubViewport", true, false):
+		(picture as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS if shown else SubViewport.UPDATE_DISABLED
+
+
 func restart(sim: PinballSim) -> void:
 	_sim = sim
 	_heights.clear()
@@ -211,35 +227,69 @@ static func tilt(slope: float) -> float:
 	return MAX_TILT * minf(slope, 100.0) / 100.0
 
 
-## Frames the table and its backbox exactly.
 func _place_camera() -> void:
-	var middle := Vector3(PinballParts.SIZE.x / 2.0, 0, PinballParts.SIZE.y / 2.0)
-	var lean := deg_to_rad(tilt(_definition["table"]["gravity"]))
-	_camera_at = middle + Vector3(0, cos(lean), sin(lean)) * DISTANCE
-	_camera.transform = Transform3D(Basis(Vector3.RIGHT, lean - PI / 2.0), _camera_at)
-	var back := deg_to_rad(DISPLAY_FACING) - lean
-	_panel_at = Vector3(middle.x, _clear_height(), -FRAME)
+	_lean = deg_to_rad(tilt(_definition["table"]["gravity"]))
+	_look_down(_lean)
+	var back := deg_to_rad(DISPLAY_FACING) - _lean
+	_panel_at = Vector3(PinballParts.SIZE.x / 2.0, _clear_height(), -FRAME)
 	_panel_up = Vector3(0, cos(back), -sin(back))
-	var top := _panel_at + _panel_up * _panel_size().y
-	var side := Vector3(_panel_size().x / 2.0, 0, 0)
-	var seen := Rect2(_on_picture(top - side), Vector2.ZERO)
-	for p in [top + side, top + side + Vector3(0, 0, -BACKBOX_DEPTH), top - side + Vector3(0, 0, -BACKBOX_DEPTH)]:
-		seen = seen.expand(_on_picture(p))
-	for x in [-FRAME, PinballParts.SIZE.x + FRAME]:
-		for p in [Vector3(x, SHELL_HEIGHT, -FRAME), Vector3(x, 0, PinballParts.SIZE.y), Vector3(x, SHELL_HEIGHT, PinballParts.SIZE.y)]:
-			seen = seen.expand(_on_picture(p))
-	var per_pixel := seen.size.x / PinballRuntime.SCREEN.x
-	_screen = Vector2i(PinballRuntime.SCREEN.x, ceili(seen.size.y / per_pixel))
-	_display_bottom = (seen.end.y - _on_picture(_panel_at).y) / per_pixel
-	var near := 50.0
-	var height := _screen.y * per_pixel
-	_camera.keep_aspect = Camera3D.KEEP_HEIGHT
-	_camera.set_frustum(height * near, Vector2(seen.get_center().x, seen.position.y + height / 2.0) * near, near, 3000.0)
 	var world := Environment.new()
 	world.background_mode = Environment.BG_COLOR
 	world.background_color = BACKGROUND
 	_camera.environment = world
+	_camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	# Only the table gets lower when the view turns flat, see [method set_depth].
+	_camera.top_level = true
 	add_child(_camera)
+	_backbox.top_level = true
+	add_child(_backbox)
+	set_depth(1.0)
+
+
+## Leans the camera back by an angle, around the middle of the table.
+func _look_down(lean: float) -> void:
+	var middle := Vector3(PinballParts.SIZE.x / 2.0, 0, PinballParts.SIZE.y / 2.0)
+	_camera_at = middle + Vector3(0, cos(lean), sin(lean)) * DISTANCE
+	_camera.transform = Transform3D(Basis(Vector3.RIGHT, lean - PI / 2.0), _camera_at)
+
+
+## Turns the view between tilted (1) and flat (0). The camera moves over the table,
+## everything on it gets lower, and the backbox lies down behind it. At 0 every
+## place is where the flat [PinballView] has it, so one can fade into the other.
+func set_depth(depth: float) -> void:
+	_look_down(_lean * depth)
+	scale.y = lerpf(FLAT_HEIGHT, 1.0, depth)
+	var size := _panel_size()
+	var shrink := lerpf(PinballView.DISPLAY.size.x / (size.x - BACKBOX_FRAME * 2.0), 1.0, depth)
+	var turn := atan2(_panel_up.y, -_panel_up.z) * (depth - 1.0)
+	var lying := Vector3(_panel_at.x, 1.0, BACKBOX_FRAME * PinballView.DISPLAY.size.x / (size.x - BACKBOX_FRAME * 2.0))
+	var at := lying.lerp(_panel_at, depth)
+	var pose := Basis(Vector3.RIGHT, turn).scaled(Vector3.ONE * shrink)
+	_backbox.transform = Transform3D(pose, at - pose * _panel_at)
+	_frame_picture(depth)
+
+
+## Frames the tilted table and its backbox exactly, and the flat one like a [PinballView].
+func _frame_picture(depth: float) -> void:
+	var size := _panel_size()
+	var top := _panel_at + _panel_up * size.y
+	var side := Vector3(size.x / 2.0, 0, 0)
+	var behind := Vector3(0, 0, -BACKBOX_DEPTH)
+	var seen := Rect2(_on_picture(_backbox.transform * (top - side)), Vector2.ZERO)
+	for p in [top + side, top + side + behind, top - side + behind]:
+		seen = seen.expand(_on_picture(_backbox.transform * p))
+	for x in [-FRAME, PinballParts.SIZE.x + FRAME]:
+		for p in [Vector3(x, SHELL_HEIGHT, -FRAME), Vector3(x, 0, PinballParts.SIZE.y), Vector3(x, SHELL_HEIGHT, PinballParts.SIZE.y)]:
+			seen = seen.expand(_on_picture(scale * p))
+	# Seen from right above, the flat view's picture is this.
+	var flat := Rect2(Vector2(-PinballParts.SIZE.x, -PinballParts.SIZE.y) / 2.0 / DISTANCE, Vector2(PinballRuntime.SCREEN) / DISTANCE)
+	seen = Rect2(flat.position.lerp(seen.position, depth), flat.size.lerp(seen.size, depth))
+	var per_pixel := seen.size.x / PinballRuntime.SCREEN.x
+	_screen = Vector2i(PinballRuntime.SCREEN.x, ceili(seen.size.y / per_pixel - 0.01))
+	_display_bottom = lerpf(PinballRuntime.DISPLAY_HEIGHT, (seen.end.y - _on_picture(_backbox.transform * _panel_at).y) / per_pixel, depth)
+	var near := 50.0
+	var height := _screen.y * per_pixel
+	_camera.set_frustum(height * near, Vector2(seen.get_center().x, seen.position.y + height / 2.0) * near, near, 3000.0)
 
 
 ## Where the camera sees a place, on a plane at distance 1.
@@ -323,7 +373,7 @@ func _add_backbox() -> void:
 	var low := _panel_at + _panel_up * (BACKBOX_FRAME - 2.0) + out * 0.3
 	var high := top - _panel_up * (BACKBOX_FRAME - 2.0) + out * 0.3
 	mesh.quad(low - inner, low + inner, high + inner, high - inner, Vector3.UP, _paint(trim))
-	_add_mesh(mesh.build(), "solid")
+	_add_mesh(mesh.build(), "solid").reparent(_backbox, false)
 
 	var picture := SubViewport.new()
 	picture.size = Vector2i(PinballView.DISPLAY.size)
@@ -342,7 +392,7 @@ func _add_backbox() -> void:
 	sheet.transform = Transform3D(Basis(Vector3.RIGHT, out, -_panel_up), (_panel_at + top) / 2.0 + out * 0.6)
 	sheet.material_override = _material("floor")
 	sheet.material_override.set_shader_parameter("picture", picture.get_texture())
-	add_child(sheet)
+	_backbox.add_child(sheet)
 
 
 func _wears_sprite(part: Dictionary) -> bool:

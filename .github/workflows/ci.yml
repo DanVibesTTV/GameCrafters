@@ -99,6 +99,17 @@ jobs:
           name: storm-relay-itch-web
           path: build/storm_relay
 
+      - name: Export Midnight Circuit teaser
+        run: |
+          mkdir -p build/midnight_circuit
+          godot --headless --path . --export-release "Web (Midnight Circuit teaser)" build/midnight_circuit/index.html
+
+      - name: Upload Midnight Circuit teaser
+        uses: actions/upload-artifact@v4
+        with:
+          name: midnight-circuit-itch-web
+          path: build/midnight_circuit
+
   design-doc-is-read-only:
     if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'claude/design-doc')
     runs-on: ubuntu-latest

@@ -20,6 +20,8 @@ var document := {}
 @export_multiline var guide := ""
 ## Teasers advertise the editor. An exported game shows its maker and guide instead.
 @export var teaser := true
+## Shows a teaser's pinball table tilted in 3D. An exported game's file says that itself.
+@export var tilted := false
 
 enum Screen { LOADING, TITLE, PLAYING, PAUSED, RESULTS, ERROR }
 
@@ -29,19 +31,8 @@ const RESULTS_LOCK_MS := 1200
 ## Big enough for a finger, small enough to stay out of the way.
 const MUTE_BUTTON := 44.0
 const PINBALL_FONT := preload("res://app/intro/VT323-Regular.ttf")
-## Every pixel keeps its size to within the screen's own, with a soft seam in
-## between, so a table can be scaled by any amount without uneven pixels.
-const SHARP_PIXELS := """
-shader_type canvas_item;
-uniform sampler2D screen : source_color, filter_linear;
-void fragment() {
-	vec2 size = vec2(textureSize(screen, 0));
-	vec2 at = UV * size;
-	vec2 seam = floor(at + 0.5);
-	at = seam + clamp((at - seam) / fwidth(at), -0.5, 0.5);
-	COLOR = vec4(texture(screen, at / size).rgb, 1.0);
-}
-"""
+## Seconds the table takes to turn from 3D to flat, or back.
+const TURN_TIME := 0.9
 
 var runtime: GameRuntime
 var screen := Screen.LOADING
@@ -58,6 +49,9 @@ var _side: Label
 var _guide: Label
 ## Bus -> its button.
 var _mutes := {}
+## Switches between 3D and flat. Only for a table that is shown in 3D.
+var _depth_button: DepthButton
+var _turning: Tween
 var _pinball := false
 var _touch := PinballTouch.new()
 var _results_at := 0
@@ -90,8 +84,8 @@ func _load() -> void:
 	if not teaser:
 		_show_maker(result.document["manifest"])
 	runtime = PinballRuntime.new() if _pinball else ShooterRuntime.new()
-	if _pinball and not teaser:
-		(runtime as PinballRuntime).tilted_view = GamePackage.is_tilted(result.document["manifest"])
+	if _pinball:
+		(runtime as PinballRuntime).tilted_view = tilted if teaser else GamePackage.is_tilted(result.document["manifest"])
 	add_child(runtime)
 	runtime.assets = result.document.get("assets", {})
 	errors = runtime.load_game(result.document["definition"], GameSession.new(_game_id, false))
@@ -103,6 +97,8 @@ func _load() -> void:
 	_view.texture = runtime.get_screen_texture()
 	if _pinball:
 		_dress_for_pinball()
+	if _pinball and (runtime as PinballRuntime).tilted_view:
+		_add_depth_button()
 	_layout()
 	best = _load_best()
 	_load_mutes()
@@ -131,7 +127,7 @@ func _show_title() -> void:
 	if _pinball:
 		_overlay.color.a = 0.66
 		_show(Screen.TITLE, _title.to_upper(), ("%s\n\nPRESS SPACE OR TAP TO START" % tagline).strip_edges())
-		_hint.text = "Launch: hold and release Space\nFlippers: left and right arrows, or A and D\nNudge: Q, W and E   Pause: P or Esc\nTouch: hold to launch, tap to flip, swipe to nudge"
+		_hint.text = "Launch: hold and release Space\nFlippers: left and right arrows, or A and D\nNudge: Q, W and E   Pause: P or Esc%s\nTouch: hold to launch, tap to flip, swipe to nudge" % ("   View: V" if _depth_button else "")
 		return
 	_overlay.color.a = 0.9
 	_show(Screen.TITLE, _title.to_upper(), ("%s\n\nPRESS SPACE OR ENTER TO START" % tagline).strip_edges())
@@ -209,7 +205,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenDrag:
 		_touch.drag(event.index, make_input_local(event).position, table)
 	elif event is InputEventScreenTouch:
-		if event.pressed and _mutes.values().any(func(b): return b.visible and b.get_global_rect().has_point(event.position)):
+		if event.pressed and _buttons().any(func(b): return b.visible and b.get_global_rect().has_point(event.position)):
 			return
 		var at: Vector2 = make_input_local(event).position
 		if event.pressed and not Rect2(Vector2.ZERO, size).has_point(at):
@@ -226,6 +222,10 @@ func _pinball_controls() -> Dictionary:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _depth_button and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_V:
+		_depth_button.button_pressed = not _depth_button.button_pressed
+		accept_event()
+		return
 	# A tap comes twice, first as a click. Taking the click would leave the tap
 	# itself to the table: it would launch the ball, or pause again.
 	if event is InputEventMouseButton and event.device == InputEvent.DEVICE_ID_EMULATION:
@@ -295,16 +295,51 @@ func _save_mutes() -> void:
 ## In the top right corner. When the game fills the window they would cover it,
 ## so they only show on the title, pause and results screens.
 func _show_mutes() -> void:
-	var beside := size.x - _view.position.x - _view.size.x >= MUTE_BUTTON * 2.0
+	var buttons := _buttons()
+	var beside := size.x - _view.position.x - _view.size.x >= MUTE_BUTTON * buttons.size()
 	var above := _view.position.y >= MUTE_BUTTON
 	var at := Vector2(size.x, 0)
 	if not beside and not above and _pinball:
 		at.y = _view.position.y + (runtime as PinballRuntime).display_bottom() * _view.size.y / (runtime as PinballRuntime).screen.y
-	for button: MuteButton in _mutes.values():
+	for button: PixelButton in buttons:
 		at.x -= MUTE_BUTTON
 		button.position = at
 		button.size = Vector2.ONE * MUTE_BUTTON
 		button.visible = beside or above or screen != Screen.PLAYING
+
+
+func _buttons() -> Array:
+	return _mutes.values() + ([_depth_button] if _depth_button else [])
+
+
+# --- 3D or flat -------------------------------------------------------------------
+
+func _add_depth_button() -> void:
+	_depth_button = DepthButton.new()
+	add_child(_depth_button)
+	var cfg := ConfigFile.new()
+	if not _is_trial() and cfg.load(BEST_FILE) == OK and bool(cfg.get_value("flat", _game_id, false)):
+		_depth_button.set_flat_view(true)
+		(runtime as PinballRuntime).set_depth(0.0)
+	_depth_button.toggled.connect(_turn)
+
+
+## Turns the table smoothly, from wherever it is now, also in the middle of a game.
+func _turn(to_flat: bool) -> void:
+	var table := runtime as PinballRuntime
+	var target := 0.0 if to_flat else 1.0
+	if _turning:
+		_turning.kill()
+	_turning = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_turning.tween_method(func(depth: float):
+		table.set_depth(depth)
+		_layout(), table.depth, target, TURN_TIME * absf(target - table.depth))
+	if _is_trial():
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(BEST_FILE)
+	cfg.set_value("flat", _game_id, to_flat)
+	cfg.save(BEST_FILE)
 
 
 # --- Layout ----------------------------------------------------------------------
@@ -371,11 +406,7 @@ func _label(font_size: int, color: Color) -> Label:
 ## the guide on the left.
 func _dress_for_pinball() -> void:
 	(runtime as PinballRuntime).controls_provider = _pinball_controls
-	var sharp := ShaderMaterial.new()
-	sharp.shader = Shader.new()
-	sharp.shader.code = SHARP_PIXELS
-	sharp.set_shader_parameter("screen", _view.texture)
-	_view.material = sharp
+	_view.material = PinballRuntime.sharp_pixels(_view.texture)
 	_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_guide = _label(18, Color("bce8ff"))
 	_guide.text = guide
@@ -400,7 +431,9 @@ func _layout_pinball() -> void:
 	if size.y - _view.size.y >= MUTE_BUTTON:
 		_view.position.y = maxf(_view.position.y, MUTE_BUTTON)
 	_show_mutes()
-	var room := _view.position.x
+	# Beside the 3D view, which is wider, also while the flat one shows. So the text stays where it is.
+	var widest := Vector2(table.widest_screen())
+	var room := floorf((size.x - widest.x * minf(size.x / widest.x, size.y / widest.y)) / 2.0)
 	var font_size := clampi(int(minf(room / 11.5, size.y / 30.0)), 16, 40)
 	for label: Label in [_guide, _side]:
 		label.visible = room >= 180.0
@@ -411,7 +444,7 @@ func _layout_pinball() -> void:
 		font_size -= 1
 		_guide.add_theme_font_size_override("font_size", font_size)
 	_guide.position = Vector2(20, 0)
-	_side.position = Vector2(room + _view.size.x + 24.0, 0)
+	_side.position = Vector2(size.x - room + 24.0, 0)
 	_big.add_theme_font_size_override("font_size", int(zoom * 56))
 	_small.add_theme_font_size_override("font_size", int(zoom * 20))
 	_hint.add_theme_font_size_override("font_size", int(zoom * 15))
