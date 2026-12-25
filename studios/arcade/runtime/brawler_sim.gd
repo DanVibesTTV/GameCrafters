@@ -11,6 +11,9 @@ extends ShooterSim
 ## Positions are where the feet are: x along the stage, y into the depth of the
 ## floor. How high something is in the air is kept apart ("z", up is positive).
 ## [member distance] is the left edge of the screen.
+##
+## Where the look of the stage changes, the screen stays until the player walks
+## off to the right, and shows the next part when they come in from the left.
 
 const SCREEN := Vector2(BrawlerFormat.SCREEN)
 ## Two bodies are on the same line if their depth differs by no more than this.
@@ -40,6 +43,11 @@ const STRIKE_TICKS := {"punch": 16, "lunge": 24, "throw": 18, "slam": 30}
 ## From how far an enemy starts each kind of attack (a punch: its own reach).
 const ATTACK_RANGE := {"lunge": 95.0, "throw": 230.0, "slam": 40.0}
 const SLAM_RADIUS := 48.0
+## How far outside the screen the player is when the next part of the stage comes.
+const OUTSIDE := 24.0
+## How far the player walks in by itself.
+const WALK_IN := 56.0
+const DARK_TICKS := 14
 ## How much light damage makes a tough enemy stagger after all.
 const TOUGHNESS := 24
 
@@ -70,9 +78,20 @@ var props: Array[Dictionary] = []
 var segment := 0
 ## True while the screen is held for a fight.
 var fighting := false
+## True once a segment is cleared that the player has to walk out of.
+var leaving := false
+## The way from one part of the stage to the next: "" (not on it), "out" (walks
+## off the screen), "dark" or "in" (walks in from the left).
+var passage := ""
+var passage_tick := 0
 
 var _segments: Array = []
 var _ends: Array[float] = []
+## The part of the stage without a change of look that the player is in.
+var _part_start := 0.0
+var _part_end := 0.0
+## Crates and barrels of later parts.
+var _props_ahead: Array[Dictionary] = []
 var _segment_begun := false
 var _all_cleared := false
 ## Waves of the current segment still to come.
@@ -104,9 +123,10 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 	combo = p["combo"]
 	special = p["special"]
 	for item in p_definition["props"]:
-		props.append({"id": "prop-%d" % props.size(), "type": item["type"], "pos": Vector2(item["x"], item["y"]), "hp": int(BrawlerBlocks.PROPS[item["type"]]["hp"]), "holds": item["holds"], "hit": 0})
+		_props_ahead.append({"id": "prop-%d" % _props_ahead.size(), "type": item["type"], "pos": Vector2(item["x"], item["y"]), "hp": int(BrawlerBlocks.PROPS[item["type"]]["hp"]), "holds": item["holds"], "hit": 0})
 	super.setup(p_definition, program)
 	level_length = _ends.back()
+	_open_part()
 
 
 func step(controls: Dictionary) -> void:
@@ -164,6 +184,74 @@ func _move_camera() -> void:
 	distance = move_toward(distance, wish, 3.0)
 
 
+## The first and last place of the stage that can be seen now.
+func part_range() -> Vector2:
+	return Vector2(_part_start, _part_end)
+
+
+## Finds the ends of the part that begins with the current segment, and puts its
+## crates and barrels up.
+func _open_part() -> void:
+	var last := segment
+	while BrawlerFormat.joins_next(_segments, last):
+		last += 1
+	_part_start = _ends[segment - 1] if segment > 0 else 0.0
+	_part_end = _ends[last]
+	props.clear()
+	var later: Array[Dictionary] = []
+	for p in _props_ahead:
+		# One at the very end of the stage belongs to the last part.
+		if p["pos"].x < _part_end or last == _segments.size() - 1:
+			props.append(p)
+		else:
+			later.append(p)
+	_props_ahead = later
+
+
+## True when nothing keeps the player from walking out to the next part.
+func way_is_open() -> bool:
+	return leaving and enemies.is_empty() and _to_come.is_empty()
+
+
+## One tick of the way to the next part of the stage, which the player walks by itself.
+func _walk_on() -> void:
+	passage_tick += 1
+	var pace := maxf(player_speed, 85.0) * DT
+	player_facing = 1.0
+	player_moving = true
+	match passage:
+		"out":
+			player_pos.x += pace
+			if player_pos.x >= distance + SCREEN.x + OUTSIDE:
+				_set_passage("dark")
+		"dark":
+			if passage_tick >= DARK_TICKS:
+				_enter_next_part()
+		"in":
+			player_pos.x += pace
+			if player_pos.x >= distance + WALK_IN:
+				_set_passage("")
+
+
+func _set_passage(step: String) -> void:
+	passage = step
+	passage_tick = 0
+
+
+func _enter_next_part() -> void:
+	leaving = false
+	segment += 1
+	_segment_begun = false
+	_open_part()
+	distance = _part_start
+	player_pos.x = distance - OUTSIDE
+	enemy_bullets.clear()
+	player_bullets.clear()
+	pickups.clear()
+	_set_passage("in")
+	_event(&"part_entered", {"segment": _segments[segment]["id"]})
+
+
 func _run_stage() -> void:
 	if _all_cleared:
 		# A rule may have sent more enemies. The game ends after them.
@@ -179,7 +267,7 @@ func _run_stage() -> void:
 			if not w["on_cue"] and w["segment"] == _segments[segment]["id"]:
 				_order.append(w["id"])
 		_dispatch(BrawlerBlocks.EVENT_SEGMENT_STARTED, {"segment": _segments[segment]["id"]})
-	if is_over() or distance < _lock() - 0.5:
+	if is_over() or leaving or passage != "" or distance < _lock() - 0.5:
 		return
 	fighting = true
 	if _wave_tick >= 0:
@@ -200,7 +288,9 @@ func _run_stage() -> void:
 func _clear_segment() -> void:
 	var id: String = _segments[segment]["id"]
 	fighting = false
-	if segment + 1 < _segments.size():
+	if segment + 1 < _segments.size() and not BrawlerFormat.joins_next(_segments, segment):
+		leaving = true
+	elif segment + 1 < _segments.size():
 		segment += 1
 		_segment_begun = false
 	else:
@@ -263,6 +353,11 @@ func _move_player(controls: Dictionary) -> void:
 		player_invulnerable -= 1
 	if power > 0:
 		power -= 1
+	if passage == "" and way_is_open() and player_state == "free" and dir.x > 0.1 and player_pos.x >= distance + SCREEN.x - 17.0:
+		_set_passage("out")
+	if passage != "" and player_state == "free":
+		_walk_on()
+		return
 	var motion := Vector2.ZERO
 	match player_state:
 		"free":
@@ -315,9 +410,10 @@ func _fly() -> bool:
 	return true
 
 
-## Keeps the player on the floor and on the screen.
+## Keeps the player on the floor and, except on the way to the next part, on the screen.
 func _on_floor(pos: Vector2) -> Vector2:
-	return pos.clamp(Vector2(distance + 16, BrawlerFormat.FLOOR_TOP), Vector2(distance + SCREEN.x - 16, BrawlerFormat.FLOOR_BOTTOM))
+	var margin := 16.0 if passage == "" else -OUTSIDE
+	return pos.clamp(Vector2(distance + margin, BrawlerFormat.FLOOR_TOP), Vector2(distance + SCREEN.x - margin, BrawlerFormat.FLOOR_BOTTOM))
 
 
 func _walk(dir: Vector2) -> Vector2:
@@ -381,7 +477,7 @@ func _attack(dir: Vector2) -> float:
 
 ## True while nothing can hurt the player: the start of a spin attack, for example.
 func _is_safe() -> bool:
-	return player_invulnerable > 0 or player_state in ["fall", "lie", "rise"] \
+	return player_invulnerable > 0 or passage != "" or player_state in ["fall", "lie", "rise"] \
 		or (player_state == "attack" and player_move in BrawlerBlocks.SPECIALS and player_tick < 22)
 
 

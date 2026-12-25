@@ -53,7 +53,7 @@ func _decide(sim: BrawlerSim) -> Dictionary:
 					return {"y": 1.0 if e["pos"].y < me.y and me.y < 218 or me.y < 156 else -1.0}
 		if close >= 3 and sim.player_health > 25:
 			return {"special": true}
-	var goal := Vector2(sim.distance + 300, me.y)
+	var goal := Vector2(sim.distance + 330, me.y)
 	var want_item := sim.player_health < sim.player_max_health * 0.6
 	for item in sim.pickups:
 		if (near.is_empty() or want_item or far > 120) and (not item["kind"] in ["snack", "meal"] or sim.player_health < sim.player_max_health * 0.85):

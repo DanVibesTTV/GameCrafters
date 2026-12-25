@@ -48,7 +48,7 @@ This repository starts with the first roadmap step, **GameCrafters: Arcade**. It
   - **Endless** repeats the waves with more enemies each time.
   - Power-ups, blocks, hitpoints, healing, bosses, own sprites, music and sounds work as in the scrolling shooter. Rules get "Wave begins", "Wave number at least" and "Spawn enemies".
 - **Beat 'em ups** (format 15): the third genre, picked under **New**. The player walks along a stage from left to right and fights with punches, kicks, jump kicks and a special attack.
-  - **The stage** is a row of segments. Each has a look (night street, back alley, harbor, rooftop, arcade hall), a length and its own waves. The screen stops at a segment's end until its waves are beaten. Drag the yellow line at a segment's end to change its length.
+  - **The stage** is a row of segments. Each has a look (night street, back alley, harbor, rooftop, arcade hall), a length and its own waves. The screen stops at a segment's end until its waves are beaten. Then the player walks off to the right and comes into the next segment from the left. Segments with the same look in a row join into one longer street that scrolls on. Drag the yellow line at a segment's end to change its length.
   - **The combo** is up to six moves long and set under "Game": jab, hook, knee, kick, leg sweep, uppercut and spin kick. A move that hits leads into the next one. Some moves knock enemies down, and an uppercut throws them into others. The special attack is a spin or a shockwave.
   - **Enemies**: thug, slasher, bottle thrower, brute and boss. Waves say who comes, from which side, and how they fight. At most two attack at the same time.
   - **Crates and barrels** can hold a snack, a full meal, an extra life, double damage or a pipe.

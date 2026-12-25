@@ -18,7 +18,10 @@ static var _made := {}
 static func draw(canvas: CanvasItem, segments: Array, camera: float, area: Rect2, scale := 1.0) -> void:
 	var from := 0.0
 	var shown := area.size.x / scale
-	for s in segments:
+	# Where the look of this segment began. The wall runs on through segments that join.
+	var began := 0.0
+	for i in segments.size():
+		var s: Dictionary = segments[i]
 		var length := float(s["length"])
 		# Looks run on past the ends of the stage, so there is no hole.
 		var left := maxf(from, camera)
@@ -26,8 +29,10 @@ static func draw(canvas: CanvasItem, segments: Array, camera: float, area: Rect2
 		if right > left:
 			var part := Rect2(area.position.x + (left - camera) * scale, area.position.y, (right - left) * scale, HEIGHT * scale)
 			_tile(canvas, _picture(s["look"], "far", 0), null, part, camera * FAR + (left - camera), scale)
-			_tile(canvas, _picture(s["look"], "near", 0), _picture(s["look"], "near", 1), part, left - from, scale)
+			_tile(canvas, _picture(s["look"], "near", 0), _picture(s["look"], "near", 1), part, left - began, scale)
 		from += length
+		if not BrawlerFormat.joins_next(segments, i):
+			began = from
 
 
 ## Repeats a picture (or two in turn) to the right, beginning [param offset] pixels into it.

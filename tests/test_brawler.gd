@@ -10,7 +10,7 @@ func run(check: Callable, root: Node, name_test: Callable) -> void:
 	for t in ["test_new_stage_is_valid", "test_old_games_upgrade_unchanged", "test_broken_stages_are_refused", "test_rules_name_segments",
 			"test_blocks_fit_the_genre", "test_combo_chains_only_on_hits", "test_uppercut_throws_enemies_into_others", "test_tough_enemies_do_not_stagger",
 			"test_only_the_same_line_is_hit", "test_jump_kick_and_jumping_over_bottles", "test_special_attacks", "test_props_and_items",
-			"test_getting_hit_and_losing_lives", "test_enemy_attacks", "test_waves_and_segments", "test_on_cue_waves_and_spawns",
+			"test_getting_hit_and_losing_lives", "test_enemy_attacks", "test_waves_and_segments", "test_walking_to_the_next_part", "test_on_cue_waves_and_spawns",
 			"test_boss_phases", "test_streaks", "test_same_controls_same_game", "test_starter_stage_can_be_won", "test_editing_segments",
 			"test_every_picture_can_be_drawn", "test_own_sprites_as_fighters"]:
 		name_test.call(t)
@@ -343,9 +343,9 @@ func test_waves_and_segments() -> void:
 	_check.call(sim.enemies.size() == 1 and sim.score == 2, "then the next wave comes")
 	_beat_all(sim)
 	_wait(sim, 5)
-	_check.call(sim.segment == 1 and sim.score == 102 and not sim.fighting, "after the last one the way is free")
+	_check.call(sim.segment == 0 and sim.way_is_open() and sim.score == 102 and not sim.fighting, "after the last one the way is free")
 	sim.player_invulnerable = 1 << 30
-	_wait(sim, 500, {"x": 1.0})
+	_wait(sim, 700, {"x": 1.0})
 	_check.call(is_equal_approx(sim.distance, 640.0) and sim.enemies.size() == 1, "the second segment has its own fight")
 	_beat_all(sim)
 	_wait(sim, 5)
@@ -401,6 +401,52 @@ func test_streaks() -> void:
 	_check.call(sim.streak == 3, "hits are counted")
 	_wait(sim, 150)
 	_check.call(sim.score == 9, "a longer one scores when it ends")
+
+
+## A stage without waves: two streets that join, then an alley.
+func _three_segments() -> Dictionary:
+	var def := _definition({"segments": [BrawlerBlocks.default_segment("a", "A"), BrawlerBlocks.default_segment("b", "B"), BrawlerBlocks.default_segment("c", "C", "alley")]})
+	for s in def["segments"]:
+		s["length"] = 400
+	def["props"] = [{"type": "crate", "x": 700, "y": 160, "holds": ""}, {"type": "crate", "x": 804, "y": 190, "holds": ""}, {"type": "crate", "x": 1200, "y": 200, "holds": ""}]
+	return def
+
+
+func test_walking_to_the_next_part() -> void:
+	var sim := _sim(_three_segments())
+	_check.call(sim.part_range() == Vector2(0, 800) and sim.props.size() == 1, "segments with the same look are one part, with its own crates")
+	var steps := []
+	var last := 0.0
+	var jumped := false
+	for i in 700:
+		sim.step({"x": 1.0})
+		jumped = jumped or (sim.segment < 2 and sim.distance - last > 3.01)
+		last = sim.distance
+		if sim.passage != "" and not steps.has(sim.passage):
+			steps.append(sim.passage)
+			if sim.passage == "out":
+				_check.call(sim.segment == 1 and is_equal_approx(sim.distance, 480.0), "the screen stays at the end of a part while the player walks out")
+			elif sim.passage == "in":
+				_check.call(sim.segment == 2 and is_equal_approx(sim.distance, 800.0) and sim.player_pos.x < 800.0, "the next part begins with the player outside, on the left")
+				_check.call(sim.props.size() == 2 and sim.part_range() == Vector2(800, 1200), "the crates of the next part are there")
+				break
+	_check.call(steps == ["out", "dark", "in"] and not jumped, "out, dark, in, and no jump before (%s)" % [steps])
+	_check.call(not sim._hurt_player(10, 1.0, false), "nothing hurts the player on the way")
+	_wait(sim, 80, {"x": -1.0})
+	_check.call(sim.passage == "" and sim.player_pos.x >= 816.0 and sim.player_pos.x < 850.0, "then the player has the controls again")
+
+	sim = _sim(_three_segments())
+	while not sim.leaving:
+		sim.step({"x": 1.0})
+	_wait(sim, 300)
+	_check.call(sim.passage == "" and sim.segment == 1, "the player decides when to go")
+	sim._to_come.append({"tick": 0, "type": "thug", "wave": "", "side": "right"})
+	sim.player_invulnerable = 1 << 30
+	_wait(sim, 200, {"x": 1.0})
+	_check.call(sim.segment == 1 and not sim.way_is_open() and sim.player_pos.x <= 784.0, "enemies sent by a rule have to be beaten first")
+	_beat_all(sim)
+	_wait(sim, 200, {"x": 1.0})
+	_check.call(sim.segment == 2, "after them the way is open")
 
 
 func test_same_controls_same_game() -> void:

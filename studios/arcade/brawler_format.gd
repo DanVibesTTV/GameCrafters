@@ -7,7 +7,9 @@ extends RefCounted
 ## The stage is a row of segments, from left to right:
 ##   "segments": [{"id", "name", "look" (BrawlerBlocks.LOOKS), "length"}]
 ## The player walks along it. At the end of each segment the screen stops until
-## the segment's waves are beaten:
+## the segment's waves are beaten. Neighbors with the same look join into one
+## longer street; into another look the player walks off the screen to the right
+## and comes in again from the left.
 ##   "waves": [BrawlerBlocks.default_wave()]. A wave belongs to a "segment", or
 ##   is "on_cue" and comes with "Send wave".
 ##   "props": [{"type" (BrawlerBlocks.PROPS), "x", "y", "holds" (an item or "")}]
@@ -55,6 +57,11 @@ static func segment_start(definition: Dictionary, index: int) -> int:
 
 static func stage_length(definition: Dictionary) -> int:
 	return segment_start(definition, definition["segments"].size())
+
+
+## True if a segment runs on into the next one, because both look the same.
+static func joins_next(segments: Array, index: int) -> bool:
+	return index + 1 < segments.size() and segments[index]["look"] == segments[index + 1]["look"]
 
 
 ## Index of the segment at a place of the stage.

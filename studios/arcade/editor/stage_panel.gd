@@ -174,6 +174,7 @@ func _segment_box(index: int) -> Control:
 	for look in looks:
 		pick.add_item(BrawlerBlocks.LOOKS[look])
 	pick.select(looks.find(segment["look"]))
+	pick.tooltip_text = "Segments with the same look in a row join into one longer street. Into another look, the player walks off the screen and comes in from the left."
 	pick.item_selected.connect(func(i):
 		segment["look"] = looks[i]
 		_edited())

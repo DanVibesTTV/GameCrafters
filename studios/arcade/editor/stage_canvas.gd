@@ -326,6 +326,9 @@ func _draw_segment(i: int, from: float) -> void:
 		_draw_wave(Vector2(arena.position.x + 6, y), number, w)
 	if number == 0:
 		_label(Vector2(arena.position.x + 6, y + 16), "No waves yet: the player walks on.", Color("9db2cf"))
+	if i + 1 < definition["segments"].size():
+		var joins := BrawlerFormat.joins_next(definition["segments"], i)
+		_label(Vector2(right - 148, top + high - 8), "Same look: scrolls on" if joins else "Walks off to the next look", EDGE, 140)
 	draw_rect(Rect2(right - 1, top, 3, high), EDGE)
 	draw_rect(Rect2(right - 5, top + high / 2 - 14, 11, 28), EDGE)
 	for line in 3:

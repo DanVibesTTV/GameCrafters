@@ -53,6 +53,14 @@ func on_event(event: GameEvent) -> void:
 				_bit(event.data["pos"] - Vector2(0, event.data["z"]), Vector2(randf_range(-50, 50), randf_range(-60, 20)), [Color("7ae582"), Color("3a9a55")].pick_random())
 		&"segment_cleared":
 			_go = 0 if event.data["last"] else 1
+		&"part_entered":
+			# Nothing of the part before stays in the air.
+			_beaten.clear()
+			_marks.clear()
+			_particles.clear()
+			_floaters.clear()
+			_go = 0
+			_shake = 0
 		&"combo_ended":
 			if event.data["hits"] >= 5:
 				_floaters.append({"pos": frame.to_screen(event.data["pos"]) + Vector2(0, -52), "text": "%d HITS" % event.data["hits"], "life": 50, "color": Color("5fd3f3")})
@@ -131,7 +139,9 @@ func _draw() -> void:
 		return
 	var s: BrawlerSim = sim
 	var shake := float([0, 1, 0, -1][_shake % 4] * (2 if _shake > 8 else 1))
-	frame.camera = clampf(floorf(s.distance) + shake, 0.0, maxf(0.0, s.level_length - screen.x))
+	# Never a look past the end of this part of the stage.
+	var part := s.part_range()
+	frame.camera = clampf(floorf(s.distance) + shake, part.x, maxf(part.x, part.y - screen.x))
 	StageArt.draw(self, s.definition["segments"], frame.camera, Rect2(Vector2.ZERO, screen))
 	for m in _marks:
 		if m["kind"] == "ring":
@@ -144,11 +154,23 @@ func _draw() -> void:
 		draw_rect(Rect2(p["pos"].floor(), Vector2(2, 2) if p.get("falls", false) else Vector2.ONE), p["color"])
 	for f in _floaters:
 		_text(f["pos"] - Vector2(20, 0), f["text"], f.get("color", Color("ffd166")), HORIZONTAL_ALIGNMENT_CENTER, 40)
+	var dark := _darkness(s)
+	if dark > 0.0:
+		draw_rect(Rect2(Vector2.ZERO, screen), Color(0, 0, 0, dark))
 	_draw_hud(screen)
 	if _flash > 0:
 		draw_rect(Rect2(Vector2.ZERO, screen), Color(1, 1, 1, _flash / 20.0))
 	if _message_life > 0 and not _message.is_empty():
 		_text(Vector2(0, 84), _message, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, screen.x, 16)
+
+
+## How dark the stage is between two of its parts, in steps like old games did it.
+static func _darkness(s: BrawlerSim) -> float:
+	var part := 0.0
+	match s.passage:
+		"dark": part = float(s.passage_tick) / (BrawlerSim.DARK_TICKS - 4)
+		"in": part = 1.0 - float(s.passage_tick) / 16.0
+	return ceilf(clampf(part, 0.0, 1.0) * 5.0) / 5.0
 
 
 # --- Everyone on the stage -----------------------------------------------------------------
@@ -373,7 +395,7 @@ func _draw_hud(screen: Vector2) -> void:
 		art.draw_face(self, hit["type"], Rect2(142, 5, 18, 18))
 		_text(Vector2(163, 13), String(s.enemy_types[hit["type"]].get("label", "")).to_upper(), Color.WHITE)
 		_bar(Rect2(164, 17, 48, 4), float(hit["hp"]) / maxf(1.0, hit["max_hp"]), BAR_COLOR)
-	if _go > 0 and (_go / 16) % 2 == 0 and not s.is_over():
+	if _go > 0 and (_go / 16) % 2 == 0 and not s.is_over() and s.passage == "" and (not s.leaving or s.way_is_open()):
 		_text(Vector2(screen.x - 62, 106), "GO", Color("ffd166"), HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
 		var tip := Vector2(screen.x - 14, 100)
 		draw_colored_polygon(PackedVector2Array([tip + Vector2(4, 0), tip + Vector2(-9, -10), tip + Vector2(-9, 10)]), Color("0c0a18"))
