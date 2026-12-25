@@ -216,7 +216,7 @@ func _input(event: InputEvent) -> void:
 		_touches.erase(event.index)
 		return
 	var zoom := _view.size.y / (runtime as PinballRuntime).screen.y
-	if at.y < _view.position.y + PinballRuntime.DISPLAY_HEIGHT * zoom:
+	if at.y < _view.position.y + (runtime as PinballRuntime).display_bottom() * zoom:
 		runtime.pause()
 	elif (runtime as PinballRuntime).sim.ball_ready():
 		_touches[event.index] = "launch"
@@ -301,7 +301,7 @@ func _show_mutes() -> void:
 	var above := _view.position.y >= MUTE_BUTTON
 	var at := Vector2(size.x, 0)
 	if not beside and not above and _pinball:
-		at.y = _view.position.y + PinballRuntime.DISPLAY_HEIGHT * _view.size.y / (runtime as PinballRuntime).screen.y
+		at.y = _view.position.y + (runtime as PinballRuntime).display_bottom() * _view.size.y / (runtime as PinballRuntime).screen.y
 	for button: MuteButton in _mutes.values():
 		at.x -= MUTE_BUTTON
 		button.position = at

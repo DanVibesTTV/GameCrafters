@@ -58,7 +58,11 @@ func set_picture_size(pixels: Vector2) -> void:
 		return
 	var zoom := clampf(pixels.x / screen.x, 0.5, 5.0)
 	viewport.size = Vector2i((Vector2(screen) * zoom).round())
-	viewport.canvas_transform = Transform2D(0.0, Vector2(0, DISPLAY_HEIGHT)).scaled(Vector2(zoom, zoom))
+
+
+## How far down the picture the score display reaches, in game pixels.
+func display_bottom() -> float:
+	return stage.display_bottom() if stage else float(DISPLAY_HEIGHT)
 
 
 func _on_load(game_definition: Dictionary) -> PackedStringArray:
@@ -79,8 +83,9 @@ func _on_load(game_definition: Dictionary) -> PackedStringArray:
 	viewport.canvas_transform = Transform2D(0.0, Vector2(0, DISPLAY_HEIGHT))
 	view = PinballView.new()
 	view.setup(game_definition, assets, PinballView.Show.DISPLAY if tilted_view else PinballView.Show.ALL)
-	viewport.add_child(view)
-	if tilted_view:
+	if not tilted_view:
+		viewport.add_child(view)
+	else:
 		stage = PinballStage.new()
 		stage.setup(game_definition, assets, view)
 		screen = stage.screen_size()

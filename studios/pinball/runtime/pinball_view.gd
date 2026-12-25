@@ -12,7 +12,7 @@ const AMBER := Color("ffb02e")
 const DISPLAY := Rect2(0, -PinballRuntime.DISPLAY_HEIGHT, PinballParts.SIZE.x, PinballRuntime.DISPLAY_HEIGHT)
 
 ## What a view shows. The 3D view ([PinballStage]) puts three together: FLAT ones
-## for the table and the upper floor, and a DISPLAY on top.
+## for the table and the upper floor, and a DISPLAY for its backbox.
 enum Show { ALL, FLAT, DISPLAY }
 
 var sim: PinballSim

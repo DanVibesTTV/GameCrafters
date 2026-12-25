@@ -25,6 +25,13 @@ const RAMP_END := 50.0
 ## Pixels a second a ball falls that dropped off a ramp or a floor.
 const FALL := 260.0
 const FRAME := 9.0
+## The backbox is this much wider than the table on either side, and has a frame
+## this wide around the score display.
+const BACKBOX_OVER := 14.0
+const BACKBOX_FRAME := 8.0
+const BACKBOX_DEPTH := 16.0
+## The angle between the camera's view and the display. At 90 it would face the camera.
+const DISPLAY_FACING := 66.0
 const BACKGROUND := Color("05060f")
 const METAL := Color("f2f4ff")
 
@@ -116,6 +123,11 @@ var _ramp_height := RAMP_HEIGHT
 var _gate: MeshInstance3D
 var _plunger: MeshInstance3D
 var _screen: Vector2i
+## Where the backbox's display begins, at its lower edge, and which way it goes up.
+var _panel_at: Vector3
+var _panel_up: Vector3
+## Height below which the display is, in game pixels of the picture.
+var _display_bottom := 0.0
 
 
 func setup(definition: Dictionary, assets: Dictionary, view: PinballView) -> void:
@@ -126,7 +138,11 @@ func setup(definition: Dictionary, assets: Dictionary, view: PinballView) -> voi
 	var upper := _parts.any(func(p): return p["type"] == "floor")
 	if upper:
 		_ramp_height = RAMP_OVER_FLOOR
+	for i in _parts.size():
+		if _parts[i]["type"] == "ramp":
+			_ramps[i] = RampPath.new(_parts[i])
 	_place_camera()
+	_add_backbox()
 	_add_flat(0, assets)
 	if upper:
 		_add_flat(1, assets)
@@ -150,9 +166,14 @@ func setup(definition: Dictionary, assets: Dictionary, view: PinballView) -> voi
 		add_child(ball)
 
 
-## The picture in game pixels: as wide as the flat one, with the display on top.
+## The picture in game pixels: as wide as the flat one, with the backbox on top.
 func screen_size() -> Vector2i:
 	return _screen
+
+
+## How far down the picture the score display reaches, in game pixels.
+func display_bottom() -> float:
+	return _display_bottom
 
 
 func restart(sim: PinballSim) -> void:
@@ -190,24 +211,26 @@ static func tilt(slope: float) -> float:
 	return MAX_TILT * minf(slope, 100.0) / 100.0
 
 
-## Frames the table exactly: its front edge is as wide as the picture.
+## Frames the table and its backbox exactly.
 func _place_camera() -> void:
 	var middle := Vector3(PinballParts.SIZE.x / 2.0, 0, PinballParts.SIZE.y / 2.0)
 	var lean := deg_to_rad(tilt(_definition["table"]["gravity"]))
 	_camera_at = middle + Vector3(0, cos(lean), sin(lean)) * DISTANCE
 	_camera.transform = Transform3D(Basis(Vector3.RIGHT, lean - PI / 2.0), _camera_at)
-	var seen := Rect2()
-	var first := true
+	var back := deg_to_rad(DISPLAY_FACING) - lean
+	_panel_at = Vector3(middle.x, _clear_height(), -FRAME)
+	_panel_up = Vector3(0, cos(back), -sin(back))
+	var top := _panel_at + _panel_up * _panel_size().y
+	var side := Vector3(_panel_size().x / 2.0, 0, 0)
+	var seen := Rect2(_on_picture(top - side), Vector2.ZERO)
+	for p in [top + side, top + side + Vector3(0, 0, -BACKBOX_DEPTH), top - side + Vector3(0, 0, -BACKBOX_DEPTH)]:
+		seen = seen.expand(_on_picture(p))
 	for x in [-FRAME, PinballParts.SIZE.x + FRAME]:
 		for p in [Vector3(x, SHELL_HEIGHT, -FRAME), Vector3(x, 0, PinballParts.SIZE.y), Vector3(x, SHELL_HEIGHT, PinballParts.SIZE.y)]:
-			var from: Vector3 = _camera.transform.affine_inverse() * p
-			var on := Vector2(from.x, from.y) / -from.z
-			seen = Rect2(on, Vector2.ZERO) if first else seen.expand(on)
-			first = false
+			seen = seen.expand(_on_picture(p))
 	var per_pixel := seen.size.x / PinballRuntime.SCREEN.x
-	var tall := ceili(seen.size.y / per_pixel)
-	_screen = Vector2i(PinballRuntime.SCREEN.x, tall + PinballRuntime.DISPLAY_HEIGHT)
-	# The display covers the top of the picture.
+	_screen = Vector2i(PinballRuntime.SCREEN.x, ceili(seen.size.y / per_pixel))
+	_display_bottom = (seen.end.y - _on_picture(_panel_at).y) / per_pixel
 	var near := 50.0
 	var height := _screen.y * per_pixel
 	_camera.keep_aspect = Camera3D.KEEP_HEIGHT
@@ -217,6 +240,40 @@ func _place_camera() -> void:
 	world.background_color = BACKGROUND
 	_camera.environment = world
 	add_child(_camera)
+
+
+## Where the camera sees a place, on a plane at distance 1.
+func _on_picture(place: Vector3) -> Vector2:
+	var from := _camera.transform.affine_inverse() * place
+	return Vector2(from.x, from.y) / -from.z
+
+
+## The backbox's front: the display with its frame.
+static func _panel_size() -> Vector2:
+	var width := PinballParts.SIZE.x + (FRAME + BACKBOX_OVER) * 2.0
+	var scale := (width - BACKBOX_FRAME * 2.0) / PinballView.DISPLAY.size.x
+	return Vector2(width, PinballView.DISPLAY.size.y * scale + BACKBOX_FRAME * 2.0)
+
+
+## How high the display has to hang so that no ramp, no upper floor and no ball
+## on them is in front of it, seen from the camera.
+func _clear_height() -> float:
+	var height := SHELL_HEIGHT
+	var over := PinballParts.BALL_RADIUS * 2.0
+	var tops: Array[Vector3] = []
+	for i: int in _ramps:
+		var path: RampPath = _ramps[i]
+		for k in 33:
+			var s := path.length * k / 32.0
+			tops.append(SolidMesh.at(path.point(s) - Vector2(0, path.half), ramp_height(i, s) + over))
+	for part in _parts:
+		if part["type"] == "floor":
+			for p in PinballParts.floor_outline(part):
+				tops.append(SolidMesh.at(p, FLOOR_HEIGHT + 20.0))
+	for p in tops:
+		var ray := p - _camera_at
+		height = maxf(height, _camera_at.y + ray.y * (-FRAME - _camera_at.z) / ray.z)
+	return height
 
 
 # --- Building -------------------------------------------------------------------------------
@@ -244,6 +301,47 @@ func _add_flat(level: int, assets: Dictionary) -> void:
 	var material := _material("deck" if level == 1 else "floor")
 	material.set_shader_parameter("picture", picture.get_texture())
 	sheet.material_override = material
+	add_child(sheet)
+
+
+## The box behind the table that carries the score, like on a real machine.
+func _add_backbox() -> void:
+	var size := _panel_size()
+	var side := Vector3(size.x / 2.0, 0, 0)
+	var top := _panel_at + _panel_up * size.y
+	var behind := Vector3(0, 0, -BACKBOX_DEPTH)
+	var out := Vector3(0, -_panel_up.z, _panel_up.y)
+	var wood: Color = _art.theme["deep"].lerp(_art.theme["wall"], 0.25)
+	var trim: Color = _art.theme["trim"]
+	var foot := Vector3(_panel_at.x, -20.0, _panel_at.z)
+	var mesh := SolidMesh.new()
+	mesh.quad(foot - side, foot + side, _panel_at + side, _panel_at - side, Vector3.BACK, _paint(wood))
+	mesh.quad(_panel_at - side, _panel_at + side, top + side, top - side, Vector3.UP, _paint(trim.darkened(0.35)))
+	mesh.quad(top - side, top + side, top + side + behind, top - side + behind, Vector3.UP, _paint(trim.darkened(0.6)))
+	# A bright line around the display.
+	var inner := side - Vector3(BACKBOX_FRAME - 2.0, 0, 0)
+	var low := _panel_at + _panel_up * (BACKBOX_FRAME - 2.0) + out * 0.3
+	var high := top - _panel_up * (BACKBOX_FRAME - 2.0) + out * 0.3
+	mesh.quad(low - inner, low + inner, high + inner, high - inner, Vector3.UP, _paint(trim))
+	_add_mesh(mesh.build(), "solid")
+
+	var picture := SubViewport.new()
+	picture.size = Vector2i(PinballView.DISPLAY.size)
+	picture.world_2d = World2D.new()
+	picture.disable_3d = true
+	picture.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	picture.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(picture)
+	_view.position = -PinballView.DISPLAY.position
+	picture.add_child(_view)
+	var sheet := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = size - Vector2(BACKBOX_FRAME, BACKBOX_FRAME) * 2.0
+	sheet.mesh = plane
+	# A plane lies flat with its picture's top at the back. Raise that edge.
+	sheet.transform = Transform3D(Basis(Vector3.RIGHT, out, -_panel_up), (_panel_at + top) / 2.0 + out * 0.6)
+	sheet.material_override = _material("floor")
+	sheet.material_override.set_shader_parameter("picture", picture.get_texture())
 	add_child(sheet)
 
 
@@ -312,8 +410,7 @@ func ramp_height(i: int, progress: float) -> float:
 
 ## A see-through track between two rails.
 func _add_ramp(i: int) -> void:
-	var path := RampPath.new(_parts[i])
-	_ramps[i] = path
+	var path: RampPath = _ramps[i]
 	var color: Color = PinballParts.COLORS[_parts[i]["color"]]
 	var track := SolidMesh.new()
 	var rails := SolidMesh.new()
