@@ -547,7 +547,9 @@ func _draw_prop(i: int) -> void:
 	var s := pixel_scale()
 	var foot := stage_to_screen(Vector2(p["x"], p["y"]))
 	ItemArt.draw(self, p["type"], foot, s)
-	if p["holds"] != "":
+	if art.item_types.has(p["holds"]):
+		art.draw_item(self, p["holds"], foot - Vector2(0, 14 * s), s, 16 * s, Color(1, 1, 1, 0.9))
+	elif p["holds"] in BrawlerBlocks.ITEMS:
 		ItemArt.draw(self, p["holds"], foot - Vector2(0, 7 * s), maxf(1.0, s - 0.5), Color(1, 1, 1, 0.9))
 	if i == prop:
 		draw_rect(Rect2(foot - Vector2(14, 28) * s, Vector2(28, 30) * s), Color.WHITE, false, 1.0)
