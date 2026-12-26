@@ -52,6 +52,9 @@ extends RefCounted
 ##      "segments" are the parts of its stage, each with a look, a length and
 ##      waves; "props" are crates and barrels; "player" has health, a combo and
 ##      a special attack. See [BrawlerFormat]. Other games are unchanged.
+##  16  Several levels: "levels" and "map" (see [GameLevels]) are only there in
+##      games with more than one. Rules get "Level begins" and can be marked
+##      "level_only". Games with one level are unchanged.
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
@@ -64,7 +67,7 @@ const GENRE_SURVIVAL := "arcade.survival"
 ## Beat 'em ups: walk along a stage of segments and fight the waves in each.
 const GENRE_BRAWLER := "arcade.brawler"
 const GENRES := [GENRE, GENRE_SURVIVAL, GENRE_BRAWLER]
-const CURRENT_VERSION := 15
+const CURRENT_VERSION := 16
 const MAX_WAVES := 64
 const MAX_BLOCKS := 4000
 const MAX_SECTIONS := 64
@@ -81,7 +84,7 @@ const MAX_GROUP_COUNT := 100
 
 
 static func migrations() -> Dictionary:
-	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10, 10: _migrate_v10_to_v11, 11: _migrate_v11_to_v12, 12: _migrate_v12_to_v13, 13: _migrate_v13_to_v14, 14: _migrate_v14_to_v15}
+	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10, 10: _migrate_v10_to_v11, 11: _migrate_v11_to_v12, 12: _migrate_v12_to_v13, 13: _migrate_v13_to_v14, 14: _migrate_v14_to_v15, 15: _migrate_v15_to_v16}
 
 
 ## [param scroll]: ScrollFrame.UP, ScrollFrame.RIGHT for a side-scroller,
@@ -201,15 +204,53 @@ static func prepare(document: Dictionary) -> FormatMigrator.Result:
 	if result.ok() and genre_for(result.document["definition"]["field"]["scroll"]) != manifest["genre"]:
 		result.errors.append("The game's genre does not match its map.")
 	if result.ok():
-		result.errors.append_array(AssetChecks.check_music(result.document, ShooterBlocks.library_for(result.document["definition"])))
+		result.errors.append_array(_check_music(result.document))
 		result.errors.append_array(AssetChecks.check_sprites(result.document, sprite_uses(result.document["definition"]), "Remove it in My sprites and add it again."))
 		result.errors.append_array(AssetChecks.check_sounds(result.document, sound_uses(result.document["definition"])))
 	return result
 
 
+## Every level's song has to be there and fit the level's own rules. A rule of
+## the whole game may play a section that only some of the songs have: levels
+## with another song go on with theirs.
+static func _check_music(document: Dictionary) -> PackedStringArray:
+	var definition: Dictionary = document["definition"]
+	var lib := ShooterBlocks.library_for(definition)
+	if not GameLevels.has_levels(definition):
+		return AssetChecks.check_music(document, lib)
+	var songs := {}
+	var levels := GameLevels.all(definition)
+	for level in levels:
+		songs[level["music"]["song"]] = level["music"]
+	var checked := {}
+	var check := func(level: Dictionary, only: Callable) -> PackedStringArray:
+		var doc := document.duplicate()
+		doc["definition"] = level.duplicate()
+		doc["definition"]["rules"] = level["rules"].map(func(r): return r if only.call(r) else {})
+		return AssetChecks.check_music(doc, lib, checked)
+	var errors := GameLevels.in_each(definition, check.bind(GameLevels.is_own_rule.bind(lib)))
+	if not errors.is_empty():
+		return errors
+	var shared: Array = levels[0]["rules"].filter(func(r): return not GameLevels.is_own_rule(r, lib))
+	for i in shared.size():
+		var problems := PackedStringArray()
+		for music in songs.values():
+			problems = check.call({"music": music, "rules": shared}, func(r): return is_same(r, shared[i]))
+			if problems.is_empty():
+				break
+		errors.append_array(problems)
+	return errors
+
+
 ## Every use of a sprite in the game: [{"name", "sprite"}].
 static func sprite_uses(definition: Dictionary) -> Array:
 	var uses := []
+	if GameLevels.has_levels(definition):
+		for level in GameLevels.all(definition):
+			for use in sprite_uses(level):
+				if not use in uses:
+					uses.append(use)
+		return uses
 	if definition["player"].get("sprite", "") != "":
 		uses.append({"name": "The player" if ScrollFrame.is_walking(definition) else "The player ship", "sprite": definition["player"]["sprite"]})
 	if GameBackground.settings_of(definition)["sprite"] != "":
@@ -231,6 +272,12 @@ static func sprite_uses(definition: Dictionary) -> Array:
 ## whether that place needs a looping sound.
 static func sound_uses(definition: Dictionary) -> Array:
 	var uses := []
+	if GameLevels.has_levels(definition):
+		for level in GameLevels.all(definition):
+			for use in sound_uses(level):
+				if not use in uses:
+					uses.append(use)
+		return uses
 	var sounds: Dictionary = definition["sounds"]
 	var labels := ShooterBlocks.sound_moments(definition)
 	for moment in sounds["moments"]:
@@ -318,6 +365,9 @@ static func validate_definition(definition) -> PackedStringArray:
 	if typeof(definition) != TYPE_DICTIONARY:
 		errors.append("The game definition is missing.")
 		return errors
+	if definition.has("levels"):
+		errors = GameLevels.check_shape(definition)
+		return errors if not errors.is_empty() else GameLevels.in_each(definition, validate_definition)
 	for key in ["field", "player", "enemies", "waves", "blocks", "sections", "rules", "enemy_types", "block_types", "enemy_hp"]:
 		if not definition.has(key):
 			errors.append("The game definition is missing \"%s\"." % key)
@@ -578,6 +628,10 @@ static func blocked_at(definition: Dictionary) -> int:
 ## The editor shows these as hints. Expects a valid definition.
 static func hints(definition: Dictionary) -> PackedStringArray:
 	var out := PackedStringArray()
+	if GameLevels.has_levels(definition):
+		out = GameLevels.in_each(definition, hints)
+		out.append_array(GameLevels.hints(definition))
+		return out
 	if ScrollFrame.is_walking(definition):
 		out.append_array(BrawlerFormat.hints(definition))
 	var sent := {}
@@ -615,6 +669,11 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 
 
 # --- Migrations ---------------------------------------------------------------
+
+## v16 adds games with several levels. Games with one level stay as they are.
+static func _migrate_v15_to_v16(doc: Dictionary) -> Dictionary:
+	return doc
+
 
 ## v15 adds beat 'em ups. Nothing changes for the other genres.
 static func _migrate_v14_to_v15(doc: Dictionary) -> Dictionary:

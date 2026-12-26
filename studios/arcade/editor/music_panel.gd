@@ -1,6 +1,6 @@
 class_name MusicPanel
 extends VBoxContainer
-## The Arcade editor's music picker: one song per game, picked from the
+## The Arcade editor's music picker: one song per level, picked from the
 ## pre-made GameCrafters soundtracks or from songs saved in TrackerStudio.
 ##
 ## Picking a song copies it into the design's assets, so the exported .gwgame
@@ -86,13 +86,22 @@ static func _set_song(doc: Dictionary, song: Dictionary) -> void:
 	var def: Dictionary = doc["definition"]
 	if not doc.has("assets"):
 		doc["assets"] = {}
-	if song.is_empty():
-		doc["assets"].erase("songs")
-		def["music"] = ArcadeFormat.no_music()
-		return
-	# One song per game: the design keeps its own copy.
-	doc["assets"]["songs"] = {song["song_id"]: song.duplicate(true)}
-	def["music"] = {"song": song["song_id"], "start_section": SongFormat.section_names(song)[0]}
+	def["music"] = ArcadeFormat.no_music() if song.is_empty() else {"song": song["song_id"], "start_section": SongFormat.section_names(song)[0]}
+	# The design keeps its own copy.
+	if not song.is_empty():
+		doc["assets"].get_or_add("songs", {})[song["song_id"]] = song.duplicate(true)
+	drop_unused(doc)
+
+
+## Takes songs out of the assets that no level plays.
+static func drop_unused(doc: Dictionary) -> void:
+	var songs: Dictionary = doc.get("assets", {}).get("songs", {})
+	var used := GameLevels.parts(doc["definition"]).map(func(p): return p["music"]["song"])
+	for id in songs.keys():
+		if not id in used:
+			songs.erase(id)
+	if songs.is_empty():
+		doc.get("assets", {}).erase("songs")
 
 
 func set_document(doc: Dictionary) -> void:

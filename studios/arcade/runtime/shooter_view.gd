@@ -74,6 +74,9 @@ func on_event(event: GameEvent) -> void:
 		&"wave_started":
 			_message = "WAVE %d" % event.data["number"]
 			_message_life = 90
+		&"level_over":
+			_message = "LEVEL CLEAR"
+			_message_life = 1 << 30
 		&"game_over":
 			_message = ("YOU SURVIVED" if frame.still else "STAGE CLEAR") if event.data.get("outcome") == "win" else "GAME OVER"
 			_message_life = 1 << 30

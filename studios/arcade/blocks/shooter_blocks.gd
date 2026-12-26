@@ -97,6 +97,7 @@ const DEFAULT_SOUNDS := {
 }
 
 const EVENT_GAME_START := "game_start"
+const EVENT_LEVEL_START := "level_start"
 const EVENT_ENEMY_DESTROYED := "enemy_destroyed"
 const EVENT_ENEMY_SECOND := "enemy_second"
 const EVENT_ENEMY_ESCAPED := "enemy_escaped"
@@ -256,6 +257,8 @@ static func library() -> BlockLibrary:
 	var enemy_param := {"type": "enemy_type", "default": "grunt"}
 	var lib := BlockLibrary.new("arcade.shooter")
 	lib.add_event(EVENT_GAME_START, "Game starts")
+	# Sent at the start of every level. "Game starts" comes once, before it.
+	lib.add_event(EVENT_LEVEL_START, "Level begins")
 	lib.add_event(EVENT_ENEMY_DESTROYED, "Enemy destroyed", ["enemy_type", "wave"])
 	lib.add_event(EVENT_ENEMY_ESCAPED, "Enemy escapes", ["enemy_type", "wave"])
 	lib.add_event(EVENT_WAVE_DESTROYED, "Wave destroyed", ["wave"])

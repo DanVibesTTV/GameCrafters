@@ -8,6 +8,8 @@ extends PanelContainer
 
 signal changed
 signal remove_requested
+## The rule should be the whole game's, or only its level's.
+signal level_only_toggled(on: bool)
 ## An arrow was pressed: -1 moves the rule up the list, 1 down.
 signal move_requested(by: int)
 
@@ -43,6 +45,9 @@ var value_label := Callable()
 
 static var _arrow_icons := {}
 
+## True if the rule names a part of its level, see [method show_level].
+var level_fixed := false
+
 var _style: StyleBoxFlat
 var _flash_tween: Tween
 var _title: Label
@@ -62,14 +67,33 @@ func setup(p_rule: Dictionary, p_library: BlockLibrary, p_index: int, p_waves: A
 
 
 ## Tells the row where its rule is in the list, and shows the arrows. A row
-## shown on its own (the rule showcase) has none.
-func set_place(p_index: int, count: int) -> void:
+## shown on its own (the rule showcase) has none. [param end] is the place after
+## the last one it can move to, [param first] the first one.
+func set_place(p_index: int, end: int, first := 0) -> void:
 	index = p_index
 	_title.text = "Rule %d" % (index + 1)
 	_up.visible = true
-	_up.disabled = index == 0
+	_up.disabled = index == first
 	_down.visible = true
-	_down.disabled = index == count - 1
+	_down.disabled = index == end - 1
+
+
+## In a game with several levels: shows whether the rule is only for this level,
+## and lets the player change it. [param fixed]: it names a part of the level.
+func show_level(level: String, only_here: bool, fixed: bool) -> void:
+	level_fixed = fixed
+	var check := CheckBox.new()
+	check.text = "Only in level %s" % level
+	check.focus_mode = Control.FOCUS_NONE
+	check.button_pressed = only_here
+	check.disabled = fixed
+	check.tooltip_text = "This rule names a wave, section or segment of this level, so it can only run here." if fixed \
+		else "On: the rule belongs to this level.\nOff: it runs in every level, before the rules of the level."
+	check.toggled.connect(func(on): level_only_toggled.emit(on))
+	_body.add_child(check)
+	_body.move_child(check, 1)
+	if only_here:
+		_style.border_color = Color("a8843f")
 
 
 ## Lights the row up for a moment, so the eye can follow a rule that moved.

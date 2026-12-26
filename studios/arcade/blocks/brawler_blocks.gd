@@ -134,6 +134,7 @@ static func library() -> BlockLibrary:
 		if label != "":
 			lib.get(kind)[id]["label"] = label
 	take.call("events", ShooterBlocks.EVENT_GAME_START)
+	take.call("events", ShooterBlocks.EVENT_LEVEL_START)
 	lib.add_event(EVENT_SEGMENT_STARTED, "Segment begins", ["segment"])
 	lib.add_event(EVENT_SEGMENT_CLEARED, "Segment cleared", ["segment"])
 	lib.add_event(ShooterBlocks.EVENT_WAVE_STARTED, "Wave begins", ["wave"])
