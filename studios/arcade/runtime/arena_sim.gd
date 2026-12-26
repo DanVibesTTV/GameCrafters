@@ -85,6 +85,7 @@ func step(controls: Dictionary) -> void:
 	_move_bullets()
 	_move_pickups()
 	_look_for_items()
+	_look_for_spots()
 	_report_broken_blocks()
 	_collide()
 	_look_for_exits(controls)
@@ -475,3 +476,7 @@ func _actions() -> Dictionary:
 		for i in mini(int(p["count"]), MAX_ENEMIES - _to_come.size()):
 			_to_come.append({"tick": tick, "type": String(p["type"]), "wave": "", "from": String(p["from"])})
 	return out
+
+
+func _has_reached(spot: Dictionary) -> bool:
+	return player_pos.distance_to(item_pos(spot)) <= GameStory.REACH

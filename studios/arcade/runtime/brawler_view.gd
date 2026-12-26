@@ -477,6 +477,27 @@ func _bar(r: Rect2, part: float, color: Color) -> void:
 	draw_rect(Rect2(r.position, Vector2(wide, 1)), color.lightened(0.45))
 
 
+func hud_height() -> float:
+	return 27
+
+
+## A sprite speaks as well if it stands in the street as a decoration.
+func speaker_rect(who: String) -> Rect2:
+	frame.camera = floorf((sim as BrawlerSim).distance)
+	for d in sim.definition.get("decor", []):
+		if d["sprite"] == who:
+			var r := art.decor_rect(d)
+			r.position.x -= frame.camera
+			if _is_on_screen(r):
+				return r
+	return super.speaker_rect(who)
+
+
+func _speaker_box(type: String, pos: Vector2) -> Rect2:
+	var high := maxf(24.0, float(sim.enemy_types.get(type, {}).get("height", 50)))
+	return Rect2(frame.to_screen(pos) - Vector2(12, high), Vector2(24, high))
+
+
 func _draw_hud(screen: Vector2) -> void:
 	var s: BrawlerSim = sim
 	art.draw_face(self, "", Rect2(5, 5, 18, 18))
@@ -492,11 +513,11 @@ func _draw_hud(screen: Vector2) -> void:
 	_text(Vector2(screen.x - 104, 13), "%07d" % s.score, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, 98)
 	if not is_equal_approx(s.multiplier, 1.0):
 		_text(Vector2(screen.x - 104, 23), "x%s" % str(snappedf(s.multiplier, 0.01)), Color("ffd166"), HORIZONTAL_ALIGNMENT_RIGHT, 98)
-	_draw_items(Vector2(screen.x - 4, 34), 3)
+	_draw_items(Vector2(screen.x - 4, 34 + lowered), 3)
 	if s.streak > 1:
-		_text(Vector2(6, 48), "%d" % s.streak, Color("ffd166"), HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
-		_text(Vector2(7 + 10 * str(s.streak).length(), 48), "HITS", Color("5fd3f3"))
-	var y := 0
+		_text(Vector2(6, 48 + lowered), "%d" % s.streak, Color("ffd166"), HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
+		_text(Vector2(7 + 10 * str(s.streak).length(), 48 + lowered), "HITS", Color("5fd3f3"))
+	var y := lowered
 	var bosses := s.enemies.filter(func(e): return e["boss"] and e["arrived"])
 	for e in bosses:
 		var name := String(s.enemy_types[e["type"]].get("label", "Boss")).to_upper()

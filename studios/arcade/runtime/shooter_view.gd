@@ -24,6 +24,9 @@ var _font: Font
 var _flash := 0
 ## Ticks since the player took an exit.
 var _leaving := 0
+## Room a ticker takes under the bars at the top, and at the bottom.
+var lowered := 0.0
+var lifted := 0.0
 
 const HEAL_COLOR := Color("7ae582")
 const PICKUP_COLORS := {
@@ -299,6 +302,36 @@ func _draw_arriving(arena: ArenaSim) -> void:
 		draw_rect(Rect2(at - Vector2(1, 1), Vector2(2, 2)), c)
 
 
+## Where a ticker at the top begins.
+func hud_height() -> float:
+	return ScrollFrame.STRIP if frame.still else 12
+
+
+## Where a speaker is on the screen, or an empty rectangle if it is not there.
+## Of several enemies of a type, the one nearest to the player speaks.
+func speaker_rect(who: String) -> Rect2:
+	var r := Rect2()
+	if who == "player":
+		r = _speaker_box("", sim.player_pos) if sim.player_lives > 0 else r
+	else:
+		var near := INF
+		for e in sim.enemies:
+			var box := _speaker_box(who, e["pos"])
+			if e["type"] == who and e["pos"].distance_to(sim.player_pos) < near and _is_on_screen(box):
+				near = e["pos"].distance_to(sim.player_pos)
+				r = box
+	return r if _is_on_screen(r) else Rect2()
+
+
+func _is_on_screen(r: Rect2) -> bool:
+	return Rect2(Vector2.ZERO, frame.screen_size()).has_point(r.get_center())
+
+
+## [param type] "" is the player.
+func _speaker_box(type: String, pos: Vector2) -> Rect2:
+	return Rect2(frame.to_screen(pos), Vector2.ZERO).grow(9.0 if type == "" else float(sim.enemy_types.get(type, {}).get("radius", 8)) + 2)
+
+
 func _draw_hud(screen: Vector2) -> void:
 	# In a side-scroller the ship can fly along the top edge, so nothing there
 	# may hide the level: no dark bar, and outlined text instead.
@@ -309,7 +342,8 @@ func _draw_hud(screen: Vector2) -> void:
 		_hud_text(Vector2(84, 9), "x%s" % str(snappedf(sim.multiplier, 0.01)), Color("ffd166"))
 	for i in mini(sim.player_lives, 8):
 		art.draw_life(self, Vector2(screen.x - 8 - i * 10, 6))
-	var bar_y := 20 if frame.still else 14
+	var bar_y := (20 if frame.still else 14) + lowered
+	var low := screen.y - lifted
 	for e in sim.enemies:
 		if e.get("boss", false) and e.get("arrived", false):
 			var frac := clampf(float(e["hp"]) / maxf(1.0, float(e["max_hp"])), 0.0, 1.0)
@@ -318,7 +352,7 @@ func _draw_hud(screen: Vector2) -> void:
 			draw_rect(Rect2(bar.position, Vector2(200 * frac, 4)), Color("f15bb5") if e["phase"] < 3 else Color("ff5a5a"))
 			draw_rect(bar, Color(1, 1, 1, 0.5), false, 1.0)
 			bar_y += 7
-	_draw_items(screen - Vector2(8, 12), 6, true)
+	_draw_items(Vector2(screen.x - 8, low - 12), 6, true)
 	if sim.finish_ticks > 0 and not sim.is_over():
 		draw_string(_font, Vector2(screen.x / 2 - 100, screen.y / 2), ("EXIT OPEN %d" if sim.sees_open_exit() else "PICK IT UP %d") % (sim.finish_ticks / ShooterSim.TICK_RATE + 1), HORIZONTAL_ALIGNMENT_CENTER, 200, 16, Color("5fd3f3"))
 	if sim is ArenaSim:
@@ -327,18 +361,18 @@ func _draw_hud(screen: Vector2) -> void:
 		var text := "NEXT WAVE IN %d" % wait if wait > 0 and wait <= 60 else ("WAVE %d" % arena.wave_number if arena.endless else "WAVE %d / %d" % [arena.wave_number, arena.wave_total])
 		draw_string(_font, Vector2(screen.x / 2 - 60, 9), text, HORIZONTAL_ALIGNMENT_CENTER, 120, 8, Color("5fd3f3"))
 		if sim.weapon != "single":
-			_hud_text(Vector2(4, screen.y - 4), ShooterBlocks.value_label(sim.weapon).to_upper(), Color(1, 1, 1, 0.6))
+			_hud_text(Vector2(4, low - 4), ShooterBlocks.value_label(sim.weapon).to_upper(), Color(1, 1, 1, 0.6))
 		return
 	# How far through the level: up the right edge, or along the bottom.
 	var progress := sim.distance / maxf(sim.level_length, 1.0)
 	if frame.sideways:
-		draw_rect(Rect2(10, screen.y - 3, 300, 2), Color(1, 1, 1, 0.15))
-		draw_rect(Rect2(10 + 298 * progress, screen.y - 3, 2, 2), Color("5fd3f3"))
+		draw_rect(Rect2(10, low - 3, 300, 2), Color(1, 1, 1, 0.15))
+		draw_rect(Rect2(10 + 298 * progress, low - 3, 2, 2), Color("5fd3f3"))
 	else:
 		draw_rect(Rect2(237, 14, 2, 300), Color(1, 1, 1, 0.15))
 		draw_rect(Rect2(237, 14 + 300 * (1.0 - progress), 2, 2), Color("5fd3f3"))
 	if sim.weapon != "single":
-		_hud_text(Vector2(4, screen.y - (6 if frame.sideways else 2)), ShooterBlocks.value_label(sim.weapon).to_upper(), Color(1, 1, 1, 0.6))
+		_hud_text(Vector2(4, low - (6 if frame.sideways else 2)), ShooterBlocks.value_label(sim.weapon).to_upper(), Color(1, 1, 1, 0.6))
 
 
 func _hud_text(at: Vector2, text: String, color: Color) -> void:

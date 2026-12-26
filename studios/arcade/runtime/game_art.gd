@@ -105,6 +105,24 @@ func item_icon(id: String) -> Texture2D:
 	return SpriteSet.icon(sprites.image(item["sprite"]) if sprites.has(item["sprite"]) else ItemArt.make_image(item["look"]))
 
 
+## Whoever speaks in a story text (see [GameStory]), to fit into [param area].
+func draw_portrait(canvas: CanvasItem, who: String, area: Rect2) -> void:
+	var sprite := who
+	if who == "player":
+		sprite = _player_sprite
+	elif enemy_types.has(who):
+		sprite = _sprite_of(enemy_types, who)
+	if sprites.has(sprite):
+		var size := sprites.art_size(sprite)
+		sprites.draw(canvas, sprite, area.get_center(), area.size.x / maxf(size.x, size.y) * 0.9, Color.WHITE, 0)
+	elif walks and (who == "player" or enemy_types.has(who)):
+		draw_face(canvas, "" if who == "player" else who, area)
+	elif who == "player":
+		draw_player(canvas, area.get_center(), 2.0)
+	elif enemy_types.has(who):
+		draw_enemy(canvas, who, area.get_center(), minf(2.0, area.size.x / (float(enemy_types[who].get("radius", 8)) * 2.4)))
+
+
 ## A decoration of a beat 'em up, with the middle of its lower edge on [param foot].
 func draw_decor(canvas: CanvasItem, piece: Dictionary, foot: Vector2, scale := 1.0, tint := Color.WHITE, tick := 0) -> void:
 	var sprite: String = piece["sprite"]

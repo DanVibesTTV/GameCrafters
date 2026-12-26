@@ -95,6 +95,8 @@ func _load() -> void:
 	runtime.finished.connect(_on_finished)
 	runtime.lifecycle_changed.connect(_on_lifecycle)
 	_view.texture = runtime.get_screen_texture()
+	if runtime is ShooterRuntime:
+		(runtime as ShooterRuntime).pointer_provider = ArcadeControls.pointer_on.bind(_view)
 	if _pinball:
 		_dress_for_pinball()
 	if _pinball and (runtime as PinballRuntime).tilted_view:

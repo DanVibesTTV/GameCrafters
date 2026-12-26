@@ -170,6 +170,7 @@ func step(controls: Dictionary) -> void:
 	_move_bullets()
 	_move_pickups()
 	_look_for_items()
+	_look_for_spots()
 	_count_streak()
 	_look_for_exits(controls)
 	_count_enemy_seconds()
@@ -1031,6 +1032,10 @@ func _move_pickups() -> void:
 		if _reaches(item["pos"]) and _can_take(item["kind"]):
 			pickups.remove_at(i)
 			_collect(item["kind"], item["pos"])
+
+
+func _has_reached(spot: Dictionary) -> bool:
+	return player_pos.x >= spot["x"]
 
 
 func item_pos(piece: Dictionary) -> Vector2:
