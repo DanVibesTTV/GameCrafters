@@ -221,6 +221,33 @@ func test_crates_hold_own_items() -> void:
 	check.call(def["props"][-1]["holds"] == "" and ArcadeFormat.prepare(doc).ok(), "an item that is gone is in no crate")
 
 
+## The map draws every crate, also one with an own item in it.
+func test_crates_with_own_items_on_the_map() -> void:
+	var editor: Control = load("res://studios/arcade/editor/arcade_editor.gd").new()
+	root.add_child(editor)
+	editor._new_document(ScrollFrame.WALK)
+	editor._items.add_item()
+	var doc: Dictionary = editor.document.duplicate(true)
+	doc["definition"]["props"] = [{"type": "crate", "x": 100, "y": 190, "holds": "item-1"}, {"type": "barrel", "x": 140, "y": 190, "holds": "snack"}]
+	var errors := ErrorCounter.new()
+	OS.add_logger(errors)
+	editor._open_document(doc, PackedStringArray(), "a game")
+	editor._canvas.size = Vector2(700, 600)
+	editor._canvas.queue_redraw()
+	for i in 3:
+		await root.get_tree().process_frame
+	OS.remove_logger(errors)
+	check.call(errors.texts.is_empty(), "a crate with an own item can be drawn: %s" % errors.texts)
+	editor.free()
+
+
+class ErrorCounter extends Logger:
+	var texts := PackedStringArray()
+
+	func _log_error(_function: String, _file: String, _line: int, code: String, rationale: String, _editor_notify: bool, _error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
+		texts.append(rationale if rationale != "" else code)
+
+
 ## The last enemy may drop the key, so the level does not end at once.
 func test_items_in_sight_at_the_end() -> void:
 	for scroll in SCROLLS:
