@@ -187,6 +187,9 @@ func _draw() -> void:
 		draw_rect(frame.rect_to_screen(Rect2(floorf(s.x), floorf(y), 1, 1)), Color(1, 1, 1, s.z * 0.8))
 	for exit in sim.exits:
 		ExitArt.draw(self, exit["look"], frame.to_screen(sim.exit_pos(exit)).floor(), 1.0, exit["open"], sim.tick + _leaving)
+		_draw_needed(exit, Vector2.ZERO)
+	for piece in sim.placed:
+		_draw_own_item(piece["item"], sim.item_pos(piece))
 	_draw_blocks()
 	if sim is ArenaSim:
 		_draw_arriving(sim)
@@ -197,6 +200,9 @@ func _draw() -> void:
 			continue
 		draw_rect(frame.rect_to_screen(Rect2(b["pos"].x - 0.5, b["pos"].y - 3, 1, 4)), Color("fff3b0"))
 	for pk in sim.pickups:
+		if sim.item_types.has(pk["kind"]):
+			_draw_own_item(pk["kind"], pk["pos"])
+			continue
 		if pk.get("age", 0) > ArenaSim.PICKUP_TICKS - 180 and (sim.tick / 6) % 2 == 0:
 			continue  # about to vanish
 		var c: Color = PICKUP_COLORS.get(pk["kind"], Color.WHITE)
@@ -231,6 +237,36 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, screen), Color(1, 1, 1, _flash / 20.0))
 	if _message_life > 0 and not _message.is_empty():
 		draw_string(_font, Vector2(0, screen.y / 2), _message, HORIZONTAL_ALIGNMENT_CENTER, screen.x, 16, Color.WHITE)
+
+
+## An own item that lies around.
+func _draw_own_item(id: String, pos: Vector2) -> void:
+	art.draw_item(self, id, frame.to_screen(pos) + Vector2(0, roundf(sin(sim.tick / 12.0) * 1.5)), 1.0, 0.0,
+		Color(1.25, 1.25, 1.25) if (sim.tick / 10) % 3 == 0 else Color.WHITE, sim.tick)
+
+
+## Over a locked exit: the item that opens it.
+func _draw_needed(exit: Dictionary, by: Vector2) -> void:
+	if exit["open"] or exit.get("needs", "") == "":
+		return
+	var at := (frame.to_screen(sim.exit_pos(exit)) + by).floor()
+	draw_circle(at, 9.0, Color("10142b", 0.85))
+	art.draw_item(self, exit["needs"], at, 1.0, 12.0, Color.WHITE, sim.tick)
+
+
+## What the player carries, in rows of [param columns] that end at [param right].
+func _draw_items(right: Vector2, columns: int, up := false) -> void:
+	var n := 0
+	for id in sim.items:
+		if sim.items[id] <= 0 or n >= columns * 2:
+			continue
+		var at := right - Vector2(8 + n % columns * 18, 0) + Vector2(0, n / columns * (-16 if up else 16))
+		draw_rect(Rect2(at - Vector2(9, 8), Vector2(18, 16)), Color("10142b", 0.6))
+		art.draw_item(self, id, at, 1.0, 13.0)
+		if sim.items[id] > 1:
+			draw_string_outline(_font, at + Vector2(1, 8), str(sim.items[id]), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, 3, Color.BLACK)
+			draw_string(_font, at + Vector2(1, 8), str(sim.items[id]), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color.WHITE)
+		n += 1
 
 
 func _draw_background(screen: Vector2) -> void:
@@ -282,8 +318,9 @@ func _draw_hud(screen: Vector2) -> void:
 			draw_rect(Rect2(bar.position, Vector2(200 * frac, 4)), Color("f15bb5") if e["phase"] < 3 else Color("ff5a5a"))
 			draw_rect(bar, Color(1, 1, 1, 0.5), false, 1.0)
 			bar_y += 7
+	_draw_items(screen - Vector2(8, 12), 6, true)
 	if sim.finish_ticks > 0 and not sim.is_over():
-		draw_string(_font, Vector2(screen.x / 2 - 100, screen.y / 2), "EXIT OPEN %d" % (sim.finish_ticks / ShooterSim.TICK_RATE + 1), HORIZONTAL_ALIGNMENT_CENTER, 200, 16, Color("5fd3f3"))
+		draw_string(_font, Vector2(screen.x / 2 - 100, screen.y / 2), ("EXIT OPEN %d" if sim.sees_open_exit() else "PICK IT UP %d") % (sim.finish_ticks / ShooterSim.TICK_RATE + 1), HORIZONTAL_ALIGNMENT_CENTER, 200, 16, Color("5fd3f3"))
 	if sim is ArenaSim:
 		var arena: ArenaSim = sim
 		var wait := arena.seconds_to_wave()

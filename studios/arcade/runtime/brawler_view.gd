@@ -148,6 +148,7 @@ func _draw() -> void:
 	for exit in s.exits:
 		if _visible(s.exit_pos(exit)):
 			ExitArt.draw(self, exit["look"], frame.to_screen(s.exit_pos(exit)).floor(), 1.0, exit["open"], s.tick + _leaving, s.can_leave(exit) and not s.is_over())
+			_draw_needed(exit, Vector2(0, -46 if exit["top"] else -24))
 	_draw_decor("behind")
 	for m in _marks:
 		if m["kind"] == "ring":
@@ -194,6 +195,9 @@ func _draw_everyone(s: BrawlerSim) -> void:
 		all.append([float(d["y"]), _draw_piece.bind(d)])
 	for item in s.pickups:
 		all.append([item["pos"].y - 4.0, _draw_item.bind(item)])
+	for piece in s.placed:
+		if _visible(s.item_pos(piece)):
+			all.append([piece["y"] - 4.0, _draw_item.bind({"kind": piece["item"], "pos": s.item_pos(piece)})])
 	for b in _beaten:
 		all.append([b["pos"].y - 1.0, _draw_beaten.bind(b)])
 	for e in s.enemies:
@@ -263,6 +267,9 @@ func _draw_prop(p: Dictionary) -> void:
 
 func _draw_item(item: Dictionary) -> void:
 	_shadow(item["pos"], 7)
+	if sim.item_types.has(item["kind"]):
+		_draw_own_item(item["kind"], item["pos"] - Vector2(0, art.item_size(item["kind"]).y / 2.0 + 2))
+		return
 	var bob := roundf(sin(sim.tick / 12.0) * 1.5) - 2.0
 	ItemArt.draw(self, item["kind"], frame.to_screen(item["pos"]) + Vector2(0, bob), 1.0, Color(1.25, 1.25, 1.25) if (sim.tick / 10) % 3 == 0 else Color.WHITE)
 
@@ -485,6 +492,7 @@ func _draw_hud(screen: Vector2) -> void:
 	_text(Vector2(screen.x - 104, 13), "%07d" % s.score, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, 98)
 	if not is_equal_approx(s.multiplier, 1.0):
 		_text(Vector2(screen.x - 104, 23), "x%s" % str(snappedf(s.multiplier, 0.01)), Color("ffd166"), HORIZONTAL_ALIGNMENT_RIGHT, 98)
+	_draw_items(Vector2(screen.x - 4, 34), 3)
 	if s.streak > 1:
 		_text(Vector2(6, 48), "%d" % s.streak, Color("ffd166"), HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
 		_text(Vector2(7 + 10 * str(s.streak).length(), 48), "HITS", Color("5fd3f3"))

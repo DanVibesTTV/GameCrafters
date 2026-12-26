@@ -35,7 +35,7 @@ const PAGE := 9
 const MAX_PAGES := 9
 ## The parts of a definition that each level has for itself. "start" (where the
 ## player begins) and "rules" are kept as well, see [method _take_out].
-const LEVEL_KEYS := ["field", "enemies", "waves", "blocks", "sections", "segments", "props", "decor", "arena", "background", "music", "exits"]
+const LEVEL_KEYS := ["field", "enemies", "waves", "blocks", "sections", "segments", "props", "decor", "arena", "background", "music", "exits", "placed_items"]
 ## Settings of rule blocks that name a part of one level.
 const LEVEL_PARAMS := ["wave", "block_section", "segment", "exit"]
 

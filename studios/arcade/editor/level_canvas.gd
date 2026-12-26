@@ -24,7 +24,7 @@ const PICK_RADIUS := 10.0
 ## Outline colours for waves on the map, by wave order.
 const WAVE_COLORS := [Color("ffd166"), Color("06d6a0"), Color("ef476f"), Color("118ab2"), Color("c77dff"), Color("f78c6b")]
 
-## "select", "player", "erase", "exit", an enemy type id or a terrain block id
+## "select", "player", "erase", "exit", "item" ([member item]), an enemy type id or a terrain block id
 ## (built-in or one of the game's own).
 var tool := "select"
 var definition: Dictionary
@@ -40,8 +40,11 @@ var selected_blocks: Array[int] = []
 
 ## The selected exit, or -1.
 var exit := -1
+## The own item the tool "item" places, and the selected placed one, or -1.
+var item := ""
+var placed := -1
 
-enum Drag { NONE, PLAYER, GROUP, BOX, BLOCKS, EXIT }
+enum Drag { NONE, PLAYER, GROUP, BOX, BLOCKS, EXIT, ITEM }
 var _drag := Drag.NONE
 var _drag_start := Vector2.ZERO          # level coords where a group drag started
 var _drag_origins := {}                  # enemy index -> Vector2(x, at) at drag start
@@ -159,6 +162,7 @@ func _scroll_to(items: Array, indices: Array) -> void:
 
 func select_exit(index: int, scroll_to := false) -> void:
 	exit = index
+	placed = -1
 	exit_selected.emit(index)
 	if scroll_to and index >= 0:
 		_scroll_to_exit()
@@ -191,7 +195,39 @@ func _add_exit(p: Vector2) -> bool:
 	return true
 
 
+## Selects an item that lies in the level, or none (-1).
+func select_placed(index: int) -> void:
+	select_exit(-1)
+	placed = index
+
+
+func remove_placed(index: int) -> void:
+	definition["placed_items"].remove_at(index)
+	select_placed(-1)
+	changed.emit()
+
+
+## The placed item at a point of the level, or -1.
+func _pick_placed(p: Vector2) -> int:
+	return definition.get("placed_items", []).find_custom(func(i): return p.distance_to(Vector2(i["x"], i["at"])) <= 9.0)
+
+
+## Places the picked item at a point of the level. False if there are too many.
+func _add_placed(p: Vector2) -> bool:
+	if not art.item_types.has(item):
+		return false
+	var index := GameItems.place(definition, item, p)
+	if index < 0:
+		return false
+	select_placed(index)
+	changed.emit()
+	return true
+
+
 func delete_selected() -> void:
+	if placed >= 0:
+		remove_placed(placed)
+		return
 	if exit >= 0:
 		remove_exit(exit)
 		return
@@ -266,7 +302,7 @@ func _gui_input(event: InputEvent) -> void:
 		_on_drag(event.position)
 		accept_event()
 	elif event is InputEventKey and event.pressed and (event.keycode == KEY_DELETE or event.keycode == KEY_BACKSPACE):
-		if exit >= 0 or not selected.is_empty() or not selected_blocks.is_empty():
+		if exit >= 0 or placed >= 0 or not selected.is_empty() or not selected_blocks.is_empty():
 			delete_selected()
 			accept_event()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_A and event.ctrl_pressed:
@@ -279,6 +315,16 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 	if tool == "exit":
 		if _add_exit(p):
 			_drag = Drag.EXIT
+		return
+	if tool == "item":
+		_set_selection([])
+		if _add_placed(p):
+			_drag = Drag.ITEM
+		return
+	if tool == "select" and _pick(p) == -2 and _pick_placed(p) >= 0:
+		_set_selection([])
+		select_placed(_pick_placed(p))
+		_drag = Drag.ITEM
 		return
 	if tool == "select" and _pick(p) == -2 and _pick_exit(p) >= 0:
 		_set_selection([])
@@ -413,6 +459,9 @@ func _on_drag(screen_pos: Vector2) -> void:
 		Drag.EXIT:
 			LevelExits.put(definition, exit, p)
 			changed.emit()
+		Drag.ITEM:
+			GameItems.put(definition, placed, p)
+			changed.emit()
 	queue_redraw()
 
 
@@ -515,7 +564,9 @@ func _erase_at(p: Vector2) -> bool:
 		_set_selection([])
 		changed.emit()
 		return true
-	if _set_block(p, ""):
+	if _pick_placed(p) >= 0:
+		remove_placed(_pick_placed(p))
+	elif _set_block(p, ""):
 		changed.emit()
 	elif _pick_exit(p) >= 0:
 		remove_exit(_pick_exit(p))
@@ -568,6 +619,8 @@ func _draw_minimap() -> void:
 			draw_rect(Rect2(part.position, part.size.max(Vector2.ONE)), Color(art.block_color(b["type"]), 0.8))
 	for e in definition["enemies"]:
 		draw_rect(Rect2(_minimap_part(e["x"], e["at"], 0, 0).position - Vector2(1, 1), Vector2(3, 3)), art.enemy_color(e["type"]))
+	for i in definition.get("placed_items", []):
+		draw_rect(Rect2(_minimap_part(i["x"], i["at"], 0, 0).position - Vector2(1, 1), Vector2(3, 3)), Color("ffd166"))
 	for e in definition.get("exits", []):
 		draw_rect(Rect2(_minimap_part(e["x"], e["at"], 0, 0).position - Vector2(2, 2), Vector2(5, 5)), Color("5fd3f3"))
 	var win := _minimap_part(0, view_bottom, field_size().x, visible_length())
@@ -657,8 +710,26 @@ func _draw_exits() -> void:
 		var at := level_to_screen(exits[i]["x"], exits[i]["at"])
 		ExitArt.draw(self, exits[i]["look"], at, pixel_scale(), exits[i]["open"])
 		_label_exit(i, at + Vector2(0, 26 * pixel_scale()))
+		_draw_needed(exits[i], at)
 		if i == exit:
 			draw_rect(Rect2(at, Vector2.ZERO).grow(17 * pixel_scale()), Color.WHITE, false, 1.0)
+
+
+## Over a locked exit: the item that opens it.
+func _draw_needed(e: Dictionary, at: Vector2) -> void:
+	if not e["open"] and art.item_types.has(e.get("needs", "")):
+		draw_circle(at, 9.0 * pixel_scale(), Color("10142b", 0.85))
+		art.draw_item(self, e["needs"], at, pixel_scale(), 12.0 * pixel_scale())
+
+
+func _draw_placed() -> void:
+	var items: Array = definition.get("placed_items", [])
+	for i in items.size():
+		var at := level_to_screen(items[i]["x"], items[i]["at"])
+		if art.item_types.has(items[i]["item"]):
+			art.draw_item(self, items[i]["item"], at, pixel_scale())
+		if i == placed:
+			draw_rect(Rect2(at, Vector2.ZERO).grow(10 * pixel_scale()), Color.WHITE, false, 1.0)
 
 
 ## The name of an exit and where it leads, centered under a point.
@@ -723,6 +794,7 @@ func _draw() -> void:
 	draw_rect(level_rect(0, view_bottom, width, visible_length()), Color(1, 1, 1, 0.25), false, 1.0)
 	_draw_exits()
 	_draw_blocks()
+	_draw_placed()
 	_draw_waves()
 	# Enemies.
 	var enemies: Array = definition["enemies"]
@@ -764,6 +836,7 @@ func _draw_arena() -> void:
 	draw_rect(map, Color(0.37, 0.83, 0.95, 0.5), false, 1.0)
 	_draw_exits()
 	_draw_blocks()
+	_draw_placed()
 	_draw_selection_box()
 	var ship := level_to_screen(definition["player"]["x"], _player_at())
 	art.draw_player(self, ship, s)

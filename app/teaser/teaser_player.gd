@@ -134,6 +134,8 @@ func _show_title() -> void:
 	_hint.text = "Move: arrows or WASD   Fire: Space   Pause: P or Esc\nGamepad: D-pad, A, Start"
 	if runtime and runtime.get_genre() == ArcadeFormat.GENRE_BRAWLER:
 		_hint.text = "Walk: arrows or WASD   Hit: Space or J   Jump: X or K   Special: C or L\nPause: P or Esc   Gamepad: D-pad, A, B, X, Start"
+	if runtime and GameItems.has_inventory(runtime.definition):
+		_hint.text += "\nInventory: I, or Y on a gamepad"
 
 
 func _start() -> void:

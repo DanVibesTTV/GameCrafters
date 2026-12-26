@@ -14,6 +14,8 @@ extends RefCounted
 const TICK_RATE := 60
 ## How long a ship can still fly into an open exit once the level is beaten.
 const FINISH_TICKS := 8 * TICK_RATE
+## A locked exit says at most this often what it needs.
+const REFUSE_TICKS := 90
 const DT := 1.0 / TICK_RATE
 const PLAYER_RADIUS := 4.0
 ## Half the size of the ship's box against terrain blocks.
@@ -77,7 +79,19 @@ var level_complete_sent := false
 ## What the player brings from the level before (see [method carry_over]). Set
 ## before [method setup]; empty in the first level.
 var carried := {}
-## The ways to other levels: {id, name, x, at, look, top, to, open}
+## The game's own items (GameItems.catalog), and how many the player has: id -> count.
+var item_types := {}
+var items := {}
+## Items with a use are kept for the bag. Otherwise they work right away.
+var inventory := false
+## Own items lying around in the level: {id, item, x, at or y}
+var placed: Array[Dictionary] = []
+## Ids of placed items that were taken and exits an item opened, in any earlier
+## visit to this level. The runtime keeps both lists for the whole game.
+var taken := []
+var unlocked := []
+var _refused_tick := -REFUSE_TICKS
+## The ways to other levels: {id, name, x, at, look, top, to, open, needs, keeps}
 var exits: Array[Dictionary] = []
 ## The level that the exit the player took leads to, or "".
 var exit_to := ""
@@ -185,7 +199,13 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 	interpreter = BlockInterpreter.new(program, _queries(), _actions())
 	interpreter.runtime_error.connect(func(msg): rule_errors.append(msg))
 	for e in definition.get("exits", []):
-		exits.append(e.merged({"top": LevelExits.is_top(e)}))
+		exits.append(e.merged({"top": LevelExits.is_top(e), "open": e["open"] or e["id"] in unlocked}, true))
+	item_types = GameItems.catalog(definition)
+	inventory = GameItems.has_inventory(definition)
+	placed.assign(definition.get("placed_items", []).filter(func(p): return not p["id"] in taken))
+	for id in item_types:
+		if item_types[id]["start"] > 0:
+			items[id] = mini(int(item_types[id]["start"]), int(item_types[id]["max"]))
 	if carried.is_empty():
 		_dispatch(ShooterBlocks.EVENT_GAME_START, {})
 	else:
@@ -195,13 +215,14 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 		weapon = carried["weapon"]
 		shield = carried["shield"]
 		interpreter.variables = carried["variables"].duplicate()
+		items = carried["items"].duplicate()
 	_dispatch(ShooterBlocks.EVENT_LEVEL_START, {})
 
 
 ## What goes along into the next level. Health is full again there.
 func carry_over() -> Dictionary:
 	return {"score": score, "multiplier": multiplier, "lives": maxi(1, player_lives), "weapon": weapon, "shield": shield,
-		"variables": interpreter.variables}
+		"variables": interpreter.variables, "items": items}
 
 
 func is_over() -> bool:
@@ -224,6 +245,7 @@ func step(controls: Dictionary) -> void:
 	_move_enemies()
 	_move_bullets()
 	_move_pickups()
+	_look_for_items()
 	_report_broken_blocks()
 	_collide()
 	_look_for_exits(controls)
@@ -248,36 +270,55 @@ func results() -> Dictionary:
 ## Where an exit is on the field: its middle, or where a fighter walks into it.
 ## Those on the last screen of a level stay in sight until it is over.
 func exit_pos(exit: Dictionary) -> Vector2:
-	return Vector2(exit["x"], minf(distance, maxf(0.0, level_length - field.y)) + field.y - exit["at"])
+	return _on_field(exit)
+
+
+func _on_field(thing: Dictionary) -> Vector2:
+	return Vector2(thing["x"], minf(distance, maxf(0.0, level_length - field.y)) + field.y - thing["at"])
 
 
 ## Ends the beaten level, on every tick until it is over. With an open exit in
 ## sight, the player first gets some time to take it instead of the way on.
 func _finish() -> void:
 	if finish_ticks < 0:
-		finish_ticks = FINISH_TICKS if _sees_open_exit() else 0
+		finish_ticks = FINISH_TICKS if sees_open_exit() or _sees_items() else 0
 		if finish_ticks > 0:
 			_event(&"way_choice", {})
 	else:
-		finish_ticks -= 1
+		finish_ticks = finish_ticks - 1 if sees_open_exit() or _sees_items() else 0
 	if finish_ticks == 0:
 		_end("win")
 
 
 ## The rule "Level complete: Win the game" is in every new game. It leaves the
-## end to [method _finish], so that an exit can still be taken.
+## end to [method _finish], so that an exit or an item can still be taken.
 func _win_by_rule() -> void:
-	if exits.is_empty() or not level_complete_sent:
+	if exits.is_empty() and not _sees_items() or not level_complete_sent:
 		_end("win")
 
 
-func _sees_open_exit() -> bool:
-	return exits.any(func(e): return e["open"] and exit_pos(e).y >= 0 and exit_pos(e).y <= field.y)
+func sees_open_exit() -> bool:
+	return exits.any(func(e): return is_free(e) and _in_sight(exit_pos(e)))
+
+
+## An own item, such as a key the last enemy dropped, that the player can still get.
+func _sees_items() -> bool:
+	return placed.any(func(p): return _can_take(p["item"]) and _in_sight(item_pos(p))) \
+		or pickups.any(func(p): return item_types.has(p["kind"]) and _can_take(p["kind"]) and _in_sight(p["pos"]))
+
+
+func _in_sight(pos: Vector2) -> bool:
+	return pos.y >= 0 and pos.y <= field.y
+
+
+## True for an exit that is open, or that the player has the item for.
+func is_free(exit: Dictionary) -> bool:
+	return exit["open"] or items.get(exit.get("needs", ""), 0) > 0
 
 
 ## True when nothing keeps the player from using this exit.
 func can_leave(exit: Dictionary) -> bool:
-	return exit["open"]
+	return is_free(exit)
 
 
 func _at_exit(exit: Dictionary, _controls: Dictionary) -> bool:
@@ -289,9 +330,28 @@ func _look_for_exits(controls: Dictionary) -> void:
 		if is_over() or player_lives <= 0:
 			return
 		if can_leave(exit) and _at_exit(exit, controls):
+			if not exit["open"]:
+				_unlock(exit)
 			exit_to = exit["to"]
 			_dispatch(ShooterBlocks.EVENT_EXIT_TAKEN, {"exit": exit["id"], "pos": exit_pos(exit)})
 			_end("win")
+
+
+		elif not is_free(exit) and exit.get("needs", "") != "" and _touches(exit, controls) and tick - _refused_tick >= REFUSE_TICKS:
+			_refused_tick = tick
+			_event(&"message", {"text": "NEEDS %s" % String(item_types[exit["needs"]]["name"]).to_upper()})
+
+
+func _touches(exit: Dictionary, controls: Dictionary) -> bool:
+	return _at_exit(exit, controls)
+
+
+## Opens an exit with the item it needs, for the whole game.
+func _unlock(exit: Dictionary) -> void:
+	if not exit.get("keeps", false):
+		_lose_item(exit["needs"], 1)
+	unlocked.append(exit["id"])
+	_open_exit(exit["id"])
 
 
 func _open_exit(id: String) -> void:
@@ -299,6 +359,81 @@ func _open_exit(id: String) -> void:
 		if exit["id"] == id and not exit["open"]:
 			exit["open"] = true
 			_event(&"exit_opened", {"exit": id, "pos": exit_pos(exit)})
+
+
+# --- Own items ----------------------------------------------------------------
+
+## Where a placed item is on the field.
+func item_pos(piece: Dictionary) -> Vector2:
+	return _on_field(piece)
+
+
+func _reaches(pos: Vector2) -> bool:
+	return player_lives > 0 and pos.distance_to(player_pos) <= PICKUP_RADIUS
+
+
+## Picks up placed items the player touches. They are gone for the whole game.
+func _look_for_items() -> void:
+	for i in range(placed.size() - 1, -1, -1):
+		var piece: Dictionary = placed[i]
+		if _reaches(item_pos(piece)) and _can_take(piece["item"]):
+			placed.remove_at(i)
+			taken.append(piece["id"])
+			_collect(piece["item"], item_pos(piece))
+
+
+func _works_at_once(id: String) -> bool:
+	return not inventory and not item_types[id]["use"] in GameItems.USES
+
+
+## False for an own item the player cannot carry any more of. It stays where it is.
+func _can_take(kind: String) -> bool:
+	return not item_types.has(kind) or _works_at_once(kind) or items.get(kind, 0) < int(item_types[kind]["max"])
+
+
+## The player gets something that lay around: a power-up or an own item.
+func _collect(kind: String, pos: Vector2) -> void:
+	if not item_types.has(kind):
+		_apply_powerup(kind)
+		_dispatch(ShooterBlocks.EVENT_POWERUP_COLLECTED, {"powerup": kind, "pos": pos})
+		return
+	if not _works_at_once(kind):
+		_get_item(kind, 1)
+	_dispatch(ShooterBlocks.EVENT_ITEM_TAKEN, {"item": kind, "pos": pos})
+	if _works_at_once(kind):
+		_have_effect(kind)
+
+
+func _get_item(id: String, count: int) -> void:
+	items[id] = mini(items.get(id, 0) + count, int(item_types[id]["max"]))
+	_event(&"message", {"text": String(item_types[id]["name"]).to_upper()})
+
+
+func _lose_item(id: String, count: int) -> void:
+	items[id] = maxi(0, items.get(id, 0) - count)
+
+
+## The player uses an item from the bag. That uses it up.
+func use_item(id: String) -> void:
+	if is_over() or items.get(id, 0) <= 0 or item_types[id]["use"] == "":
+		return
+	_lose_item(id, 1)
+	_have_effect(id)
+
+
+func _have_effect(id: String) -> void:
+	if not item_types[id]["use"] in GameItems.USES:
+		_apply_powerup(item_types[id]["use"])
+	_dispatch(ShooterBlocks.EVENT_ITEM_USED, {"item": id, "pos": player_pos})
+
+
+## "Give own item". One that works at once does so [param count] times.
+func _give_item(id: String, count: int) -> void:
+	if not _works_at_once(id):
+		_get_item(id, count)
+		return
+	for i in count:
+		_have_effect(id)
 
 
 # --- Simulation ---------------------------------------------------------------
@@ -775,10 +910,9 @@ func _move_pickups() -> void:
 	for i in range(pickups.size() - 1, -1, -1):
 		var pk: Dictionary = pickups[i]
 		pk["pos"].y += PICKUP_SPEED * DT
-		if pk["pos"].distance_to(player_pos) <= PICKUP_RADIUS and player_lives > 0:
+		if _reaches(pk["pos"]) and _can_take(pk["kind"]):
 			pickups.remove_at(i)
-			_apply_powerup(pk["kind"])
-			_dispatch(ShooterBlocks.EVENT_POWERUP_COLLECTED, {"powerup": pk["kind"], "pos": pk["pos"]})
+			_collect(pk["kind"], pk["pos"])
 		elif pk["pos"].y > field.y + 8:
 			pickups.remove_at(i)
 
@@ -789,7 +923,7 @@ func _default_spot() -> Vector2:
 
 
 func _drop_powerup(kind: String, pos: Vector2) -> void:
-	if pickups.size() < MAX_PICKUPS and kind in ShooterBlocks.POWERUPS:
+	if pickups.size() < MAX_PICKUPS and (kind in ShooterBlocks.POWERUPS or item_types.has(kind)):
 		pickups.append({"kind": kind, "pos": Vector2(clampf(pos.x, 8, field.x - 8), maxf(pos.y, 16.0))})
 
 
@@ -983,6 +1117,8 @@ func _queries() -> Dictionary:
 		"chance": func(p, _ctx): return rng.randi_range(1, 100) <= int(p["percent"]),
 		"section_is": func(p, ctx): return ctx.get("section", "") == p["section"],
 		"section_was_passed": func(p, _ctx): return _sections_passed.has(p["section"]),
+		"own_item_is": func(p, ctx): return ctx.get("item", "") == p["item"],
+		"has_own_item": func(p, _ctx): return items.get(p["item"], 0) >= int(p["count"]),
 		"exit_is": func(p, ctx): return ctx.get("exit", "") == p["exit"],
 		"ship_passed": func(p, _ctx): return ship_reach >= float(p["distance"]),
 		"weapon_is": func(p, _ctx): return weapon == p["weapon"],
@@ -1029,6 +1165,9 @@ func _actions() -> Dictionary:
 		"clear_bullets": func(_p, _ctx): enemy_bullets.clear(),
 		"send_wave": func(p, _ctx): _send_wave(String(p["wave"])),
 		"open_exit": func(p, _ctx): _open_exit(String(p["exit"])),
+		"drop_own_item": func(p, ctx): _drop_powerup(String(p["item"]), ctx["pos"] if ctx.has("pos") else _default_spot()),
+		"give_own_item": func(p, _ctx): _give_item(String(p["item"]), int(p["count"])),
+		"take_own_item": func(p, _ctx): _lose_item(String(p["item"]), int(p["count"])),
 		"set_scroll_speed": func(p, _ctx): scroll_speed = float(p["speed"]),
 		"show_message": func(p, _ctx): _event(&"message", {"text": String(p["text"]).left(32)}),
 		"win_game": func(_p, _ctx): _win_by_rule(),

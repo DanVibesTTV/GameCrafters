@@ -12,6 +12,7 @@ const ACTIONS := {
 	"arcade_fire": [KEY_SPACE, KEY_J],
 	"arcade_jump": [KEY_X, KEY_K],
 	"arcade_special": [KEY_C, KEY_L],
+	"arcade_bag": [KEY_I],
 	"arcade_pause": [KEY_ESCAPE, KEY_P],
 	"arcade_nudge_left": [KEY_Q],
 	"arcade_nudge_right": [KEY_E],
@@ -24,6 +25,7 @@ const PAD_BUTTONS := {
 	"arcade_fire": JOY_BUTTON_A,
 	"arcade_jump": JOY_BUTTON_B,
 	"arcade_special": JOY_BUTTON_X,
+	"arcade_bag": JOY_BUTTON_Y,
 	"arcade_pause": JOY_BUTTON_START,
 	"arcade_nudge_left": JOY_BUTTON_LEFT_SHOULDER,
 	"arcade_nudge_right": JOY_BUTTON_RIGHT_SHOULDER,
@@ -69,6 +71,7 @@ static func read_controls() -> Dictionary:
 		"fire": Input.is_action_pressed("arcade_fire"),
 		"jump": Input.is_action_pressed("arcade_jump"),
 		"special": Input.is_action_pressed("arcade_special"),
+		"bag": Input.is_action_pressed("arcade_bag"),
 		"aim_x": aim.x,
 		"aim_y": aim.y,
 	}

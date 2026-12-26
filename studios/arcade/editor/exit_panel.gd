@@ -23,7 +23,10 @@ var _shown := []
 var _name := LineEdit.new()
 var _to := OptionButton.new()
 var _look := OptionButton.new()
-var _open := CheckBox.new()
+var _opens := OptionButton.new()
+var _keeps := CheckBox.new()
+## What the picker for how it opens offers: "" (open), "rule", or the id of an item.
+var _ways: Array = []
 ## The levels and looks in the pickers.
 var _targets: Array = []
 var _looks: Array = []
@@ -54,13 +57,15 @@ func _init() -> void:
 	_row("Looks like", _look).item_selected.connect(func(i):
 		_exit()["look"] = _looks[i]
 		_edited())
-	_open.text = "Open from the start"
-	_open.tooltip_text = "Off: locked until a rule uses \"Open exit\", for example when a wave is beaten"
-	_open.focus_mode = Control.FOCUS_NONE
-	_open.toggled.connect(func(on):
-		_exit()["open"] = on
+	_row("Opens", _opens).item_selected.connect(func(i): open_with(_ways[i]))
+	_opens.tooltip_text = "Locked exits open by a rule with \"Open exit\", for example when a wave is beaten, or for a player who has an item"
+	_keeps.text = "Player keeps the item"
+	_keeps.tooltip_text = "Off: opening the exit uses the item up. The exit stays open for the whole game."
+	_keeps.focus_mode = Control.FOCUS_NONE
+	_keeps.toggled.connect(func(on):
+		_exit()["keeps"] = on
 		_edited())
-	_settings.add_child(_open)
+	_settings.add_child(_keeps)
 
 
 func _row(text: String, pick: OptionButton) -> OptionButton:
@@ -80,6 +85,19 @@ func _row(text: String, pick: OptionButton) -> OptionButton:
 
 func _exit() -> Dictionary:
 	return _definition["exits"][_selected]
+
+
+## Sets how the selected exit opens: "" from the start, "rule", or an item's id.
+func open_with(way: String) -> void:
+	var exit := _exit()
+	exit["open"] = way == ""
+	if way in ["", "rule"]:
+		exit.erase("needs")
+		exit.erase("keeps")
+	else:
+		exit["needs"] = way
+	select(_selected)
+	_edited()
 
 
 func _edited() -> void:
@@ -124,7 +142,17 @@ func select(index: int) -> void:
 	for look in _looks:
 		_look.add_item(LevelExits.looks(_definition)[look]["label"])
 	_look.select(_looks.find(exit["look"]))
-	_open.set_pressed_no_signal(exit["open"])
+	_ways = ["", "rule"]
+	_opens.clear()
+	_opens.add_item("From the start")
+	_opens.add_item("By a rule")
+	for item in GameItems.of(_definition):
+		_ways.append(item["id"])
+		_opens.add_item("With: " + item["name"])
+	# An item that was deleted shows as no choice.
+	_opens.select(0 if exit["open"] else (1 if exit.get("needs", "") == "" else _ways.find(exit["needs"])))
+	_keeps.visible = not exit["open"] and exit.get("needs", "") != ""
+	_keeps.set_pressed_no_signal(exit.get("keeps", false))
 
 
 func _show_rows() -> void:

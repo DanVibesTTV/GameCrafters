@@ -98,6 +98,7 @@ var _guide: GuidedStart
 var _level_bar: LevelBar
 var _first_add: Button
 var _exits: ExitPanel
+var _items: ItemPanel
 ## How many of the shown rules are the whole game's.
 var _shared_shown := 0
 var _level_map: LevelMapDialog
@@ -195,6 +196,7 @@ func _load_into_ui(status: String) -> void:
 	_apply_scroll_direction()
 	_canvas.set_definition(document["definition"], document.get("assets", {}))
 	_use_select_tool()
+	_show_items()
 	var def: Dictionary = document["definition"]
 	_title_edit.text = document["manifest"]["title"]
 	_settings["lives"].set_value_no_signal(def["player"]["lives"])
@@ -344,6 +346,11 @@ func _show_levels() -> void:
 	if several:
 		_level_bar.show_levels(document["definition"])
 	_exits.show_exits(document["definition"])
+
+
+func _show_items() -> void:
+	_stage.art = _canvas.art
+	_items.show_items(document["definition"], _canvas.art)
 
 
 func _add_level() -> void:
@@ -750,11 +757,12 @@ func _start_playtest() -> void:
 	_playtest_button.theme_type_variation = "StudioStop"
 	get_viewport().gui_release_focus()
 	_runtime.start()
+	var bag := " I opens the inventory." if GameItems.has_inventory(document["definition"]) else ""
 	if _walking():
-		_set_status("Playtesting. Arrows/WASD walk, Space or J hits, X or K jumps, C or L is the special attack. Walk into an enemy to grab it. Esc pauses.")
+		_set_status("Playtesting. Arrows/WASD walk, Space or J hits, X or K jumps, C or L is the special attack. Walk into an enemy to grab it. Esc pauses." + bag)
 		return
 	_set_status("Playtesting. Arrows/WASD move, %s, Esc pauses." % ("Space fires" if not _still() else {
-		"free": "the mouse aims and fires", "move": "Space fires where you fly", "auto": "the ship fires by itself"}[document["definition"]["player"]["aim"]]))
+		"free": "the mouse aims and fires", "move": "Space fires where you fly", "auto": "the ship fires by itself"}[document["definition"]["player"]["aim"]]) + bag)
 
 
 func _restart_playtest() -> void:
@@ -1110,6 +1118,7 @@ func _rebuild_rules() -> void:
 			row.value_label = BrawlerBlocks.value_label
 			row.choices["segment"] = document["definition"]["segments"].map(func(s): return {"id": s["id"], "label": s["name"]})
 		row.choices["exit"] = def.get("exits", []).map(func(e): return {"id": e["id"], "label": e["name"]})
+		row.choices["item"] = GameItems.of(def).map(func(i): return {"id": i["id"], "label": i["name"]})
 		row.setup(rules[i], ShooterBlocks.library_for(document["definition"]), i, document["definition"]["waves"])
 		_place_rule(row, i)
 		row.changed.connect(_on_rule_changed.bind(row))
@@ -1199,6 +1208,7 @@ func _add_rule() -> void:
 func _on_types_changed() -> void:
 	_canvas.art = GameArt.new(document["definition"], document.get("assets", {}))
 	_show_background()
+	_show_items()
 	_sound_panel.enemy_types = _canvas.art.enemy_types
 	_sound_panel.refresh()
 	_rebuild_hitpoints()
@@ -1416,7 +1426,25 @@ func _build_left_panel() -> Control:
 	_exits.picked.connect(func(i): _canvas.select_exit(i, true))
 	_exits.remove_requested.connect(func(i): _canvas.remove_exit(i))
 	panel.add_child(_exits)
+	_items = ItemPanel.new()
+	_items.tool_group = group
+	_items.changed.connect(_on_changed)
+	_items.items_changed.connect(func():
+		_sprite_panel.drop_unused()
+		_on_types_changed())
+	_items.picked.connect(func(id):
+		_canvas.tool = "item"
+		_canvas.item = id
+		_sprite_panel.clear_tool()
+		_set_status("Click on the map to place it, and drag to move it. Delete or right click takes it away."))
+	_items.removed.connect(func(id):
+		_canvas.select_placed(-1)
+		if _canvas.tool == "item" and _canvas.item == id:
+			_use_select_tool())
+	panel.add_child(_items)
 	_sprite_panel = SpritePanel.new()
+	_items.sprites_provider = _sprite_panel.small_sprites
+	_items.store_sprite = _sprite_panel.store
 	_sprite_panel.tool_group = group
 	_sprite_panel.changed.connect(_on_types_changed)
 	_sprite_panel.tool_picked.connect(_on_own_tool)
