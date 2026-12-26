@@ -90,6 +90,10 @@ var placed: Array[Dictionary] = []
 ## visit to this level. The runtime keeps both lists for the whole game.
 var taken := []
 var unlocked := []
+## Places in the level where a story text starts: {id, story, x, at or y, again}.
+## [member heard] are the ids of those that already did, kept by the runtime too.
+var spots: Array[Dictionary] = []
+var heard := []
 var _refused_tick := -REFUSE_TICKS
 ## The ways to other levels: {id, name, x, at, look, top, to, open, needs, keeps}
 var exits: Array[Dictionary] = []
@@ -203,6 +207,7 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 	item_types = GameItems.catalog(definition)
 	inventory = GameItems.has_inventory(definition)
 	placed.assign(definition.get("placed_items", []).filter(func(p): return not p["id"] in taken))
+	spots.assign(definition.get("story_spots", []).filter(func(s): return not s["id"] in heard))
 	for id in item_types:
 		if item_types[id]["start"] > 0:
 			items[id] = mini(int(item_types[id]["start"]), int(item_types[id]["max"]))
@@ -246,6 +251,7 @@ func step(controls: Dictionary) -> void:
 	_move_bullets()
 	_move_pickups()
 	_look_for_items()
+	_look_for_spots()
 	_report_broken_blocks()
 	_collide()
 	_look_for_exits(controls)
@@ -434,6 +440,29 @@ func _give_item(id: String, count: int) -> void:
 		return
 	for i in count:
 		_have_effect(id)
+
+
+# --- Story --------------------------------------------------------------------
+
+## Starts the story texts whose place the player has reached.
+func _look_for_spots() -> void:
+	for i in range(spots.size() - 1, -1, -1):
+		var spot: Dictionary = spots[i]
+		if player_lives > 0 and _has_reached(spot):
+			spots.remove_at(i)
+			if not spot["again"]:
+				heard.append(spot["id"])
+			_event(&"story", {"story": spot["story"]})
+
+
+func _has_reached(spot: Dictionary) -> bool:
+	return ship_reach >= spot["at"]
+
+
+## The runtime calls this when a text was clicked away or has gone by.
+func story_ended(id: String) -> void:
+	if not is_over():
+		_dispatch(ShooterBlocks.EVENT_STORY_ENDED, {"story": id})
 
 
 # --- Simulation ---------------------------------------------------------------
@@ -1119,6 +1148,7 @@ func _queries() -> Dictionary:
 		"section_was_passed": func(p, _ctx): return _sections_passed.has(p["section"]),
 		"own_item_is": func(p, ctx): return ctx.get("item", "") == p["item"],
 		"has_own_item": func(p, _ctx): return items.get(p["item"], 0) >= int(p["count"]),
+		"story_is": func(p, ctx): return ctx.get("story", "") == p["story"],
 		"exit_is": func(p, ctx): return ctx.get("exit", "") == p["exit"],
 		"ship_passed": func(p, _ctx): return ship_reach >= float(p["distance"]),
 		"weapon_is": func(p, _ctx): return weapon == p["weapon"],
@@ -1165,6 +1195,7 @@ func _actions() -> Dictionary:
 		"clear_bullets": func(_p, _ctx): enemy_bullets.clear(),
 		"send_wave": func(p, _ctx): _send_wave(String(p["wave"])),
 		"open_exit": func(p, _ctx): _open_exit(String(p["exit"])),
+		"show_story": func(p, _ctx): _event(&"story", {"story": String(p["story"])}),
 		"drop_own_item": func(p, ctx): _drop_powerup(String(p["item"]), ctx["pos"] if ctx.has("pos") else _default_spot()),
 		"give_own_item": func(p, _ctx): _give_item(String(p["item"]), int(p["count"])),
 		"take_own_item": func(p, _ctx): _lose_item(String(p["item"]), int(p["count"])),

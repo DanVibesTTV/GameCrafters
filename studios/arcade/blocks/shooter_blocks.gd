@@ -101,6 +101,7 @@ const EVENT_LEVEL_START := "level_start"
 const EVENT_EXIT_TAKEN := "exit_taken"
 const EVENT_ITEM_TAKEN := "item_taken"
 const EVENT_ITEM_USED := "item_used"
+const EVENT_STORY_ENDED := "story_ended"
 const EVENT_ENEMY_DESTROYED := "enemy_destroyed"
 const EVENT_ENEMY_SECOND := "enemy_second"
 const EVENT_ENEMY_ESCAPED := "enemy_escaped"
@@ -279,6 +280,8 @@ static func library() -> BlockLibrary:
 	lib.add_event(EVENT_EXIT_TAKEN, "Exit taken", ["exit"])
 	lib.add_event(EVENT_ITEM_TAKEN, "Own item picked up", ["item"])
 	lib.add_event(EVENT_ITEM_USED, "Own item used", ["item"])
+	# A conversation was clicked away, or a ticker has gone by.
+	lib.add_event(EVENT_STORY_ENDED, "Story text finished", ["story"])
 	lib.add_condition("enemy_type_is", "Enemy is", {"type": enemy_param}, "enemy_type")
 	lib.add_condition("cooldown", "Cooldown (seconds)", {"seconds": {"type": "int", "min": 1, "max": 120, "default": 5}}, "seconds")
 	lib.add_condition("enemy_health", "Enemy health at most (%)", {"percent": {"type": "int", "min": 1, "max": 100, "default": 50}}, "enemy")
@@ -295,6 +298,8 @@ static func library() -> BlockLibrary:
 	# "item" params name one of the game's own items; ArcadeFormat checks that it exists.
 	lib.add_condition("own_item_is", "Own item is", {"item": {"type": "item"}}, "item")
 	lib.add_condition("has_own_item", "Player has own item", {"item": {"type": "item"}, "count": {"type": "int", "min": 1, "max": GameItems.MAX_COUNT, "default": 1}})
+	# "story" params name one of the game's story texts; ArcadeFormat checks that it exists.
+	lib.add_condition("story_is", "Story text is", {"story": {"type": "story"}}, "story")
 	lib.add_condition("ship_passed", "Ship has passed distance", {"distance": {"type": "int", "min": 0, "max": 20000, "default": 600}})
 	lib.add_condition("chance", "Random chance (%)", {"percent": {"type": "int", "min": 1, "max": 100, "default": 25}})
 	lib.add_condition("weapon_is", "Ship weapon is", {"weapon": {"type": "enum", "values": WEAPONS}})
@@ -335,6 +340,7 @@ static func library() -> BlockLibrary:
 			{"item": {"type": "item"}, "count": {"type": "int", "min": 1, "max": GameItems.MAX_COUNT, "default": 1}})
 	lib.add_action("set_scroll_speed", "Set scroll speed", {"speed": {"type": "int", "min": 5, "max": 200, "default": 30}})
 	lib.add_action("show_message", "Show message", {"text": {"type": "string"}})
+	lib.add_action("show_story", "Show story text", {"story": {"type": "story"}})
 	lib.add_action("win_game", "Win the game")
 	lib.add_action("lose_game", "Lose the game")
 	# Music triggers. "section" params name a section of the game's song; ArcadeFormat checks it.

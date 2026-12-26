@@ -44,6 +44,15 @@ var _bag_held := false
 var _bag_at := ""
 ## The button that closed the bag must not also fire.
 var _wait_for_release := false
+## The conversation that shows, or null, and those that come after it (story ids).
+## The game waits until they are clicked away.
+var talk: StoryView
+var _talks := []
+## The ticker that runs, or null, and those that come after it.
+var ticker: TickerView
+var _tickers := []
+## Places whose story text has shown: level id -> ids of spots.
+var _heard := {}
 ## A beaten level stays on the screen this long before the map comes.
 const LEVEL_END_TICKS := 130
 ## The same after the player took an exit.
@@ -163,6 +172,7 @@ func _on_initialize() -> PackedStringArray:
 	_bag_at = ""
 	_taken.clear()
 	_unlocked.clear()
+	_heard.clear()
 	_ticks_before = 0
 	_done.clear()
 	_walked.clear()
@@ -179,6 +189,7 @@ func _on_initialize() -> PackedStringArray:
 ## brings from the level before.
 func _begin_level(carried: Dictionary) -> void:
 	_end_tick = 0
+	_drop_story()
 	if music:
 		# Rules on "Game starts" may pick another section before the music starts.
 		music.reset()
@@ -192,6 +203,7 @@ func _begin_level(carried: Dictionary) -> void:
 	sim.carried = carried
 	sim.taken = _taken.get_or_add(level_id, [])
 	sim.unlocked = _unlocked.get_or_add(level_id, [])
+	sim.heard = _heard.get_or_add(level_id, [])
 	sim.last_level = GameLevels.next_of(definition, level_id) == ""
 	sim.setup(level, program)
 	sim.interpreter.rule_fired.connect(func(e, i): rule_fired.emit(e, i))
@@ -226,6 +238,8 @@ func _on_unload() -> void:
 	view = null
 	map = null
 	bag = null
+	talk = null
+	ticker = null
 	sim = null
 	level_id = ""
 	level = {}
@@ -237,6 +251,8 @@ func _physics_process(_delta: float) -> void:
 	var controls: Dictionary = controls_provider.call()
 	if frame.still and definition["player"]["aim"] == "free":
 		_aim_with_pointer(controls)
+	if not _talks.is_empty() and pointer_provider.is_valid():
+		controls["click"] = pointer_provider.call().get("fire", false)
 	step_once(controls)
 
 
@@ -277,17 +293,20 @@ func step_once(controls: Dictionary) -> void:
 		if map.done:
 			_go_to_next_level()
 		return
-	if _step_bag(controls):
+	if _step_talk(controls) or _step_bag(controls):
 		return
 	if _wait_for_release:
 		_wait_for_release = controls.get("fire", false)
 		controls = controls.merged({"fire": false}, true)
 	sim.step(frame.to_field_controls(controls))
+	_step_ticker()
 	_flush_events()
 	if sounds:
 		sounds.after_tick(sim)
 	if view:
 		view.advance_effects()
+	if not _talks.is_empty():
+		return  # the end of the level waits, too
 	if not sim.is_over() or not lifecycle.is_in(GameLifecycle.State.RUNNING):
 		return
 	if sim.outcome == "win" and _next_level() != "":
@@ -329,6 +348,67 @@ func _close_bag() -> void:
 	bag = null
 
 
+# --- Story ----------------------------------------------------------------------------
+
+func _show_story(id: String) -> void:
+	var list := _tickers if GameStory.is_ticker(GameStory.find(definition, id)) else _talks
+	if not id in list:
+		list.append(id)
+
+
+## Runs a conversation. True while it shows, and the game waits.
+func _step_talk(controls: Dictionary) -> bool:
+	if _talks.is_empty():
+		return false
+	if talk == null:
+		talk = StoryView.new()
+		talk.setup(GameStory.find(definition, _talks[0]), view.art, frame.screen_size(), view.speaker_rect)
+		viewport.add_child(talk)
+	talk.step(controls)
+	if talk.done:
+		talk.queue_free()
+		talk = null
+		_wait_for_release = true
+		sim.story_ended(_talks.pop_front())
+		_flush_events()
+	return true
+
+
+func _step_ticker() -> void:
+	if ticker == null and not _tickers.is_empty():
+		var story := GameStory.find(definition, _tickers[0])
+		var top: bool = story["show"] == "top"
+		ticker = TickerView.new()
+		ticker.setup(story, frame.screen_size(), view.hud_height() if top else frame.screen_size().y - TickerView.HEIGHT)
+		viewport.add_child(ticker)
+		view.lowered = TickerView.HEIGHT if top else 0.0
+		view.lifted = 0.0 if top else TickerView.HEIGHT
+	if ticker == null:
+		return
+	ticker.step()
+	if ticker.done:
+		_drop_ticker()
+		sim.story_ended(_tickers.pop_front())
+
+
+func _drop_ticker() -> void:
+	if ticker:
+		ticker.queue_free()
+	ticker = null
+	if view:
+		view.lowered = 0.0
+		view.lifted = 0.0
+
+
+func _drop_story() -> void:
+	_drop_ticker()
+	if talk:
+		talk.queue_free()
+	talk = null
+	_talks.clear()
+	_tickers.clear()
+
+
 # --- From level to level ------------------------------------------------------------
 
 ## Where the player goes from the level just finished, or "" if the game ends.
@@ -345,6 +425,7 @@ func _open_map() -> void:
 		if not entry[1] in entry[0]:
 			entry[0].append(entry[1])
 	map = LevelMapView.new()
+	_drop_story()
 	map.setup(definition, view.art, frame.screen_size(), from, to, {"score": sim.score, "lives": sim.player_lives}, _done, _walked)
 	viewport.add_child(map)
 	view.visible = false
@@ -373,6 +454,8 @@ func _go_to_next_level() -> void:
 
 func _flush_events() -> void:
 	for ev in sim.events:
+		if ev.type == &"story":
+			_show_story(ev.data["story"])
 		if music and ev.type == &"music":
 			music.handle_event(ev.data)
 		if sounds:

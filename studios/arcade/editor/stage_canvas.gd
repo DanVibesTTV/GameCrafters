@@ -29,7 +29,7 @@ var decor := -1
 ## The segment picked last, which the map outlines.
 var segment := 0
 
-enum Hold { NONE, PLAYER, PROP, DECOR, EDGE, EXIT, ITEM }
+enum Hold { NONE, PLAYER, PROP, DECOR, EDGE, EXIT, ITEM, SPOT }
 var _hold := Hold.NONE
 var _hold_offset := Vector2.ZERO
 var _edge := -1
@@ -94,6 +94,15 @@ func select_placed(index: int) -> void:
 	super.select_placed(index)
 
 
+func select_spot(index: int) -> void:
+	select_prop(-1)
+	super.select_spot(index)
+
+
+func _spot_pos(s: Dictionary) -> Vector2:
+	return Vector2(s["x"], s["y"])
+
+
 func _pick_placed(p: Vector2) -> int:
 	return definition.get("placed_items", []).find_custom(func(i): return _is_on(p, Vector2(i["x"], i["y"]), Vector2(18, 18)))
 
@@ -112,7 +121,7 @@ static func _exit_box(e: Dictionary) -> Rect2:
 
 
 func select_prop(index: int) -> void:
-	if (exit >= 0 or placed >= 0) and index >= 0:
+	if (exit >= 0 or placed >= 0 or spot >= 0) and index >= 0:
 		select_exit(-1)
 	prop = index
 	prop_selected.emit(index)
@@ -123,7 +132,7 @@ func select_prop(index: int) -> void:
 
 
 func select_decor(index: int) -> void:
-	if (exit >= 0 or placed >= 0) and index >= 0:
+	if (exit >= 0 or placed >= 0 or spot >= 0) and index >= 0:
 		select_exit(-1)
 	if prop >= 0:
 		prop = -1
@@ -134,6 +143,9 @@ func select_decor(index: int) -> void:
 
 
 func delete_selected() -> void:
+	if spot >= 0:
+		remove_spot(spot)
+		return
 	if placed >= 0:
 		remove_placed(placed)
 		return
@@ -178,7 +190,7 @@ func _gui_input(event: InputEvent) -> void:
 				_jump_minimap(event.position)
 		else:
 			mouse_default_cursor_shape = Control.CURSOR_HSIZE if tool == "select" and _edge_at(event.position) >= 0 else Control.CURSOR_ARROW
-	elif event is InputEventKey and event.pressed and event.keycode in [KEY_DELETE, KEY_BACKSPACE] and (exit >= 0 or placed >= 0 or prop >= 0 or decor >= 0):
+	elif event is InputEventKey and event.pressed and event.keycode in [KEY_DELETE, KEY_BACKSPACE] and (exit >= 0 or placed >= 0 or spot >= 0 or prop >= 0 or decor >= 0):
 		delete_selected()
 		accept_event()
 
@@ -194,6 +206,10 @@ func _press(at: Vector2) -> void:
 	elif tool == "item":
 		if _add_placed(p):
 			_hold = Hold.ITEM
+			_hold_offset = Vector2.ZERO
+	elif tool == "story":
+		if _add_spot(p):
+			_hold = Hold.SPOT
 			_hold_offset = Vector2.ZERO
 	elif tool == "exit":
 		if _add_exit(p):
@@ -220,6 +236,10 @@ func _press(at: Vector2) -> void:
 		_hold = Hold.DECOR
 		_hold_offset = Vector2.ZERO
 		changed.emit()
+	elif _pick_spot(p) >= 0:
+		select_spot(_pick_spot(p))
+		_hold = Hold.SPOT
+		_hold_offset = _spot_pos(definition["story_spots"][spot]) - p
 	elif _decor_hit(p) >= 0 and _pick_placed(p) < 0:
 		var piece: Dictionary = definition["decor"][_decor_hit(p)]
 		select_decor(_decor_hit(p))
@@ -228,7 +248,7 @@ func _press(at: Vector2) -> void:
 	else:
 		var hit := _prop_at(p)
 		select_prop(hit)
-		if exit >= 0 or placed >= 0:
+		if exit >= 0 or placed >= 0 or spot >= 0:
 			select_exit(-1)
 		if hit >= 0:
 			_hold = Hold.PROP
@@ -248,7 +268,8 @@ func _press(at: Vector2) -> void:
 			_hold = Hold.EDGE
 			_edge = _edge_at(at)
 			_before = {"segments": definition["segments"].duplicate(true), "props": definition["props"].duplicate(true), "decor": definition.get("decor", []).duplicate(true),
-				"exits": definition.get("exits", []).duplicate(true), "placed_items": definition.get("placed_items", []).duplicate(true)}
+				"exits": definition.get("exits", []).duplicate(true), "placed_items": definition.get("placed_items", []).duplicate(true),
+				"story_spots": definition.get("story_spots", []).duplicate(true)}
 			_hold_offset = Vector2(BrawlerFormat.segment_start(definition, _edge + 1) - p.x, 0)
 		else:
 			segment = BrawlerFormat.segment_at(definition, p.x)
@@ -269,6 +290,8 @@ func _move_held(at: Vector2) -> void:
 			_put_decor(definition["decor"][decor], p)
 		Hold.EXIT:
 			LevelExits.put(definition, exit, p)
+		Hold.SPOT:
+			GameItems.put_piece(definition, definition["story_spots"][spot], p)
 		Hold.ITEM:
 			GameItems.put(definition, placed, p)
 		Hold.EDGE:
@@ -276,7 +299,7 @@ func _move_held(at: Vector2) -> void:
 			for i in definition["segments"].size():
 				definition["segments"][i]["length"] = _before["segments"][i]["length"]
 			definition["props"].assign(_before["props"].duplicate(true))
-			for key in ["decor", "exits", "placed_items"]:
+			for key in ["decor", "exits", "placed_items", "story_spots"]:
 				if definition.has(key):
 					definition[key].assign(_before[key].duplicate(true))
 			BrawlerFormat.set_segment_length(definition, _edge, int(snappedf(p.x, 20)) - BrawlerFormat.segment_start(definition, _edge))
@@ -285,6 +308,9 @@ func _move_held(at: Vector2) -> void:
 
 
 func _erase(at: Vector2) -> void:
+	if _pick_spot(screen_to_stage(at)) >= 0:
+		remove_spot(_pick_spot(screen_to_stage(at)))
+		return
 	if _pick_placed(screen_to_stage(at)) >= 0:
 		remove_placed(_pick_placed(screen_to_stage(at)))
 		return
@@ -390,6 +416,8 @@ func _draw_minimap() -> void:
 		draw_rect(Rect2(r.position.x + p["x"] * k - 1, r.end.y - 8, 3, 3), Color("d9a566") if p["type"] == "crate" else Color("6fa8e8"))
 	for i in definition.get("placed_items", []):
 		draw_rect(Rect2(r.position.x + i["x"] * k - 1, r.end.y - 12, 3, 3), Color("ffd166"))
+	for s in definition.get("story_spots", []):
+		draw_rect(Rect2(r.position.x + s["x"] * k, r.position.y, 1, r.size.y), Color(SPOT, 0.8))
 	for e in definition.get("exits", []):
 		draw_rect(Rect2(r.position.x + e["x"] * k - 2, r.position.y + 14 if LevelExits.is_top(e) else r.end.y - 5, 5, 5), Color("5fd3f3"))
 	var win := Rect2(r.position.x + view_bottom * k, r.position.y, visible_length() * k, r.size.y).intersection(r)
@@ -440,6 +468,7 @@ func _draw() -> void:
 		one[1].call()
 	_draw_decor("front")
 	StageArt.draw_front(self, definition["segments"], view_bottom, Rect2(0, top, shown, high), s, art, _placed())
+	_draw_spots()
 	_label(start + Vector2(-40, 12), "PLAYER", Color("5fd3f3"), 80)
 	draw_rect(Rect2(0, top, shown, high), Color(1, 1, 1, 0.25), false, 1.0)
 	_draw_minimap()
@@ -457,6 +486,14 @@ func _draw_exits() -> void:
 		if i == exit:
 			var box := _exit_box(exits[i])
 			draw_rect(Rect2(stage_to_screen(box.position), box.size * pixel_scale()), Color.WHITE, false, 1.0)
+
+
+func _draw_spots() -> void:
+	var spots: Array = definition.get("story_spots", [])
+	for i in spots.size():
+		var x := float(spots[i]["x"])
+		draw_dashed_line(stage_to_screen(Vector2(x, BrawlerFormat.FLOOR_TOP)), stage_to_screen(Vector2(x, BrawlerFormat.FLOOR_BOTTOM)), Color(SPOT, 0.8), 1.0, 5.0)
+		_draw_spot_mark(i, stage_to_screen(_spot_pos(spots[i])))
 
 
 func _draw_one_placed(i: int) -> void:

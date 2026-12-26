@@ -24,16 +24,18 @@ studios/arcade/       the arcade studio (scrolling shooters, Wave Survival, beat
   game_levels.gd      several levels in one game: reading, changing and checking the list
   level_exits.gd      exits of a level: looks, placing and checking them
   game_items.gd       own items and keys: the list, placing and checking them
+  game_story.gd       story texts: conversations, tickers and the places that start them
   brawler_format.gd   what only beat 'em ups have in their definition
   blocks/             block sets (events, conditions, actions, enemy catalog): ShooterBlocks, BrawlerBlocks
   runtime/            ShooterSim (logic), ArenaSim (its Wave Survival version), ShooterView (presentation), GameArt (built-in art
                       or the game's sprites), GameBackground, SpriteMotion, ShooterSounds, ShooterRuntime,
                       LevelMapView (the map between levels), BagView
-                      (the inventory), ExitArt;
+                      (the inventory), StoryView (speech bubbles), TickerView, ExitArt;
                       BrawlerSim, BrawlerView, FighterArt, StageArt and ItemArt (beat 'em ups)
   editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SoundPanel, SpritePanel,
                       LevelBar, LevelMapDialog and ExitPanel (games with several levels),
-                      ItemPanel (own items and the inventory),
+                      ItemPanel (own items and the inventory), StoryPanel and
+                      StoryDialog (story texts),
                       ArenaWavesPanel and StarterArena (Wave Survival),
                       StageCanvas, StagePanel, FighterPanel and StarterStage (beat 'em ups),
                       WelcomeDialog, GuidedStart
@@ -221,6 +223,12 @@ A game with one level is stored as before. A game with more has two more keys in
 - Everything that is picked up goes through `_can_take` and `_collect`, in all three simulations. An item the player has enough of stays where it is.
 - `BagView` is run by the runtime like the level map: the simulation does not step while it is open, so rules and recorded runs do not know about it. Only `use_item` changes the game.
 - Rule parameters of type `item` list the own items. Their blocks are called "own item", because "item" is already a built-in one in beat 'em ups.
+
+**Story texts** are optional, too: `story: [{"id", "name", "show", "speed", "lines": [{"who", "name", "text"}]}]` for the whole game, and `story_spots: [{"id", "story", "x", "at" or "y", "again"}]` in each level. `show` is `bubbles`, `top` or `bottom`. `who` is `""` (narrator), `player`, an enemy type or a sprite id.
+
+- The simulation only sends the event `story`, from the action `show_story` or from a spot the player reached. `ShooterRuntime` shows the text: it does not step the simulation while `StoryView` is open, and steps `TickerView` along with it. Afterwards it calls `story_ended`, which starts rules. So the simulation stays the same for recorded runs.
+- The end of a level or game waits until the last bubble is gone. `ShooterRuntime` remembers which spots were used, for the whole game.
+- `ShooterView.speaker_rect` says where a speaker is on the screen. Hosts set `pointer_provider`, so a click works as well as the fire button.
 
 The migration to v16 changes nothing in older designs.
 

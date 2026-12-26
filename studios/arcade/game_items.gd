@@ -96,7 +96,11 @@ static func place(definition: Dictionary, item: String, pos: Vector2) -> int:
 
 ## Moves a placed item as close to [param pos] as it can be.
 static func put(definition: Dictionary, index: int, pos: Vector2) -> void:
-	var piece: Dictionary = definition["placed_items"][index]
+	put_piece(definition, definition["placed_items"][index], pos)
+
+
+## Sets the place of anything that lies in the open level like an item.
+static func put_piece(definition: Dictionary, piece: Dictionary, pos: Vector2) -> void:
 	if ScrollFrame.is_walking(definition):
 		piece["x"] = int(clampf(snappedf(pos.x, 2), 16, BrawlerFormat.stage_length(definition) - 16))
 		piece["y"] = int(clampf(snappedf(pos.y, 2), BrawlerFormat.FLOOR_TOP + 2, BrawlerFormat.FLOOR_BOTTOM - 2))
@@ -110,6 +114,19 @@ static func put(definition: Dictionary, index: int, pos: Vector2) -> void:
 
 static func _is_whole(value, lo: int, hi: int) -> bool:
 	return typeof(value) in [TYPE_INT, TYPE_FLOAT] and value >= lo and value <= hi
+
+
+## True if [method put_piece] could have set the place of this piece.
+static func has_place(definition: Dictionary, p: Dictionary) -> bool:
+	return _is_whole(p.get("x"), 0, 1 << 30) and (_is_whole(p.get("y"), BrawlerFormat.FLOOR_TOP, BrawlerFormat.FLOOR_BOTTOM) if ScrollFrame.is_walking(definition) \
+		else _is_whole(p.get("at"), 0, 1 << 30))
+
+
+static func is_outside(definition: Dictionary, p: Dictionary) -> bool:
+	if ScrollFrame.is_walking(definition):
+		return p["x"] > BrawlerFormat.stage_length(definition)
+	var field := ArcadeFormat.field_size(definition)
+	return p["x"] > field.x or p["at"] > int(definition["field"].get("level_length", field.y))
 
 
 ## Problems in the list of items. Nothing that names an item can be checked until
@@ -136,16 +153,13 @@ static func check_placed(definition: Dictionary) -> PackedStringArray:
 	if typeof(placed) != TYPE_ARRAY or placed.size() > MAX_PLACED:
 		return broken
 	var known := catalog(definition)
-	var walking := ScrollFrame.is_walking(definition)
-	var field := ArcadeFormat.field_size(definition)
-	var end := BrawlerFormat.stage_length(definition) if walking else int(definition["field"].get("level_length", field.y))
 	var seen := {}
 	for p in placed:
 		if typeof(p) != TYPE_DICTIONARY or typeof(p.get("id")) != TYPE_STRING or seen.has(p["id"]) or typeof(p.get("item")) != TYPE_STRING or not known.has(p["item"]) \
-				or not _is_whole(p.get("x"), 0, 1 << 30) or not (_is_whole(p.get("y"), BrawlerFormat.FLOOR_TOP, BrawlerFormat.FLOOR_BOTTOM) if walking else _is_whole(p.get("at"), 0, 1 << 30)):
+				or not has_place(definition, p):
 			return broken
 		seen[p["id"]] = true
-		if (p["x"] if walking else p["at"]) > end or (not walking and p["x"] > field.x):
+		if is_outside(definition, p):
 			return PackedStringArray(["\"%s\" lies outside the level. Move or delete it." % known[p["item"]]["name"]])
 	return PackedStringArray()
 

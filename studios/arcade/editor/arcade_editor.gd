@@ -99,6 +99,8 @@ var _level_bar: LevelBar
 var _first_add: Button
 var _exits: ExitPanel
 var _items: ItemPanel
+var _story: StoryPanel
+var _story_dialog: StoryDialog
 ## How many of the shown rules are the whole game's.
 var _shared_shown := 0
 var _level_map: LevelMapDialog
@@ -351,6 +353,7 @@ func _show_levels() -> void:
 func _show_items() -> void:
 	_stage.art = _canvas.art
 	_items.show_items(document["definition"], _canvas.art)
+	_story.show_texts(document["definition"])
 
 
 func _add_level() -> void:
@@ -1119,6 +1122,7 @@ func _rebuild_rules() -> void:
 			row.choices["segment"] = document["definition"]["segments"].map(func(s): return {"id": s["id"], "label": s["name"]})
 		row.choices["exit"] = def.get("exits", []).map(func(e): return {"id": e["id"], "label": e["name"]})
 		row.choices["item"] = GameItems.of(def).map(func(i): return {"id": i["id"], "label": i["name"]})
+		row.choices["story"] = GameStory.of(def).map(func(s): return {"id": s["id"], "label": s["name"]})
 		row.setup(rules[i], ShooterBlocks.library_for(document["definition"]), i, document["definition"]["waves"])
 		_place_rule(row, i)
 		row.changed.connect(_on_rule_changed.bind(row))
@@ -1214,6 +1218,11 @@ func _on_types_changed() -> void:
 	_rebuild_hitpoints()
 	_rebuild_rules()
 	_on_changed()
+
+
+func _on_story_changed() -> void:
+	_sprite_panel.drop_unused()
+	_on_types_changed()
 
 
 func _use_select_tool() -> void:
@@ -1319,6 +1328,7 @@ func _build_ui() -> void:
 				_on_changed(false))
 		canvas.gui_input.connect(func(_e): _sync_scroll())
 		canvas.changed_view.connect(_sync_scroll)
+		canvas.spot_selected.connect(func(i): _story.show_spot(document["definition"]["story_spots"][i] if i >= 0 else {}))
 		canvas.exit_selected.connect(func(i):
 			if canvas == _canvas:
 				_exits.select(i))
@@ -1442,6 +1452,21 @@ func _build_left_panel() -> Control:
 		if _canvas.tool == "item" and _canvas.item == id:
 			_use_select_tool())
 	panel.add_child(_items)
+	_story = StoryPanel.new()
+	_story.tool_group = group
+	_story.changed.connect(_on_changed)
+	_story.texts_changed.connect(_on_story_changed)
+	_story.edit_requested.connect(func(id): _story_dialog.open(document, id))
+	_story.picked.connect(func(id):
+		_canvas.tool = "story"
+		_canvas.story = id
+		_sprite_panel.clear_tool()
+		_set_status("Click on the map: the text starts when the player %s. Drag it to move it, right click takes it away." % ("comes close to that point" if _still() else "gets that far")))
+	_story.removed.connect(func(id):
+		_canvas.select_spot(-1)
+		if _canvas.tool == "story" and _canvas.story == id:
+			_use_select_tool())
+	panel.add_child(_story)
 	_sprite_panel = SpritePanel.new()
 	_items.sprites_provider = _sprite_panel.small_sprites
 	_items.store_sprite = _sprite_panel.store
@@ -1882,6 +1907,12 @@ func _build_dialogs() -> void:
 	_confirm.dialog_text = "This design has unsaved changes. Discard them?"
 	_confirm.ok_button_text = "Discard"
 	add_child(_confirm)
+	_story_dialog = StoryDialog.new()
+	_story_dialog.sprites_provider = _sprite_panel.small_sprites
+	_story_dialog.store_sprite = _sprite_panel.store
+	_story_dialog.changed.connect(_on_changed)
+	_story_dialog.parts_changed.connect(_on_story_changed)
+	add_child(_story_dialog)
 	_level_map = LevelMapDialog.new()
 	_level_map.changed.connect(func():
 		_show_levels()

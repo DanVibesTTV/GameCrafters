@@ -57,7 +57,7 @@ extends RefCounted
 ##      "level_only". Levels can have "exits" to other levels (see
 ##      [LevelExits]) with "Exit taken", "Exit is" and "Open exit", and the map
 ##      can be a grid with branches. Games can have own items and an
-##      inventory (see [GameItems]). All of that is optional, so games with one
+##      inventory (see [GameItems]), and story texts (see [GameStory]). All of that is optional, so games with one
 ##      level are unchanged.
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
@@ -262,6 +262,7 @@ static func sprite_uses(definition: Dictionary) -> Array:
 		uses.append({"name": "The background", "sprite": definition["background"]["sprite"]})
 	for t in definition["enemy_types"] + definition["block_types"]:
 		uses.append({"name": "\"%s\"" % t["name"], "sprite": t["sprite"]})
+	uses.append_array(GameStory.sprite_uses(definition))
 	for i in GameItems.of(definition):
 		if i["sprite"] != "":
 			uses.append({"name": "\"%s\"" % i["name"], "sprite": i["sprite"]})
@@ -387,6 +388,7 @@ static func validate_definition(definition) -> PackedStringArray:
 	errors.append_array(check_own_types(definition))
 	errors.append_array(GameBackground.check(definition))
 	errors.append_array(GameItems.check(definition))
+	errors.append_array(GameStory.check(definition))
 	if not errors.is_empty():
 		return errors
 	var enemy_types := ShooterBlocks.enemy_catalog(definition)
@@ -456,6 +458,7 @@ static func validate_definition(definition) -> PackedStringArray:
 			errors.append("Wave \"%s\" waits for a section that no longer exists." % w["name"])
 	errors.append_array(_check_blocks(definition, section_names))
 	errors.append_array(GameItems.check_placed(definition))
+	errors.append_array(GameStory.check_spots(definition))
 	var broken_exits := LevelExits.check(definition)
 	errors.append_array(broken_exits)
 	if not broken_exits.is_empty():
@@ -464,8 +467,8 @@ static func validate_definition(definition) -> PackedStringArray:
 	errors.append_array(compiled.errors)
 	if compiled.ok():
 		errors.append_array(AssetChecks.check_names(definition["rules"], ShooterBlocks.library_for(definition),
-			{"wave": wave_names, "block_section": section_names, "enemy_type": enemy_types, "exit": LevelExits.names(definition), "item": GameItems.names(definition)},
-			{"wave": "a wave", "block_section": "a section", "enemy_type": "an enemy", "exit": "an exit", "item": "an item"}))
+			{"wave": wave_names, "block_section": section_names, "enemy_type": enemy_types, "exit": LevelExits.names(definition), "item": GameItems.names(definition), "story": GameStory.names(definition)},
+			{"wave": "a wave", "block_section": "a section", "enemy_type": "an enemy", "exit": "an exit", "item": "an item", "story": "a story text"}))
 	return errors
 
 
@@ -643,10 +646,17 @@ static func blocked_at(definition: Dictionary) -> int:
 static func hints(definition: Dictionary) -> PackedStringArray:
 	var out := PackedStringArray()
 	if GameLevels.has_levels(definition):
-		out = GameLevels.in_each(definition, hints)
+		out = GameLevels.in_each(definition, _level_hints)
 		out.append_array(GameLevels.hints(definition))
 		out.append_array(GameItems.hints(GameLevels.all(definition)))
-		return out
+	else:
+		out = _level_hints(definition)
+	out.append_array(GameStory.hints(GameLevels.all(definition)))
+	return out
+
+
+static func _level_hints(definition: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray()
 	if ScrollFrame.is_walking(definition):
 		out.append_array(BrawlerFormat.hints(definition))
 	var sent := {}
