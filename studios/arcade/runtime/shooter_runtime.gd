@@ -26,10 +26,22 @@ var viewport: SubViewport
 var view: ShooterView
 ## Turns the screen and the controls for side-scrollers.
 var frame := ScrollFrame.new()
-## Plays the game's song (pre-rendered at load). Null when the game has no music.
+## Plays the level's song (pre-rendered at load). Null when it has no music.
 var music: MusicPlayer
 ## Plays the game's sound effects (rendered at load). Null when it has none.
 var sounds: ShooterSounds
+## The id of the level being played, and its definition (GameLevels.level_definition).
+var level_id := ""
+var level: Dictionary = {}
+## The level to start with, for the editor's playtest. "" is the first one.
+var start_level := ""
+## The map between two levels while it shows, or null.
+var map: LevelMapView
+## A beaten level stays on the screen this long before the map comes.
+const LEVEL_END_TICKS := 130
+var _end_tick := 0
+## Ticks played in the levels before.
+var _ticks_before := 0
 
 
 func get_genre() -> String:
@@ -46,10 +58,6 @@ func _on_load(game_definition: Dictionary) -> PackedStringArray:
 	var errors := ArcadeFormat.validate_definition(game_definition)
 	if not errors.is_empty():
 		return errors
-	var compiled := BlockCompiler.new(ShooterBlocks.library_for(game_definition)).compile(game_definition["rules"])
-	if not compiled.ok():
-		return compiled.errors
-	program = compiled.program
 	viewport = SubViewport.new()
 	frame = ScrollFrame.new(game_definition)
 	viewport.size = Vector2i(frame.screen_size())
@@ -57,27 +65,54 @@ func _on_load(game_definition: Dictionary) -> PackedStringArray:
 	viewport.snap_2d_transforms_to_pixel = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	add_child(viewport)
+	if start_level == "" or GameLevels.index_of(game_definition, start_level) < 0:
+		start_level = GameLevels.list(game_definition)[0]["id"]
+	_load_sounds()
+	return _load_level(start_level)
+
+
+## Compiles a level's rules, and gets its picture and music ready.
+func _load_level(id: String) -> PackedStringArray:
+	var wanted := GameLevels.level_definition(definition, id)
+	var compiled := BlockCompiler.new(ShooterBlocks.library_for(wanted)).compile(wanted["rules"])
+	if not compiled.ok():
+		return compiled.errors
+	level_id = id
+	level = wanted
+	program = compiled.program
+	if view:
+		view.queue_free()
 	view = BrawlerView.new() if frame.walking else ShooterView.new()
-	view.art = GameArt.new(game_definition, assets)
+	view.art = GameArt.new(level, assets)
 	view.frame = frame
 	viewport.add_child(view)
-	_load_music(game_definition.get("music", {}))
-	_load_sounds()
+	_load_music(level.get("music", {}))
 	return PackedStringArray()
 
 
 func _load_music(settings: Dictionary) -> void:
 	var song = assets.get("songs", {}).get(String(settings.get("song", "")))
 	if typeof(song) != TYPE_DICTIONARY:
+		_drop_music()
 		return
+	if music and music.song.get("song_id", "") == song.get("song_id"):
+		return  # the levels share it, and all sections they need are rendered
+	_drop_music()
 	music = MusicPlayer.new()
 	add_child(music)
+	if sounds:
+		music.volume_db = SoundPlayer.VOLUME_DB  # leaves room for explosions over the music
 	var start := String(settings.get("start_section", ""))
-	var errors := music.load_song(song, start, _music_sections_used(start))
+	var errors := music.load_song(song, start, _music_sections_used(String(settings["song"])))
 	if not errors.is_empty():
 		push_warning("Music not loaded: %s" % " ".join(errors))
+		_drop_music()
+
+
+func _drop_music() -> void:
+	if music:
 		music.queue_free()
-		music = null
+	music = null
 
 
 func _load_sounds() -> void:
@@ -85,40 +120,61 @@ func _load_sounds() -> void:
 		return
 	sounds = ShooterSounds.new()
 	add_child(sounds)
-	if music:
-		music.volume_db = SoundPlayer.VOLUME_DB  # leaves room for explosions over the music
 	for error in sounds.setup(definition, assets.get("sounds", {})):
 		push_warning(error)
 
 
-## The song sections this game can start: its start section and those its rules play.
-func _music_sections_used(start: String) -> Array:
-	var used := [start]
-	for r in definition.get("rules", []):
-		for a in r.get("actions", []):
-			if a.get("block", "") == "play_music_section" and not a["params"]["section"] in used:
-				used.append(a["params"]["section"])
+## The sections of a song this game can start: the start section of each level
+## that plays it, and those its rules play there.
+func _music_sections_used(song: String) -> Array:
+	var used := []
+	for l in GameLevels.all(definition):
+		var settings: Dictionary = l.get("music", {})
+		if settings.get("song", "") != song:
+			continue
+		if not settings.get("start_section", "") in used:
+			used.append(settings.get("start_section", ""))
+		for r in l.get("rules", []):
+			for a in r.get("actions", []):
+				if a.get("block", "") == "play_music_section" and not a["params"]["section"] in used:
+					used.append(a["params"]["section"])
 	return used
 
 
 func _on_initialize() -> PackedStringArray:
+	_close_map()
+	_ticks_before = 0
+	# After a game was played, the start is loaded anew, so nothing of it stays on the screen.
+	if level_id != start_level or sim:
+		var errors := _load_level(start_level)
+		if not errors.is_empty():
+			return errors
+	_begin_level({})
+	return PackedStringArray()
+
+
+## Sets up the simulation of the loaded level. [param carried]: what the player
+## brings from the level before.
+func _begin_level(carried: Dictionary) -> void:
+	_end_tick = 0
 	if music:
 		# Rules on "Game starts" may pick another section before the music starts.
 		music.reset()
-		music.start_section = String(definition.get("music", {}).get("start_section", music.start_section))
+		music.start_section = String(level.get("music", {}).get("start_section", music.start_section))
 	if sounds:
 		sounds.reset()
 	if frame.walking:
 		sim = BrawlerSim.new()
 	else:
 		sim = ArenaSim.new() if frame.still else ShooterSim.new()
-	sim.setup(definition, program)
+	sim.carried = carried
+	sim.last_level = GameLevels.next_of(definition, level_id) == ""
+	sim.setup(level, program)
 	sim.interpreter.rule_fired.connect(func(e, i): rule_fired.emit(e, i))
 	sim.interpreter.runtime_error.connect(func(m): rule_error.emit(m))
 	if view:
 		view.sim = sim
 	_flush_events()
-	return PackedStringArray()
 
 
 func _on_start() -> void:
@@ -136,9 +192,7 @@ func _on_pause(paused: bool) -> void:
 
 
 func _on_unload() -> void:
-	if music:
-		music.queue_free()
-	music = null
+	_drop_music()
 	if sounds:
 		sounds.queue_free()
 	sounds = null
@@ -146,7 +200,10 @@ func _on_unload() -> void:
 		viewport.queue_free()
 	viewport = null
 	view = null
+	map = null
 	sim = null
+	level_id = ""
+	level = {}
 
 
 func _physics_process(_delta: float) -> void:
@@ -190,14 +247,63 @@ func _unhandled_input(event: InputEvent) -> void:
 ## One fixed simulation tick. Public so tests and replays can drive it.
 ## [param controls] are screen directions: x to the right, y down.
 func step_once(controls: Dictionary) -> void:
+	if map:
+		map.step(controls)
+		if map.done:
+			_go_to_next_level()
+		return
 	sim.step(frame.to_field_controls(controls))
 	_flush_events()
 	if sounds:
 		sounds.after_tick(sim)
 	if view:
 		view.advance_effects()
-	if sim.is_over() and lifecycle.is_in(GameLifecycle.State.RUNNING):
+	if not sim.is_over() or not lifecycle.is_in(GameLifecycle.State.RUNNING):
+		return
+	if sim.outcome == "win" and not sim.last_level:
+		_end_tick += 1
+		if _end_tick >= LEVEL_END_TICKS:
+			_open_map()
+		return
+	var results := sim.results()
+	results["ticks"] += _ticks_before
+	if GameLevels.has_levels(definition):
+		results["level"] = GameLevels.number(definition, GameLevels.index_of(definition, level_id))
+	_finish(results)
+
+
+# --- From level to level ------------------------------------------------------------
+
+func _open_map() -> void:
+	if sounds:
+		sounds.reset()
+	var from := GameLevels.index_of(definition, level_id)
+	var to := GameLevels.index_of(definition, GameLevels.next_of(definition, level_id))
+	map = LevelMapView.new()
+	map.setup(definition, view.art, frame.screen_size(), from, to, {"score": sim.score, "lives": sim.player_lives})
+	viewport.add_child(map)
+	view.visible = false
+
+
+func _close_map() -> void:
+	if map:
+		map.queue_free()
+	map = null
+	if view:
+		view.visible = true
+
+
+func _go_to_next_level() -> void:
+	var carried := sim.carry_over()
+	_ticks_before += sim.tick
+	_close_map()
+	var errors := _load_level(GameLevels.next_of(definition, level_id))
+	if not errors.is_empty():  # checked at the start, so this never happens
+		rule_error.emit(" ".join(errors))
 		_finish(sim.results())
+		return
+	_begin_level(carried)
+	_on_start()
 
 
 func _flush_events() -> void:

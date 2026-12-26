@@ -198,8 +198,9 @@ func clear_background() -> void:
 func remove_decor(sprite: String) -> void:
 	var def: Dictionary = document["definition"]
 	def["decor_sprites"].erase(sprite)
-	var pieces: Array = def.get("decor", [])
-	pieces.assign(pieces.filter(func(d): return d["sprite"] != sprite))
+	for part in GameLevels.parts(def):
+		var pieces: Array = part.get("decor", [])
+		pieces.assign(pieces.filter(func(d): return d["sprite"] != sprite))
 	_prune()
 	var tool := StageCanvas.DECOR + sprite
 	if _active_tool == tool:
@@ -217,19 +218,22 @@ func remove_type(kind: String, id: String) -> void:
 	var i := types.find_custom(func(t): return t["id"] == id)
 	var base: String = types[i]["base"]
 	types.remove_at(i)
-	for placed in def["enemies" if kind == "enemy_types" else "blocks"]:
-		if placed["type"] == id:
-			placed["type"] = base
-	if kind == "enemy_types":
-		for w in def["waves"]:
+	for part in GameLevels.parts(def):
+		for placed in part["enemies" if kind == "enemy_types" else "blocks"]:
+			if placed["type"] == id:
+				placed["type"] = base
+		if kind == "block_types":
+			continue
+		for w in part["waves"]:
 			for g in w.get("groups", []):
 				if g["type"] == id:
 					g["type"] = base
-		def["enemy_hp"].erase(id)
-		def["sounds"]["enemies"].erase(id)
-		def["rules"].assign(def["rules"].filter(func(r):
+		part["rules"].assign(part["rules"].filter(func(r):
 			var c = r.get("condition")
 			return not (c is Dictionary and c.get("block", "") == "enemy_type_is" and c.get("params", {}).get("type", "") == id)))
+	if kind == "enemy_types":
+		def["enemy_hp"].erase(id)
+		def["sounds"]["enemies"].erase(id)
 	_prune()
 	if _active_tool == id:
 		_active_tool = ""

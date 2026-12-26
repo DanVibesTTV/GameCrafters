@@ -6,24 +6,28 @@ extends RefCounted
 
 
 ## The game's song must be in its assets, play, and have the sections its rules name.
-static func check_music(document: Dictionary, lib: BlockLibrary) -> PackedStringArray:
+## [param checked] keeps the section names of songs that are fine (song id ->
+## names), so a game that is checked level by level checks each song once.
+static func check_music(document: Dictionary, lib: BlockLibrary, checked := {}) -> PackedStringArray:
 	var errors := PackedStringArray()
 	var definition: Dictionary = document["definition"]
 	var music: Dictionary = definition.get("music", {})
 	var song_id := String(music.get("song", ""))
 	var sections := []
 	if song_id != "":
-		var songs = document.get("assets", {}).get("songs", {})
-		var song = songs.get(song_id) if typeof(songs) == TYPE_DICTIONARY else null
-		if typeof(song) != TYPE_DICTIONARY:
-			errors.append("The game's song is missing. Pick a song in Music.")
-			return errors
-		var prepared := SongFormat.prepare(song)
-		if not prepared.ok():
-			errors.append("The game's song is broken: %s" % prepared.errors[0])
-			return errors
-		songs[song_id] = prepared.document
-		sections = SongFormat.section_names(prepared.document)
+		if not checked.has(song_id):
+			var songs = document.get("assets", {}).get("songs", {})
+			var song = songs.get(song_id) if typeof(songs) == TYPE_DICTIONARY else null
+			if typeof(song) != TYPE_DICTIONARY:
+				errors.append("The game's song is missing. Pick a song in Music.")
+				return errors
+			var prepared := SongFormat.prepare(song)
+			if not prepared.ok():
+				errors.append("The game's song is broken: %s" % prepared.errors[0])
+				return errors
+			songs[song_id] = prepared.document
+			checked[song_id] = SongFormat.section_names(prepared.document)
+		sections = checked[song_id]
 		if not String(music.get("start_section", "")) in sections:
 			errors.append("Music starts with a section the song does not have. Pick another start section.")
 	var rules: Array = definition["rules"]

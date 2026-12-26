@@ -72,6 +72,11 @@ var multiplier := 1.0
 ## "" while playing, then "win" or "lose".
 var outcome := ""
 var level_complete_sent := false
+## What the player brings from the level before (see [method carry_over]). Set
+## before [method setup]; empty in the first level.
+var carried := {}
+## False when another level follows, so winning this one does not end the game.
+var last_level := true
 
 ## {type, pos: Vector2, hp, age, base_x, fire_timer, radius, margin, wave, path, speed,
 ##  id, seen (ticks on screen), healed,
@@ -171,7 +176,22 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 			_pending.remove_at(i)
 	interpreter = BlockInterpreter.new(program, _queries(), _actions())
 	interpreter.runtime_error.connect(func(msg): rule_errors.append(msg))
-	_dispatch(ShooterBlocks.EVENT_GAME_START, {})
+	if carried.is_empty():
+		_dispatch(ShooterBlocks.EVENT_GAME_START, {})
+	else:
+		score = carried["score"]
+		multiplier = carried["multiplier"]
+		player_lives = carried["lives"]
+		weapon = carried["weapon"]
+		shield = carried["shield"]
+		interpreter.variables = carried["variables"].duplicate()
+	_dispatch(ShooterBlocks.EVENT_LEVEL_START, {})
+
+
+## What goes along into the next level. Health is full again there.
+func carry_over() -> Dictionary:
+	return {"score": score, "multiplier": multiplier, "lives": maxi(1, player_lives), "weapon": weapon, "shield": shield,
+		"variables": interpreter.variables}
 
 
 func is_over() -> bool:
@@ -861,7 +881,10 @@ func _end(result: String) -> void:
 	if is_over():
 		return
 	outcome = result
-	_event(&"game_over", {"outcome": result, "score": score})
+	if result == "win" and not last_level:
+		_event(&"level_over", {"score": score})
+	else:
+		_event(&"game_over", {"outcome": result, "score": score})
 
 
 func _event(type: StringName, data: Dictionary) -> void:

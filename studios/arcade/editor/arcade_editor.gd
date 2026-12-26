@@ -94,6 +94,12 @@ var _sprite_panel: SpritePanel
 var _select_button: Button
 var _hitpoints_grid: GridContainer
 var _guide: GuidedStart
+var _level_bar: LevelBar
+var _first_add: Button
+## How many of the shown rules are the whole game's.
+var _shared_shown := 0
+var _level_map: LevelMapDialog
+var _delete_confirm: ConfirmationDialog
 var _welcome: WelcomeDialog
 var _starting := false  # the starter level must not clear the last draft
 var _draft_due := 0  # when to write the draft, in ticks; 0 = nothing to write
@@ -183,6 +189,7 @@ func _fill_starter_level(def: Dictionary) -> void:
 func _load_into_ui(status: String) -> void:
 	_guide.stop()
 	_stop_playtest()
+	_show_levels()
 	_apply_scroll_direction()
 	_canvas.set_definition(document["definition"], document.get("assets", {}))
 	_use_select_tool()
@@ -302,6 +309,66 @@ func _sync_scroll() -> void:
 	_canvas_scroll_sideways.set_value_no_signal(_canvas.view_bottom)
 
 
+# --- Levels ---------------------------------------------------------------------
+
+## Opens another level of the game in the editor.
+func _open_level(id: String) -> void:
+	GameLevels.open_level(document["definition"], id)
+	_show_open_level("Editing %s.")
+
+
+## Shows the level that is open now. [param status] names it with %s.
+func _show_open_level(status: String, mark_dirty := false) -> void:
+	var def: Dictionary = document["definition"]
+	_open_waves.clear()
+	_load_into_ui(status % GameLevels.label(def, GameLevels.index_of(def, GameLevels.open_id(def))))
+	if mark_dirty:
+		dirty = true
+		_refresh_title()
+
+
+## The bar over the map is for games with several levels, so that the map of any
+## other game has all the room. Those have "+ Level" beside the tools.
+func _show_levels() -> void:
+	var several := GameLevels.has_levels(document["definition"])
+	_level_bar.visible = several and not _runtime
+	_first_add.visible = not several
+	if several:
+		_level_bar.show_levels(document["definition"])
+
+
+func _add_level() -> void:
+	if GameLevels.add(document["definition"]) != "":
+		_show_open_level("Added %s. Rules that name no wave, section or segment run in every level.", true)
+
+
+func _copy_level(id: String) -> void:
+	GameLevels.open_level(document["definition"], id)
+	if GameLevels.copy(document["definition"]) != "":
+		_show_open_level("Added %s as a copy.", true)
+	_level_map.refresh(document)
+
+
+func _ask_remove_level(id: String) -> void:
+	var def: Dictionary = document["definition"]
+	for c in _delete_confirm.confirmed.get_connections():
+		_delete_confirm.confirmed.disconnect(c["callable"])
+	_delete_confirm.dialog_text = "Delete %s with everything in it?" % GameLevels.label(def, GameLevels.index_of(def, id))
+	_delete_confirm.confirmed.connect(_remove_level.bind(id), CONNECT_ONE_SHOT)
+	_delete_confirm.popup_centered()
+
+
+func _remove_level(id: String) -> void:
+	GameLevels.remove(document["definition"], id)
+	MusicPanel.drop_unused(document)
+	_sprite_panel.drop_unused()
+	_show_open_level("Deleted the level. This is %s.", true)
+	if GameLevels.has_levels(document["definition"]):
+		_level_map.refresh(document)
+	else:
+		_level_map.hide()
+
+
 func _on_changed(mark_dirty: bool = true) -> void:
 	if mark_dirty:
 		dirty = true
@@ -352,7 +419,7 @@ func _design_path(game_id: String) -> String:
 func _save() -> void:
 	WebStorage.storing()
 	var path := _design_path(document["manifest"]["game_id"])
-	var err := GamePackage.write_file(path, document)
+	var err := GamePackage.write_file(path, GameLevels.saved(document))
 	if err != OK:
 		_set_status("Could not save (error %d)." % err)
 		return
@@ -384,7 +451,7 @@ func _write_draft() -> void:
 	_draft_due = 0
 	WebStorage.storing()
 	DirAccess.make_dir_recursive_absolute(DRAFT_FILE.get_base_dir())
-	if GamePackage.write_file(DRAFT_FILE, document) != OK:
+	if GamePackage.write_file(DRAFT_FILE, GameLevels.saved(document)) != OK:
 		_set_status("Could not keep a draft of your changes. Use Save or Export file.")
 
 
@@ -515,6 +582,9 @@ static func _is_editable(doc: Dictionary) -> bool:
 	var def = doc.get("definition")
 	if typeof(def) != TYPE_DICTIONARY:
 		return false
+	if def.has("levels"):
+		return GameLevels.check_shape(def).is_empty() and GameLevels.all(def).all(func(level):
+			return _is_editable({"manifest": doc["manifest"], "definition": level}))
 	if typeof(def.get("field")) == TYPE_DICTIONARY \
 			and ArcadeFormat.genre_for(str(def["field"].get("scroll"))) != doc["manifest"]["genre"]:
 		return false
@@ -541,7 +611,7 @@ static func _is_section(s) -> bool:
 
 
 func _export() -> void:
-	var bytes := GamePackage.to_bytes(document)
+	var bytes := GamePackage.to_bytes(GameLevels.saved(document))
 	var file_name := "%s.%s" % [_safe_name(document["manifest"]["title"]), GamePackage.EXTENSION]
 	if OS.has_feature("web"):
 		JavaScriptBridge.download_buffer(bytes, file_name, "application/zip")
@@ -641,6 +711,7 @@ func _start_playtest() -> void:
 		_set_status("Fix the problems on the right before playtesting.")
 		return
 	_runtime = ShooterRuntime.new()
+	_runtime.start_level = GameLevels.open_id(document["definition"])
 	add_child(_runtime)
 	_runtime.game_event.connect(_on_playtest_event)
 	_runtime.rule_fired.connect(func(e, i): _log("Rule %d fired (%s)" % [i + 1, e]))
@@ -661,6 +732,7 @@ func _start_playtest() -> void:
 	_playtest_log.clear()
 	_editor_area.visible = false
 	_playtest_area.visible = true
+	_show_levels()
 	_right_panel.visible = not _still()  # a bigger screen is easier to aim on
 	_playtest_button.text = "Stop playtest"
 	_playtest_button.theme_type_variation = "StudioStop"
@@ -690,6 +762,7 @@ func _stop_playtest() -> void:
 	_playtest_screen.texture = null
 	_editor_area.visible = true
 	_playtest_area.visible = false
+	_show_levels()
 	_right_panel.visible = true
 	_playtest_button.text = "Playtest (F5)"
 	_playtest_button.theme_type_variation = "StudioPlay"
@@ -705,7 +778,10 @@ func _process(_delta: float) -> void:
 		if sim is ArenaSim:
 			progress = "Wave: %d" % sim.wave_number if sim.endless else "Wave: %d / %d" % [sim.wave_number, sim.wave_total]
 		elif sim is BrawlerSim:
-			progress = "Segment: %d / %d\nHealth: %d / %d" % [sim.segment + 1, document["definition"]["segments"].size(), sim.player_health, sim.player_max_health]
+			progress = "Segment: %d / %d\nHealth: %d / %d" % [sim.segment + 1, _runtime.level["segments"].size(), sim.player_health, sim.player_max_health]
+		var def: Dictionary = document["definition"]
+		if GameLevels.has_levels(def):
+			progress = GameLevels.label(def, GameLevels.index_of(def, _runtime.level_id)) + "\n" + progress
 		_playtest_info.text = "State: %s\nScore: %d\nLives: %d\nMultiplier: x%s\n%s\nEnemies on screen: %d\nTime: %ds" % [
 			GameLifecycle.state_name(_runtime.lifecycle.state), sim.score, sim.player_lives, str(sim.multiplier),
 			progress, sim.enemies.size(), sim.tick / ShooterSim.TICK_RATE]
@@ -1006,7 +1082,10 @@ func _on_stage_changed() -> void:
 func _rebuild_rules() -> void:
 	for c in _rules_box.get_children():
 		c.queue_free()
-	var rules: Array = document["definition"]["rules"]
+	var def: Dictionary = document["definition"]
+	GameLevels.sort_rules(def)
+	_shared_shown = GameLevels.shared_rule_count(def) if GameLevels.has_levels(def) else def["rules"].size()
+	var rules: Array = def["rules"]
 	var sounds := SoundPanel.choices(document)
 	for i in rules.size():
 		var row := RuleRow.new()
@@ -1019,14 +1098,50 @@ func _rebuild_rules() -> void:
 			row.value_label = BrawlerBlocks.value_label
 			row.choices = {"segment": document["definition"]["segments"].map(func(s): return {"id": s["id"], "label": s["name"]})}
 		row.setup(rules[i], ShooterBlocks.library_for(document["definition"]), i, document["definition"]["waves"])
-		row.set_place(i, rules.size())
-		row.changed.connect(_on_changed)
+		_place_rule(row, i)
+		row.changed.connect(_on_rule_changed.bind(row))
+		row.level_only_toggled.connect(_set_level_only.bind(row))
+		if GameLevels.has_levels(def):
+			var lib := ShooterBlocks.library_for(def)
+			row.show_level(GameLevels.number(def, GameLevels.index_of(def, GameLevels.open_id(def))),
+				GameLevels.is_own_rule(rules[i], lib), GameLevels.names_level_part(rules[i], lib))
 		row.move_requested.connect(func(by): _move_rule(row, by))
 		row.remove_requested.connect(func():
 			rules.remove_at(row.index)
 			_rebuild_rules.call_deferred()
 			_on_changed())
 		_rules_box.add_child(row)
+
+
+## Tells a row its place. With several levels, the rules of the whole game stay
+## above those of the open level.
+func _place_rule(row: RuleRow, index: int) -> void:
+	var count: int = document["definition"]["rules"].size()
+	if index < _shared_shown:
+		row.set_place(index, _shared_shown)
+	else:
+		row.set_place(index, count, _shared_shown)
+
+
+## A rule that now names a wave, section or segment is only this level's, and
+## moves to its other rules. One that no longer does is the whole game's again.
+func _on_rule_changed(row: RuleRow) -> void:
+	var def: Dictionary = document["definition"]
+	if GameLevels.has_levels(def):
+		var lib := ShooterBlocks.library_for(def)
+		if (row.index >= _shared_shown) != GameLevels.is_own_rule(row.rule, lib) or row.level_fixed != GameLevels.names_level_part(row.rule, lib):
+			_rebuild_rules.call_deferred()
+	_on_changed()
+
+
+func _set_level_only(on: bool, row: RuleRow) -> void:
+	if on:
+		row.rule["level_only"] = true
+	else:
+		row.rule.erase("level_only")
+	_rebuild_rules.call_deferred()
+	_on_changed()
+	_set_status("The rule now runs in this level only." if on else "The rule now runs in every level, before each level's own rules.")
 
 
 ## Swaps a rule with the one above (-1) or below (1). Only rules with the same
@@ -1045,8 +1160,8 @@ func _move_rule(row: RuleRow, by: int) -> void:
 	if by > 0:
 		shift = other.size.y + _rules_box.get_theme_constant("separation")
 	_rules_box.move_child(row, other.get_index())
-	row.set_place(to, rules.size())
-	other.set_place(from, rules.size())
+	_place_rule(row, to)
+	_place_rule(other, from)
 	row.flash()
 	_rules_scroll.scroll_vertical += roundi(shift)
 	_on_changed()
@@ -1162,6 +1277,11 @@ func _build_ui() -> void:
 	_guide = GuidedStart.new()
 	_guide.finished.connect(func(): _set_status("That's all you need to build games. Open Comet Crown or Static Hive (Open…) to see how a bigger one is made."))
 	middle.add_child(_guide)
+	_level_bar = LevelBar.new()
+	_level_bar.level_picked.connect(_open_level)
+	_level_bar.add_requested.connect(_add_level)
+	_level_bar.map_requested.connect(func(): _level_map.open(document))
+	middle.add_child(_level_bar)
 	middle.add_child(_center)
 	_editor_area = BoxContainer.new()
 	_center.add_child(_editor_area)
@@ -1233,7 +1353,12 @@ func _build_top_bar() -> Control:
 func _build_left_panel() -> Control:
 	var panel := VBoxContainer.new()
 	panel.custom_minimum_size.x = 210
-	panel.add_child(_heading("Tools"))
+	var top := HBoxContainer.new()
+	top.add_child(_heading("Tools"))
+	top.get_child(0).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_first_add = _button("+ Level", _add_level, "Give the game a second level. A map then shows the way from one to the next.")
+	top.add_child(_first_add)
+	panel.add_child(top)
 	var group := ButtonGroup.new()
 	for t in TOOLS:
 		var b := Button.new()
@@ -1703,6 +1828,19 @@ func _build_dialogs() -> void:
 	_confirm.dialog_text = "This design has unsaved changes. Discard them?"
 	_confirm.ok_button_text = "Discard"
 	add_child(_confirm)
+	_level_map = LevelMapDialog.new()
+	_level_map.changed.connect(func():
+		_show_levels()
+		_rebuild_rules()
+		_on_changed())
+	_level_map.level_opened.connect(_open_level)
+	_level_map.copy_requested.connect(_copy_level)
+	_level_map.remove_requested.connect(_ask_remove_level)
+	add_child(_level_map)
+	_delete_confirm = ConfirmationDialog.new()
+	_delete_confirm.title = "Delete level"
+	_delete_confirm.ok_button_text = "Delete"
+	_level_map.add_child(_delete_confirm)
 	_file_dialog = FileDialog.new()
 	_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_file_dialog.filters = PackedStringArray(["*.gwgame ; GameCrafters design"])

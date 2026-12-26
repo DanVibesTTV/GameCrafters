@@ -144,6 +144,11 @@ func enemy_turns(type: String) -> bool:
 	return turns and enemy_types.get(type, {}).get("turns", false)
 
 
+## True if the player looks like a sprite of the game's own.
+func has_player_sprite() -> bool:
+	return sprites.has(_player_sprite)
+
+
 func player_turns() -> bool:
 	return _player_turns
 

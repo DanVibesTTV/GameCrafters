@@ -21,12 +21,15 @@ framework/            shared by every studio, no genre code
   sprites/            SpriteFormat, SpriteLibrary, SpritePalettes, SpriteSet (draws a game's sprites)
 studios/arcade/       the arcade studio (scrolling shooters, Wave Survival, beat 'em ups)
   arcade_format.gd    definition schema, validation, migrations
+  game_levels.gd      several levels in one game: reading, changing and checking the list
   brawler_format.gd   what only beat 'em ups have in their definition
   blocks/             block sets (events, conditions, actions, enemy catalog): ShooterBlocks, BrawlerBlocks
   runtime/            ShooterSim (logic), ArenaSim (its Wave Survival version), ShooterView (presentation), GameArt (built-in art
-                      or the game's sprites), GameBackground, SpriteMotion, ShooterSounds, ShooterRuntime;
+                      or the game's sprites), GameBackground, SpriteMotion, ShooterSounds, ShooterRuntime,
+                      LevelMapView (the map between levels);
                       BrawlerSim, BrawlerView, FighterArt, StageArt and ItemArt (beat 'em ups)
   editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SoundPanel, SpritePanel,
+                      LevelBar and LevelMapDialog (games with several levels),
                       ArenaWavesPanel and StarterArena (Wave Survival),
                       StageCanvas, StagePanel, FighterPanel and StarterStage (beat 'em ups),
                       WelcomeDialog, GuidedStart
@@ -192,6 +195,21 @@ The third arcade genre: `"genre": "arcade.brawler"` in the manifest and `"scroll
 - **Testing:** `tools/brawler_pilot.gd` is a simple player for tests, balance checks and pictures.
 
 The migration to v15 changes nothing in older designs.
+
+## Levels and the level map (format 16)
+
+A game with one level is stored as before. A game with more has two more keys in its definition, and `GameLevels` is the only code that reads or changes them:
+
+- `levels`: `[{"id", "name", "next": [ids], "data": {...}}]` in the order they are played. `next` makes the levels connected points. Version 16 only accepts one straight line, and a map with branches can use the same data later.
+- `map`: `{"numbering": "worlds" or "plain", "per_world": 1 to 9}`.
+
+**One level is always open.** Its parts (`GameLevels.LEVEL_KEYS`, the player's start and its own rules) are in the definition itself, as in a game with one level, and it has no `data`. The others keep the same parts in `data`. So the editor's panels work on the open level and know nothing about the rest. `open_level` swaps two levels, and `saved` is the document with the first level open, which is what gets saved and exported. Anything that has to look at every level uses `GameLevels.all` (each level as a definition with one level, sharing its parts), `parts` or `in_each`.
+
+**Rules** belong to the whole game, unless they are marked `level_only` or name a wave, section or segment. The game's rules run before the level's own.
+
+**Playing:** `ShooterRuntime` loads one level at a time as a definition of its own. A simulation that is not the last one ends with the event `level_over` in place of a win. The runtime then shows `LevelMapView`, makes a new simulation for the next level and passes on what `carry_over()` returned. "Game starts" happens once, "Level begins" (`level_start`) in every level, also in games with one. A restart begins at the level the runtime started with (`start_level`, the open one in a playtest).
+
+The migration to v16 changes nothing in older designs.
 
 ## Inertia and backgrounds (format 14)
 

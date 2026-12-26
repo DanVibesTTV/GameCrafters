@@ -162,6 +162,8 @@ func _on_finished(results: Dictionary) -> void:
 		best = score
 		_save_best()
 	var head := "STAGE CLEAR" if results.get("outcome") == "win" else "GAME OVER"
+	if results.has("level"):
+		head = "ALL LEVELS CLEAR" if results.get("outcome") == "win" else "GAME OVER IN LEVEL %s" % results["level"]
 	var lines := "SCORE %d\n%s\n\nPRESS SPACE OR ENTER TO PLAY AGAIN" % [score, "NEW BEST!" if new_best else "BEST %d" % best]
 	if _pinball:
 		lines = "SCORE %s\n%s\n\nPRESS SPACE OR TAP TO PLAY AGAIN" % [PinballView.commas(score), "NEW BEST!" if new_best else "BEST %s" % PinballView.commas(best)]
