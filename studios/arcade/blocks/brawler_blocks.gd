@@ -146,7 +146,8 @@ static func library() -> BlockLibrary:
 	lib.add_event(EVENT_LIFE_LOST, "Player loses a life")
 	take.call("events", ShooterBlocks.EVENT_POWERUP_COLLECTED, "Item picked up")
 	lib.add_event(EVENT_PROP_BROKEN, "Crate or barrel breaks", ["prop"])
-	take.call("events", ShooterBlocks.EVENT_EXIT_TAKEN)
+	for id in [ShooterBlocks.EVENT_EXIT_TAKEN, ShooterBlocks.EVENT_ITEM_TAKEN, ShooterBlocks.EVENT_ITEM_USED]:
+		take.call("events", id)
 	take.call("events", ShooterBlocks.EVENT_EVERY_SECOND)
 	take.call("events", ShooterBlocks.EVENT_ENEMY_SECOND)
 	take.call("events", ShooterBlocks.EVENT_BOSS_ARRIVES)
@@ -165,7 +166,8 @@ static func library() -> BlockLibrary:
 	take.call("conditions", "powerup_is", "Item is")
 	lib.conditions["powerup_is"]["params"]["kind"]["values"] = ITEMS
 	lib.add_condition("prop_is", "It was a", {"prop": {"type": "enum", "values": PROPS.keys()}}, "prop")
-	take.call("conditions", "exit_is")
+	for id in ["exit_is", "own_item_is", "has_own_item"]:
+		take.call("conditions", id)
 	take.call("conditions", "boss_phase_is")
 	take.call("conditions", "boss_on_screen")
 	take.call("conditions", "score_at_least")
@@ -181,7 +183,8 @@ static func library() -> BlockLibrary:
 		"from": {"type": "enum", "values": SPAWN_PLACES},
 	})
 	take.call("actions", "send_wave")
-	take.call("actions", "open_exit")
+	for id in ["open_exit", "drop_own_item", "give_own_item", "take_own_item"]:
+		take.call("actions", id)
 	take.call("actions", "add_hitpoints", "Add enemy hitpoints")
 	for id in ["drop_powerup", "give_powerup"]:
 		take.call("actions", id, "Drop item" if id == "drop_powerup" else "Give item")
@@ -205,7 +208,7 @@ static func moment_of(event: GameEvent) -> String:
 		&"enemy_attacks": return "enemy_attack"
 		&"enemy_lands": return "enemy_down"
 		&"enemy_destroyed": return "boss_destroyed" if event.data["boss"] else "enemy_destroyed"
-		&"powerup_collected": return "powerup"
+		&"powerup_collected", &"item_taken", &"item_used": return "powerup"
 		&"segment_cleared", &"exit_opened", &"exit_taken": return "go"
 		&"game_over": return event.data["outcome"]
 		&"prop_hit", &"prop_broken", &"player_hit", &"life_lost", &"enemy_healed": return event.type

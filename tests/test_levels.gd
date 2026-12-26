@@ -625,7 +625,7 @@ func test_exits_in_the_editor() -> void:
 		_mouse(canvas, at, false)
 		check.call(def["exits"].size() == 1 and def["exits"][0]["to"] == "level-3" and canvas.exit == 0, "a click places an exit that skips a level (%s)" % scroll)
 		check.call(editor._validate().is_empty() and editor._exits._settings.visible, "it is ready, and its settings show: %s" % editor._validate())
-		editor._exits._open.button_pressed = false
+		editor._exits.open_with("rule")
 		check.call(not def["exits"][0]["open"], "it can be locked")
 		var row: RuleRow = _rows(editor)[0]
 		check.call(row.choices["exit"] == [{"id": "exit-1", "label": "Exit 1"}], "rules can name it")

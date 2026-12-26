@@ -3,14 +3,17 @@ extends RefCounted
 ## Exits: doors, stairs, gates and wormholes inside a level that lead to another
 ## level than winning does. A level has them in "exits" (missing: none):
 ##   {"id", "name", "look" (LOOKS), "to" (id of a level), "open" (from the start),
-##    "x", and "at" (its place on the map of a shooter)}
+##    "x", and "at" (its place on the map of a shooter),
+##    "needs" (id of an own item that opens it, or missing), "keeps" (true: the
+##    player still has the item after that)}
 ##
 ## In a beat 'em up "x" runs along the stage. The look says whether the exit is
 ## at the back edge of the street or at the front one. Crates and barrels in
 ## front of it block it until they are smashed. In the shooters the ship flies
 ## into the middle of the exit, and terrain blocks can stand in its way.
 ##
-## An exit that is not open waits for the "Open exit" block.
+## An exit that is not open waits for the "Open exit" block, or for a player who
+## has the item it needs. What an item opened stays open for the whole game.
 
 const MAX_EXITS := 12
 const MAX_NAME := 24
@@ -95,12 +98,15 @@ static func check(definition: Dictionary) -> PackedStringArray:
 	var walking := ScrollFrame.is_walking(definition)
 	var field := ArcadeFormat.field_size(definition)
 	var seen := {}
+	var items := GameItems.names(definition)
 	for e in exits:
 		if typeof(e) != TYPE_DICTIONARY or not ["id", "name", "look", "to"].all(func(k): return typeof(e.get(k)) == TYPE_STRING) \
-				or typeof(e.get("open")) != TYPE_BOOL or not looks(definition).has(e["look"]) or seen.has(e["id"]) \
+				or typeof(e.get("needs", "")) != TYPE_STRING or typeof(e.get("keeps", false)) != TYPE_BOOL or typeof(e.get("open")) != TYPE_BOOL or not looks(definition).has(e["look"]) or seen.has(e["id"]) \
 				or not (["x"] if walking else ["x", "at"]).all(func(k): return typeof(e.get(k)) in [TYPE_INT, TYPE_FLOAT] and e[k] >= 0):
 			return PackedStringArray(["An exit is broken."])
 		seen[e["id"]] = true
+		if e.get("needs", "") != "" and not items.has(e["needs"]):
+			errors.append("\"%s\" needs an item that no longer exists. Pick how it opens under Exits." % e["name"])
 		var end := float(BrawlerFormat.stage_length(definition)) if walking else float(definition["field"].get("level_length", field.y))
 		if e["x" if walking else "at"] > end or (not walking and e["x"] > field.x):
 			errors.append("\"%s\" is outside the level. Move or delete it." % e["name"])

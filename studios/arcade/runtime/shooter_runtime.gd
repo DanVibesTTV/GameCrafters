@@ -37,6 +37,13 @@ var level: Dictionary = {}
 var start_level := ""
 ## The map between two levels while it shows, or null.
 var map: LevelMapView
+## The inventory while it is open, or null.
+var bag: BagView
+var _bag_held := false
+## The item the bag was on last.
+var _bag_at := ""
+## The button that closed the bag must not also fire.
+var _wait_for_release := false
 ## A beaten level stays on the screen this long before the map comes.
 const LEVEL_END_TICKS := 130
 ## The same after the player took an exit.
@@ -45,6 +52,10 @@ var _end_tick := 0
 ## Levels the player has been through, and the ways between them ([from, to] ids).
 var _done := []
 var _walked := []
+## What items did in each level, which stays for the whole game: level id -> ids of
+## placed items that were taken, and of exits that were opened.
+var _taken := {}
+var _unlocked := {}
 ## Ticks played in the levels before.
 var _ticks_before := 0
 
@@ -148,6 +159,10 @@ func _music_sections_used(song: String) -> Array:
 
 func _on_initialize() -> PackedStringArray:
 	_close_map()
+	_close_bag()
+	_bag_at = ""
+	_taken.clear()
+	_unlocked.clear()
 	_ticks_before = 0
 	_done.clear()
 	_walked.clear()
@@ -175,6 +190,8 @@ func _begin_level(carried: Dictionary) -> void:
 	else:
 		sim = ArenaSim.new() if frame.still else ShooterSim.new()
 	sim.carried = carried
+	sim.taken = _taken.get_or_add(level_id, [])
+	sim.unlocked = _unlocked.get_or_add(level_id, [])
 	sim.last_level = GameLevels.next_of(definition, level_id) == ""
 	sim.setup(level, program)
 	sim.interpreter.rule_fired.connect(func(e, i): rule_fired.emit(e, i))
@@ -208,6 +225,7 @@ func _on_unload() -> void:
 	viewport = null
 	view = null
 	map = null
+	bag = null
 	sim = null
 	level_id = ""
 	level = {}
@@ -259,6 +277,11 @@ func step_once(controls: Dictionary) -> void:
 		if map.done:
 			_go_to_next_level()
 		return
+	if _step_bag(controls):
+		return
+	if _wait_for_release:
+		_wait_for_release = controls.get("fire", false)
+		controls = controls.merged({"fire": false}, true)
 	sim.step(frame.to_field_controls(controls))
 	_flush_events()
 	if sounds:
@@ -277,6 +300,33 @@ func step_once(controls: Dictionary) -> void:
 	if GameLevels.has_levels(definition):
 		results["level"] = GameLevels.number(definition, GameLevels.index_of(definition, level_id))
 	_finish(results)
+
+
+## Opens, runs and closes the inventory. True while it shows, and the game waits.
+func _step_bag(controls: Dictionary) -> bool:
+	var pressed: bool = controls.get("bag", false)
+	if bag == null and pressed and not _bag_held and sim.inventory and not sim.is_over():
+		bag = BagView.new()
+		bag.setup(level, view.art, frame.screen_size(), sim.items, _bag_at)
+		viewport.add_child(bag)
+	_bag_held = pressed
+	if bag == null:
+		return false
+	bag.step(controls)
+	if bag.done:
+		if bag.used != "":
+			sim.use_item(bag.used)
+			_flush_events()
+			_wait_for_release = true
+		_close_bag()
+	return true
+
+
+func _close_bag() -> void:
+	if bag:
+		_bag_at = bag.selected()
+		bag.queue_free()
+	bag = null
 
 
 # --- From level to level ------------------------------------------------------------

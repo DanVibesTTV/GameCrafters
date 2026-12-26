@@ -21,6 +21,9 @@ var turns := false
 ## In a beat 'em up everyone is a fighter (FighterArt) that stands on its feet.
 var walks := false
 
+## The game's own items (GameItems.catalog).
+var item_types: Dictionary
+
 var _player_sprite: String
 ## In Wave Survival the ship's own sprite can turn as well.
 var _player_turns := false
@@ -32,6 +35,7 @@ var _stages := {}
 func _init(definition: Dictionary = {}, assets: Dictionary = {}) -> void:
 	enemy_types = ShooterBlocks.enemy_catalog(definition)
 	block_types = ShooterBlocks.block_catalog(definition)
+	item_types = GameItems.catalog(definition)
 	sprites = SpriteSet.new(assets)
 	_assets = assets
 	background = GameBackground.new(definition, sprites)
@@ -75,6 +79,30 @@ func draw_fighter(canvas: CanvasItem, type: String, pose: String, frame: int, fe
 	sprites.draw(canvas, sprite, Vector2(-art_size.x / 2.0 if absf(lean) > 1.0 else 0.0, -art_size.y / 2.0), 1.0, tint, tick,
 		state if own == "" else own, 0, FighterStates.frame_of(own, pose, sprites.state_frames(sprite, own), part) if own != "" else -1)
 	canvas.draw_set_transform(Vector2.ZERO)
+
+
+## An own item with its middle on [param center]. [param room]: it is made smaller
+## to fit into a square of this size (0 = never).
+func draw_item(canvas: CanvasItem, id: String, center: Vector2, scale := 1.0, room := 0.0, tint := Color.WHITE, tick := 0) -> void:
+	var size := item_size(id)
+	if room > 0.0:
+		scale *= minf(1.0, room / maxf(size.x, size.y))
+	var item: Dictionary = item_types[id]
+	if sprites.has(item["sprite"]):
+		sprites.draw(canvas, item["sprite"], center, scale, tint, tick)
+	else:
+		ItemArt.draw(canvas, item["look"], center + Vector2(0, size.y / 2.0 * scale), scale, tint)
+
+
+func item_size(id: String) -> Vector2:
+	var item: Dictionary = item_types[id]
+	return sprites.art_size(item["sprite"]) if sprites.has(item["sprite"]) else ItemArt.texture(item["look"]).get_size()
+
+
+## A square picture of an own item, for lists.
+func item_icon(id: String) -> Texture2D:
+	var item: Dictionary = item_types[id]
+	return SpriteSet.icon(sprites.image(item["sprite"]) if sprites.has(item["sprite"]) else ItemArt.make_image(item["look"]))
 
 
 ## A decoration of a beat 'em up, with the middle of its lower edge on [param foot].

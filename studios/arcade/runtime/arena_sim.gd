@@ -84,6 +84,7 @@ func step(controls: Dictionary) -> void:
 	_move_enemies()
 	_move_bullets()
 	_move_pickups()
+	_look_for_items()
 	_report_broken_blocks()
 	_collide()
 	_look_for_exits(controls)
@@ -432,11 +433,10 @@ func _move_pickups() -> void:
 	for i in range(pickups.size() - 1, -1, -1):
 		var pk: Dictionary = pickups[i]
 		pk["age"] = int(pk.get("age", 0)) + 1
-		if pk["pos"].distance_to(player_pos) <= PICKUP_RADIUS and player_lives > 0:
+		if _reaches(pk["pos"]) and _can_take(pk["kind"]):
 			pickups.remove_at(i)
-			_apply_powerup(pk["kind"])
-			_dispatch(ShooterBlocks.EVENT_POWERUP_COLLECTED, {"powerup": pk["kind"], "pos": pk["pos"]})
-		elif pk["age"] > PICKUP_TICKS:
+			_collect(pk["kind"], pk["pos"])
+		elif pk["age"] > PICKUP_TICKS and not item_types.has(pk["kind"]):  # own items stay
 			pickups.remove_at(i)
 
 

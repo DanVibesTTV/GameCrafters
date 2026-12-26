@@ -160,6 +160,23 @@ func stages() -> Array:
 	return out
 
 
+## The sprites an own item can look like: those saved in PixelStudio, and those
+## that came with the game.
+func small_sprites() -> Array:
+	var out := _saved.duplicate()
+	var own: Dictionary = document.get("assets", {}).get("sprites", {})
+	for id in own:
+		if not SpriteFormat.is_stage(own[id]) and not out.any(func(s): return s["sprite_id"] == id):
+			out.append(own[id])
+	return out
+
+
+## Copies a sprite into the game, for something that uses it now.
+func store(sprite: Dictionary) -> void:
+	_store(sprite)
+	_prune()
+
+
 ## Shows [param stage] in a segment of the game, or with {} its built-in look.
 func use_stage(segment: Dictionary, stage: Dictionary) -> void:
 	if stage.is_empty():

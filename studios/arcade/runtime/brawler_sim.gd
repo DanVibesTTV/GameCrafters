@@ -169,6 +169,7 @@ func step(controls: Dictionary) -> void:
 	_move_enemies()
 	_move_bullets()
 	_move_pickups()
+	_look_for_items()
 	_count_streak()
 	_look_for_exits(controls)
 	_count_enemy_seconds()
@@ -371,20 +372,20 @@ func exit_pos(exit: Dictionary) -> Vector2:
 ## the exit, or to the right.
 func _finish() -> void:
 	if finish_ticks < 0:
-		finish_ticks = 1 if _sees_open_exit() else 0
+		finish_ticks = 1 if sees_open_exit() or _sees_items() else 0
 		if finish_ticks > 0:
 			_event(&"way_choice", {})
 	if finish_ticks == 0 or player_moving and player_facing > 0.0 and player_pos.x >= distance + SCREEN.x - 17.0:
 		_end("win")
 
 
-func _sees_open_exit() -> bool:
-	return exits.any(func(e): return e["open"] and exit_pos(e).x >= distance and exit_pos(e).x <= distance + SCREEN.x)
+func _in_sight(pos: Vector2) -> bool:
+	return pos.x >= distance and pos.x <= distance + SCREEN.x
 
 
 ## Crates and barrels in front of an exit block it.
 func can_leave(exit: Dictionary) -> bool:
-	return exit["open"] and not is_blocked(exit)
+	return is_free(exit) and not is_blocked(exit)
 
 
 func is_blocked(exit: Dictionary) -> bool:
@@ -399,6 +400,10 @@ func _look_for_exits(controls: Dictionary) -> void:
 	var at := exits.any(func(e): return can_leave(e) and _is_pushing(e, controls))
 	_exit_push = _exit_push + 1 if at else 0
 	super._look_for_exits(controls)
+
+
+func _touches(exit: Dictionary, controls: Dictionary) -> bool:
+	return _is_pushing(exit, controls) and not is_blocked(exit)
 
 
 func _at_exit(exit: Dictionary, controls: Dictionary) -> bool:
@@ -1021,14 +1026,19 @@ func _move_bullets() -> void:
 
 func _move_pickups() -> void:
 	pickups = pickups.filter(func(item): return item["pos"].x > distance - 20.0)  # left behind for good
-	if player_z > 0.0 or player_state in ["fall", "lie"]:
-		return
 	for i in range(pickups.size() - 1, -1, -1):
 		var item: Dictionary = pickups[i]
-		if absf(item["pos"].x - player_pos.x) < 13.0 and absf(item["pos"].y - player_pos.y) < 10.0:
+		if _reaches(item["pos"]) and _can_take(item["kind"]):
 			pickups.remove_at(i)
-			_apply_powerup(item["kind"])
-			_dispatch(ShooterBlocks.EVENT_POWERUP_COLLECTED, {"powerup": item["kind"], "pos": item["pos"]})
+			_collect(item["kind"], item["pos"])
+
+
+func item_pos(piece: Dictionary) -> Vector2:
+	return Vector2(piece["x"], piece["y"])
+
+
+func _reaches(pos: Vector2) -> bool:
+	return player_z <= 0.0 and not player_state in ["fall", "lie"] and absf(pos.x - player_pos.x) < 13.0 and absf(pos.y - player_pos.y) < 10.0
 
 
 func _default_spot() -> Vector2:
@@ -1036,7 +1046,7 @@ func _default_spot() -> Vector2:
 
 
 func _drop_powerup(kind: String, pos: Vector2) -> void:
-	if pickups.size() < MAX_PICKUPS and kind in BrawlerBlocks.ITEMS:
+	if pickups.size() < MAX_PICKUPS and (kind in BrawlerBlocks.ITEMS or item_types.has(kind)):
 		# Always where the player can get it.
 		pickups.append({"kind": kind, "pos": pos.clamp(Vector2(distance + 14, BrawlerFormat.FLOOR_TOP + 2), Vector2(distance + SCREEN.x - 14, BrawlerFormat.FLOOR_BOTTOM - 2))})
 

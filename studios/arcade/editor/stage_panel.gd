@@ -17,6 +17,8 @@ const ON_CUE := "Only with \"Send wave\""
 
 ## Stages from PixelStudio that a segment can show.
 var stages: Array = []
+## Draws the game's own items.
+var art := GameArt.new()
 
 ## Ids of the segments that are unfolded.
 var _open_segments := {}
@@ -93,9 +95,13 @@ func show_prop(index: int) -> void:
 	pick.add_item("Nothing")
 	for item in BrawlerBlocks.ITEMS:
 		pick.add_icon_item(ItemArt.texture(item), BrawlerBlocks.value_label(item))
-	pick.select(BrawlerBlocks.ITEMS.find(prop["holds"]) + 1)
+	var ids: Array = [""] + BrawlerBlocks.ITEMS
+	for item in GameItems.of(_definition):
+		ids.append(item["id"])
+		pick.add_icon_item(art.item_icon(item["id"]) if art.item_types.has(item["id"]) else null, item["name"])
+	pick.select(ids.find(prop["holds"]))
 	pick.item_selected.connect(func(i):
-		prop["holds"] = BrawlerBlocks.ITEMS[i - 1] if i > 0 else ""
+		prop["holds"] = ids[i]
 		_edited())
 	_prop_box.add_child(pick)
 

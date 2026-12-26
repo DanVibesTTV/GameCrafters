@@ -14,7 +14,7 @@ extends RefCounted
 ## and comes in again from the left.
 ##   "waves": [BrawlerBlocks.default_wave()]. A wave belongs to a "segment", or
 ##   is "on_cue" and comes with "Send wave".
-##   "props": [{"type" (BrawlerBlocks.PROPS), "x", "y", "holds" (an item or "")}]
+##   "props": [{"type" (BrawlerBlocks.PROPS), "x", "y", "holds" (an item, an own one's id, or "")}]
 ##   "decor_sprites" (optional): ids of the sprites used as decorations.
 ##   "decor" (optional): [{"sprite", "x", "y" (its lower edge), "place"
 ##   (DECOR_PLACES), "flip"}]. Pictures only, nobody bumps into them.
@@ -90,7 +90,7 @@ static func segment_at(definition: Dictionary, x: float) -> int:
 
 ## Everything that stands on the stage: crates, barrels and decorations.
 static func _things(definition: Dictionary) -> Array:
-	return definition["props"] + definition.get("decor", []) + definition.get("exits", [])
+	return definition["props"] + definition.get("decor", []) + definition.get("exits", []) + definition.get("placed_items", [])
 
 
 ## Changes a segment's length. What stands behind it moves along, and what
@@ -112,7 +112,7 @@ static func remove_segment(definition: Dictionary, index: int) -> void:
 	var start := segment_start(definition, index)
 	var gone: Dictionary = definition["segments"][index]
 	var end := start + int(gone["length"])
-	for things: Array in [definition["props"], definition.get("decor", []), definition.get("exits", [])]:
+	for things: Array in [definition["props"], definition.get("decor", []), definition.get("exits", []), definition.get("placed_items", [])]:
 		things.assign(things.filter(func(p): return p["x"] < start or p["x"] >= end))
 	for p in _things(definition):
 		if p["x"] >= end:
@@ -226,10 +226,11 @@ static func check(definition: Dictionary, enemy_types: Dictionary) -> PackedStri
 		wave_names[w["id"]] = w["name"]
 		errors.append_array(_check_wave(w, enemy_types, segment_names))
 	for p in definition["props"]:
-		if not p.get("holds") in [""] + BrawlerBlocks.ITEMS:
+		if not p.get("holds") in [""] + BrawlerBlocks.ITEMS + GameItems.names(definition).keys():
 			errors.append("A %s holds an unknown item." % p["type"])
 		if p["x"] > stage_length(definition) or p["y"] < FLOOR_TOP or p["y"] > FLOOR_BOTTOM:
 			errors.append("A %s stands outside the stage's floor." % p["type"])
+	errors.append_array(GameItems.check_placed(definition))
 	var broken_exits := LevelExits.check(definition)
 	errors.append_array(broken_exits)
 	if not broken_exits.is_empty():
@@ -239,8 +240,8 @@ static func check(definition: Dictionary, enemy_types: Dictionary) -> PackedStri
 	errors.append_array(compiled.errors)
 	if compiled.ok():
 		errors.append_array(AssetChecks.check_names(definition["rules"], lib,
-			{"wave": wave_names, "segment": segment_names, "enemy_type": enemy_types, "exit": LevelExits.names(definition)},
-			{"wave": "a wave", "segment": "a segment", "enemy_type": "an enemy", "exit": "an exit"}))
+			{"wave": wave_names, "segment": segment_names, "enemy_type": enemy_types, "exit": LevelExits.names(definition), "item": GameItems.names(definition)},
+			{"wave": "a wave", "segment": "a segment", "enemy_type": "an enemy", "exit": "an exit", "item": "an item"}))
 	return errors
 
 

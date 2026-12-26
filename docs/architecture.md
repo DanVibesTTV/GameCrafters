@@ -23,14 +23,17 @@ studios/arcade/       the arcade studio (scrolling shooters, Wave Survival, beat
   arcade_format.gd    definition schema, validation, migrations
   game_levels.gd      several levels in one game: reading, changing and checking the list
   level_exits.gd      exits of a level: looks, placing and checking them
+  game_items.gd       own items and keys: the list, placing and checking them
   brawler_format.gd   what only beat 'em ups have in their definition
   blocks/             block sets (events, conditions, actions, enemy catalog): ShooterBlocks, BrawlerBlocks
   runtime/            ShooterSim (logic), ArenaSim (its Wave Survival version), ShooterView (presentation), GameArt (built-in art
                       or the game's sprites), GameBackground, SpriteMotion, ShooterSounds, ShooterRuntime,
-                      LevelMapView (the map between levels), ExitArt;
+                      LevelMapView (the map between levels), BagView
+                      (the inventory), ExitArt;
                       BrawlerSim, BrawlerView, FighterArt, StageArt and ItemArt (beat 'em ups)
   editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SoundPanel, SpritePanel,
                       LevelBar, LevelMapDialog and ExitPanel (games with several levels),
+                      ItemPanel (own items and the inventory),
                       ArenaWavesPanel and StarterArena (Wave Survival),
                       StageCanvas, StagePanel, FighterPanel and StarterStage (beat 'em ups),
                       WelcomeDialog, GuidedStart
@@ -211,6 +214,13 @@ A game with one level is stored as before. A game with more has two more keys in
 **Playing:** `ShooterRuntime` loads one level at a time as a definition of its own. A simulation that is not the last one ends with the event `level_over` in place of a win. The runtime then shows `LevelMapView`, makes a new simulation for the next level and passes on what `carry_over()` returned. "Game starts" happens once, "Level begins" (`level_start`) in every level, also in games with one. A restart begins at the level the runtime started with (`start_level`, the open one in a playtest).
 
 **Exits** are an optional part of each level: `exits: [{"id", "name", "look", "to", "open", "x"}]`, with `at` (the distance along the level) in games with a ship. In a beat 'em up, the look says whether it is on the upper or lower edge of the floor. `LevelExits` places and checks them, and `GameLevels.check_exits` checks where they lead. The sims answer `can_leave` (open, and in a beat 'em up no crate in front) and `_at_exit`; an exit that is taken ends the level as a win with `exit_to` set, and the runtime goes there instead of to `next`. When a level is beaten and an open exit is in sight, `_finish` waits before the win: for `FINISH_TICKS`, or until the fighter walks out to the right. Without exits a level ends exactly as before. The runtime remembers finished levels and used ways, so that `LevelMapView` shows only shortcuts the player knows; the editor's preview shows all.
+
+**Own items** are also optional. The game has `items: [{"id", "name", "look", "sprite", "use", "max", "start"}]` and `inventory`, and each level has `placed_items: [{"id", "item", "x", "at" or "y"}]`. `use` is `""` (only carried), `rules` (the event `item_used` does it all), or a built-in power-up of the genre. `GameItems` is the only code that changes them, and a crate's `holds` can be the id of an own item. An exit with `needs` opens for a player who has that item, and `keeps` says that it is not used up.
+
+- `ShooterSim.items` (id -> count) goes along in `carry_over()`. `ShooterRuntime` keeps, for each level, which placed items were taken and which exits an item opened, so both last for the whole game. A new game clears them.
+- Everything that is picked up goes through `_can_take` and `_collect`, in all three simulations. An item the player has enough of stays where it is.
+- `BagView` is run by the runtime like the level map: the simulation does not step while it is open, so rules and recorded runs do not know about it. Only `use_item` changes the game.
+- Rule parameters of type `item` list the own items. Their blocks are called "own item", because "item" is already a built-in one in beat 'em ups.
 
 The migration to v16 changes nothing in older designs.
 
