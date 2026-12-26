@@ -598,7 +598,8 @@ func _refresh_frames() -> void:
 	var group := ButtonGroup.new()
 	for i in 0 if is_stage() else frames.size():
 		var b := Button.new()
-		b.icon = SpriteSet.icon(frames[i], 64)
+		# Smaller with four frames, or the panel on the right leaves the screen.
+		b.icon = SpriteSet.icon(frames[i], 64 if frames.size() < SpriteFormat.MAX_FRAMES else 48)
 		b.text = str(i + 1)
 		b.toggle_mode = true
 		b.button_group = group
