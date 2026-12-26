@@ -65,7 +65,7 @@ static func moment_of(event: GameEvent) -> String:
 			if not event.data.has("enemy_type"):
 				return ""
 			return "boss_destroyed" if event.data["boss"] else "enemy_destroyed"
-		&"powerup_collected": return "powerup"
+		&"powerup_collected", &"exit_opened", &"exit_taken": return "powerup"
 		&"game_over": return event.data["outcome"]
 		&"block_hit", &"block_destroyed", &"player_hit", &"shield_lost", &"bomb", &"enemy_healed": return event.type
 	return ""

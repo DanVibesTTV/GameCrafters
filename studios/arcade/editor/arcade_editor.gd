@@ -11,15 +11,16 @@ const DESIGNS_DIR := "user://designs"
 ## page loses nothing. Empty once the design is saved or discarded.
 const DRAFT_FILE := "user://drafts/arcade.gwgame"
 const DRAFT_DELAY_MS := 1500
-const TOOLS := ["select", "player", "grunt", "zigzag", "diver", "tank", "boss", "steel", "brick", "spikes", "crate", "barrel", "erase"]
+const TOOLS := ["select", "player", "grunt", "zigzag", "diver", "tank", "boss", "steel", "brick", "spikes", "crate", "barrel", "exit", "erase"]
 const TOOL_TIPS := {
 	"steel": "Stops the ship and shots. The ship is crushed if a block pins it to the edge of the screen behind it. Drag to paint.",
 	"brick": "Like steel, but the player's weapons break it. Drag to paint.",
 	"spikes": "Like steel, but touching it costs a life. Drag to paint.",
 	"crate": "Breaks after two hits. It can hold an item.",
 	"barrel": "Breaks after three hits. It can hold an item.",
+	"exit": "A way to another level: a door, stairs or a manhole at the edge of the street, or a gate for a ship. Its settings are under Exits.",
 }
-const TOOL_LABELS := {"select": "Select / move", "player": "Player ship", "erase": "Erase"}
+const TOOL_LABELS := {"select": "Select / move", "player": "Player ship", "exit": "Exit", "erase": "Erase"}
 
 var document: Dictionary
 var dirty := false: set = _set_dirty
@@ -96,6 +97,7 @@ var _hitpoints_grid: GridContainer
 var _guide: GuidedStart
 var _level_bar: LevelBar
 var _first_add: Button
+var _exits: ExitPanel
 ## How many of the shown rules are the whole game's.
 var _shared_shown := 0
 var _level_map: LevelMapDialog
@@ -303,10 +305,13 @@ func _apply_scroll_direction() -> void:
 ## Moves the scroll bars to the part of the level that is showing.
 func _sync_scroll() -> void:
 	var length := _canvas.max_view_bottom()
+	var view := _canvas.view_bottom
+	# A new maximum can move the bars, and they would move the level.
 	_canvas_scroll.max_value = length
-	_canvas_scroll.set_value_no_signal(length - _canvas.view_bottom)
 	_canvas_scroll_sideways.max_value = length
-	_canvas_scroll_sideways.set_value_no_signal(_canvas.view_bottom)
+	_canvas.view_bottom = view
+	_canvas_scroll.set_value_no_signal(length - view)
+	_canvas_scroll_sideways.set_value_no_signal(view)
 
 
 # --- Levels ---------------------------------------------------------------------
@@ -333,13 +338,17 @@ func _show_levels() -> void:
 	var several := GameLevels.has_levels(document["definition"])
 	_level_bar.visible = several and not _runtime
 	_first_add.visible = not several
+	# An exit needs another level to lead to.
+	_tool_buttons["exit"].visible = several
+	_exits.visible = several
 	if several:
 		_level_bar.show_levels(document["definition"])
+	_exits.show_exits(document["definition"])
 
 
 func _add_level() -> void:
 	if GameLevels.add(document["definition"]) != "":
-		_show_open_level("Added %s. Rules that name no wave, section or segment run in every level.", true)
+		_show_open_level("Added %s. Rules that name no wave, section or segment run in every level. The Exit tool makes shortcuts.", true)
 
 
 func _copy_level(id: String) -> void:
@@ -381,6 +390,9 @@ func _on_changed(mark_dirty: bool = true) -> void:
 		_enemy_count.text = "%d enemies, %d crates, barrels" % [ArenaWavesPanel.count_enemies(document["definition"]["waves"]), document["definition"]["props"].size()]
 	_rebuild_waves()
 	_rebuild_sections()
+	# Rules can name exits, so they follow when one comes or goes.
+	if _exits.show_exits(document["definition"]):
+		_rebuild_rules()
 	_sync_scroll()
 	_canvas.queue_redraw()
 	_validate()
@@ -1096,7 +1108,8 @@ func _rebuild_rules() -> void:
 		row.sideways = _sideways()
 		if _walking():
 			row.value_label = BrawlerBlocks.value_label
-			row.choices = {"segment": document["definition"]["segments"].map(func(s): return {"id": s["id"], "label": s["name"]})}
+			row.choices["segment"] = document["definition"]["segments"].map(func(s): return {"id": s["id"], "label": s["name"]})
+		row.choices["exit"] = def.get("exits", []).map(func(e): return {"id": e["id"], "label": e["name"]})
 		row.setup(rules[i], ShooterBlocks.library_for(document["definition"]), i, document["definition"]["waves"])
 		_place_rule(row, i)
 		row.changed.connect(_on_rule_changed.bind(row))
@@ -1296,6 +1309,9 @@ func _build_ui() -> void:
 				_on_changed(false))
 		canvas.gui_input.connect(func(_e): _sync_scroll())
 		canvas.changed_view.connect(_sync_scroll)
+		canvas.exit_selected.connect(func(i):
+			if canvas == _canvas:
+				_exits.select(i))
 		_editor_area.add_child(canvas)
 	_level_canvas.selection_changed.connect(_on_selection)
 	_stage_canvas.prop_selected.connect(_stage.show_prop)
@@ -1378,6 +1394,8 @@ func _build_left_panel() -> Control:
 			b.text = BrawlerBlocks.PROPS[t]["label"]
 			b.icon = SpriteSet.icon(ItemArt.make_image(t))
 			_walk_only.append(b)
+		elif t == "exit":
+			b.icon = ExitArt.icon()
 		b.tooltip_text = TOOL_TIPS.get(t, "")
 		b.button_pressed = t == "select"
 		b.focus_mode = Control.FOCUS_NONE
@@ -1390,6 +1408,14 @@ func _build_left_panel() -> Control:
 		if ShooterBlocks.ENEMY_TYPES.has(t):
 			_scroll_only.append(b)
 		panel.add_child(b)
+	_exits = ExitPanel.new()
+	_exits.changed.connect(_on_changed)
+	_exits.name_changed.connect(func():
+		_rebuild_rules()
+		_on_changed())
+	_exits.picked.connect(func(i): _canvas.select_exit(i, true))
+	_exits.remove_requested.connect(func(i): _canvas.remove_exit(i))
+	panel.add_child(_exits)
 	_sprite_panel = SpritePanel.new()
 	_sprite_panel.tool_group = group
 	_sprite_panel.changed.connect(_on_types_changed)

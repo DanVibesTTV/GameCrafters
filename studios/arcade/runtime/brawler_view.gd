@@ -53,6 +53,8 @@ func on_event(event: GameEvent) -> void:
 				_bit(event.data["pos"] - Vector2(0, event.data["z"]), Vector2(randf_range(-50, 50), randf_range(-60, 20)), [Color("7ae582"), Color("3a9a55")].pick_random())
 		&"segment_cleared":
 			_go = 0 if event.data["last"] else 1
+		&"way_choice":
+			_go = 1
 		&"part_entered":
 			# Nothing of the part before stays in the air.
 			_beaten.clear()
@@ -143,6 +145,9 @@ func _draw() -> void:
 	var part := s.part_range()
 	frame.camera = clampf(floorf(s.distance) + shake, part.x, maxf(part.x, part.y - screen.x))
 	StageArt.draw(self, s.definition["segments"], frame.camera, Rect2(Vector2.ZERO, screen), 1.0, art)
+	for exit in s.exits:
+		if _visible(s.exit_pos(exit)):
+			ExitArt.draw(self, exit["look"], frame.to_screen(s.exit_pos(exit)).floor(), 1.0, exit["open"], s.tick + _leaving, s.can_leave(exit) and not s.is_over())
 	_draw_decor("behind")
 	for m in _marks:
 		if m["kind"] == "ring":
@@ -355,6 +360,9 @@ static func enemy_pose(e: Dictionary, tick: int) -> Array:
 func _draw_fighter(s: BrawlerSim) -> void:
 	if s.player_invulnerable > 0 and (s.tick / 4) % 2 == 1:
 		return
+	if _leaving > 0:
+		_draw_leaving(s)
+		return
 	_shadow(s.player_pos, 10, s.player_z)
 	var pose := player_pose(s)
 	var facing := s.player_facing
@@ -367,6 +375,16 @@ func _draw_fighter(s: BrawlerSim) -> void:
 	art.draw_fighter(self, "", pose[0], pose[1], feet, facing, tint, 1.0, "pipe" if s.pipe > 0 else "", s.tick, _motion.state_of("player"), player_part(s))
 	if s.player_state == "attack" and pose[1] == 1:
 		_draw_swoosh(s, feet, facing)
+
+
+## The player walks through an exit and is gone.
+func _draw_leaving(s: BrawlerSim) -> void:
+	var part := minf(1.0, _leaving / 26.0)
+	var to := _exit_taken()
+	var up := to.y < s.player_pos.y + 1.0 and to.y == BrawlerFormat.FLOOR_TOP
+	var feet := frame.to_screen(Vector2(lerpf(s.player_pos.x, to.x, part), s.player_pos.y + (-6.0 if up else 14.0) * part))
+	art.draw_fighter(self, "", "walk", _leaving / 5 % 6, feet, s.player_facing, Color(1.0 - part, 1.0 - part, 1.0 - part, 1.0 if part < 0.5 else 2.0 - 2.0 * part),
+		1.0, "", s.tick + _leaving, _motion.state_of("player"))
 
 
 ## [pose, frame] of FighterArt for the player.

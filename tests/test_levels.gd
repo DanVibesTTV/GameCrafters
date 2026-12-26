@@ -270,7 +270,7 @@ func test_places_on_the_map() -> void:
 		for per_world in range(1, 10):
 			def["map"]["per_world"] = per_world
 			for index in 9:
-				var spots := LevelMapView.places(def, index, screen)
+				var spots := LevelMapView.places(def, index, screen).values()
 				var inside := Rect2(Vector2.ZERO, screen)
 				check.call(spots.size() > index % per_world and spots.all(func(s): return inside.encloses(Rect2(s - LevelMapView.TILE / 2.0, LevelMapView.TILE))), "every level is on the screen (%s, %d)" % [scroll, per_world])
 				for i in spots.size() - 1:
@@ -379,3 +379,307 @@ func test_the_draft_keeps_the_levels() -> void:
 	editor.queue_free()
 	await _frames(1)
 	DirAccess.remove_absolute(EDITOR.DRAFT_FILE)
+
+
+func test_a_level_opens_at_its_start() -> void:
+	var editor := await _editor(ScrollFrame.WALK)
+	editor._add_level()
+	editor._open_level("level-1")
+	await _frames(2)
+	check.call(editor._canvas.max_view_bottom() > 500 and editor._canvas.view_bottom == 0, "a longer level than the last one shows its start: %s" % editor._canvas.view_bottom)
+	editor.queue_free()
+	await _frames(1)
+
+
+# --- Exits and the grid ---------------------------------------------------------------
+
+## A game with four levels and an exit from the first to the third one.
+static func _exit_game(scroll: String, open := true) -> Dictionary:
+	var doc := _game(scroll, 4)
+	var def: Dictionary = doc["definition"]
+	LevelExits.add(def, Vector2(100, 150) if scroll != ScrollFrame.NONE else Vector2(40, 40))
+	def["exits"][0]["open"] = open
+	def["exits"][0]["to"] = "level-3"
+	return doc
+
+
+## Takes the player to the first exit and into it.
+static func _leave(rt: ShooterRuntime, ticks := 20) -> void:
+	var exit: Dictionary = rt.sim.exits[0]
+	rt.sim.player_pos = rt.sim.exit_pos(exit)
+	for i in ticks:
+		if not rt.sim.is_over():
+			rt.step_once({"y": (-1.0 if exit["top"] else 1.0) if rt.frame.walking else 0.0})
+
+
+func test_exits_lead_to_another_level() -> void:
+	for scroll in SCROLLS:
+		var doc := _exit_game(scroll)
+		var def: Dictionary = doc["definition"]
+		def["rules"].append({"event": "exit_taken", "condition": {"block": "exit_is", "params": {"exit": "exit-1"}}, "actions": [{"block": "add_score", "params": {"amount": 70}}]})
+		var result := ArcadeFormat.prepare(doc)
+		check.call(result.ok(), "a level can have an exit (%s): %s" % [scroll, result.errors])
+		var errors := PackedStringArray()
+		var back := ArcadeFormat.prepare(GamePackage.from_bytes(GamePackage.to_bytes(GameLevels.saved(doc)), errors))
+		check.call(back.ok() and back.document["definition"]["exits"][0]["to"] == "level-3", "that survives saving (%s): %s" % [scroll, back.errors])
+		var rt := _runtime(back.document, root)
+		_leave(rt)
+		check.call(rt.sim.outcome == "win" and rt.sim.score == 70, "the player leaves through it, and a rule can count that (%s)" % scroll)
+		for i in ShooterRuntime.EXIT_TICKS:
+			rt.step_once({})
+		check.call(rt.map != null and rt.map._shortcuts == [["level-1", "level-3"]], "the map shows the shortcut (%s)" % scroll)
+		_go_on(rt)
+		check.call(rt.level_id == "level-3" and rt.sim.score == 70 and rt.sim.exits.is_empty(), "and leads to the third level (%s)" % scroll)
+		_win(rt)
+		_go_on(rt)
+		check.call(rt.level_id == "level-4" and rt._done == ["level-1", "level-3"], "from there the game goes on")
+		rt.restart()
+		check.call(rt._done.is_empty() and rt.level_id == "level-1", "a new game forgets the way")
+		rt.start()
+		_win(rt)
+		_go_on(rt)
+		check.call(rt.level_id == "level-2", "winning still leads to the second level")
+		rt.free()
+
+
+func test_the_last_level_can_have_an_exit() -> void:
+	var doc := _game(ScrollFrame.UP, 2)
+	var def: Dictionary = doc["definition"]
+	GameLevels.open_level(def, "level-2")
+	LevelExits.add(def, Vector2(60, 100))
+	var rt := _runtime(doc, root, "level-2")
+	_leave(rt)
+	for i in ShooterRuntime.EXIT_TICKS:
+		rt.step_once({})
+	_go_on(rt)
+	check.call(rt.level_id == "level-1", "an exit leads back from the last level")
+	rt.free()
+
+
+func test_locked_exits() -> void:
+	for scroll in SCROLLS:
+		var doc := _exit_game(scroll, false)
+		doc["definition"]["rules"].append({"event": "every_second", "actions": [{"block": "open_exit", "params": {"exit": "exit-1"}}]})
+		var rt := _runtime(doc, root)
+		var types := []
+		rt.game_event.connect(func(e): types.append(e.type))
+		_leave(rt)
+		check.call(not rt.sim.is_over() and rt.sim.exit_to == "", "a locked exit keeps the player in (%s)" % scroll)
+		for i in 40:
+			rt.step_once({})
+		check.call(types.count(&"exit_opened") == 1, "a rule opens it (%s)" % scroll)
+		_leave(rt)
+		check.call(rt.sim.exit_to == "level-3", "then it leads out (%s)" % scroll)
+		rt.free()
+
+
+## An exit that the last fight opens can still be taken.
+func test_exits_after_the_last_fight() -> void:
+	for scroll in SCROLLS:
+		for take in [true, false]:
+			var doc := _exit_game(scroll, false)
+			var def: Dictionary = doc["definition"]
+			def["rules"].assign([{"event": "level_complete", "actions": [{"block": "win_game"}]}, {"event": "level_complete", "actions": [{"block": "open_exit", "params": {"exit": "exit-1"}}]}])
+			def["enemies"].clear()
+			def["waves"].clear()
+			if scroll == ScrollFrame.WALK:
+				def["segments"].resize(1)
+				BrawlerFormat.set_segment_length(def, 0, 320)
+			elif scroll == ScrollFrame.NONE:
+				def["waves"].append(ShooterBlocks.default_arena_wave("wave-1", "One"))
+			else:
+				def["exits"][0]["at"] = int(def["field"]["level_length"]) - 100
+			var ready := ArcadeFormat.prepare(doc)
+			var sim: ShooterSim = _runtime(doc, root).sim
+			for i in 60 * 90:
+				if sim.finish_ticks >= 0:
+					break
+				sim.player_invulnerable = 100
+				for e in sim.enemies:
+					sim._damage(e, 999)
+				sim.step({})
+			check.call(ready.ok() and not sim.is_over() and sim.finish_ticks > 0, "the beaten level waits for the player (%s): %s" % [scroll, ready.errors])
+			if take:
+				sim.player_pos = sim.exit_pos(sim.exits[0])
+			for i in 60 * 9:
+				if not sim.is_over():
+					sim.step({"y": -1.0} if take else {"x": 1.0})
+			check.call(sim.outcome == "win" and sim.exit_to == ("level-3" if take else ""), "it ends through the exit or without it (%s, %s)" % [scroll, take])
+
+
+func test_crates_block_an_exit() -> void:
+	for y in [150, 225]:
+		var doc := _game(ScrollFrame.WALK, 3)
+		var def: Dictionary = doc["definition"]
+		LevelExits.add(def, Vector2(100, y))
+		var foot := LevelExits.foot(def["exits"][0])
+		def["props"].append({"type": "crate", "x": 104, "y": int(foot.y) + (12 if y == 150 else -12), "holds": ""})
+		var rt := _runtime(doc, root)
+		var sim: BrawlerSim = rt.sim
+		_leave(rt)
+		check.call(not sim.is_over() and not sim.can_leave(sim.exits[0]), "a crate blocks the exit (%d)" % y)
+		while not sim.props.is_empty():
+			sim._hit_prop(sim.props[0], 1)
+		rt.sim.player_pos = foot
+		for i in 30:
+			rt.step_once({"x": 1.0})
+		check.call(not sim.is_over(), "walking past an exit does not take it")
+		_leave(rt, 40)
+		check.call(sim.is_over() and sim.exit_to != "", "without the crate it is free (%d)" % y)
+		rt.free()
+
+
+func test_broken_exits_are_refused() -> void:
+	var broken := {
+		"an exit to a level that is gone": func(d): d["exits"][0]["to"] = "level-9",
+		"an exit to its own level": func(d): d["exits"][0]["to"] = "level-1",
+		"an exit that leads nowhere": func(d): d["exits"][0]["to"] = "",
+		"an unknown look": func(d): d["exits"][0]["look"] = "hatch",
+		"an exit without a place": func(d): d["exits"][0].erase("at"),
+		"an exit far away": func(d): d["exits"][0]["at"] = 90000,
+		"two exits with one id": func(d): d["exits"].append(d["exits"][0]),
+		"exits that are no list": func(d): d["exits"] = {},
+		"an exit on the ship": func(d): d["exits"][0].merge({"x": d["player"]["x"], "at": 320 - d["player"]["y"]}, true),
+		"a rule about an exit that is gone": func(d): d["rules"].append({"event": "game_start", "actions": [{"block": "open_exit", "params": {"exit": "exit-7"}}]}),
+	}
+	for what in broken:
+		var doc := _exit_game(ScrollFrame.UP)
+		broken[what].call(doc["definition"])
+		check.call(not ArcadeFormat.prepare(doc).ok(), "%s is refused" % what)
+	var alone := ArcadeFormat.new_document("One", ScrollFrame.UP)
+	alone["definition"]["exits"] = _exit_game(ScrollFrame.UP)["definition"]["exits"]
+	check.call(not ArcadeFormat.prepare(alone).ok(), "a game with one level has no exits")
+
+
+func test_exits_follow_their_level_and_stage() -> void:
+	var def: Dictionary = _exit_game(ScrollFrame.WALK)["definition"]
+	GameLevels.remove(def, "level-3")
+	check.call(def["exits"][0]["to"] == "" and not GameLevels.check_exits(def).is_empty(), "an exit to a deleted level leads nowhere")
+	GameLevels.open_level(def, "level-2")
+	check.call(not def.has("exits"), "each level has its own exits")
+	GameLevels.open_level(def, "level-1")
+	def["segments"].append(BrawlerBlocks.default_segment("segment-2", "Two"))
+	def["exits"][0]["x"] = BrawlerFormat.segment_start(def, 1) + 50
+	BrawlerFormat.set_segment_length(def, 0, int(def["segments"][0]["length"]) + 100)
+	check.call(def["exits"][0]["x"] == BrawlerFormat.segment_start(def, 1) + 50, "an exit moves with its segment")
+	BrawlerFormat.remove_segment(def, 1)
+	check.call(def["exits"].is_empty(), "and goes with it")
+
+
+func test_the_grid() -> void:
+	var doc := _game(ScrollFrame.UP, 5)
+	var def: Dictionary = doc["definition"]
+	GameLevels.set_layout(def, "grid")
+	var numbers := func(): return range(def["levels"].size()).map(func(i): return GameLevels.number(def, i))
+	check.call(numbers.call() == ["1-1", "1-2", "1-3", "1-6", "1-5"], "a grid counts its places from the lower left corner: %s" % [numbers.call()])
+	check.call(ArcadeFormat.prepare(doc).ok() and ArcadeFormat.hints(def).is_empty(), "and is valid: %s %s" % [ArcadeFormat.prepare(doc).errors, ArcadeFormat.hints(def)])
+	GameLevels.set_place(def, "level-2", 5)
+	check.call(numbers.call()[1] == "1-6" and numbers.call()[3] == "1-2", "two levels swap places")
+	GameLevels.set_place(def, "level-2", 9)
+	check.call(numbers.call()[1] == "2-1", "a level can be in another world")
+	GameLevels.open_level(def, "level-1")
+	var made := GameLevels.add(def)
+	check.call(GameLevels.next_of(def, "level-1") == made and GameLevels.number(def, 1) == "1-4", "a new level gets a free place beside the one before: %s" % GameLevels.number(def, 1))
+	GameLevels.remove(def, made)
+	check.call(GameLevels.next_of(def, "level-1") == GameLevels.list(def)[1]["id"], "a deleted level leaves no gap")
+	def["levels"][0]["next"] = ["level-5"]
+	var hints := "\n".join(ArcadeFormat.hints(def))
+	check.call(ArcadeFormat.prepare(doc).ok() and hints.contains("Nothing leads to level"), "levels without a way to them are a hint")
+	def["levels"][-1]["next"] = ["level-1"]
+	check.call("\n".join(ArcadeFormat.hints(def)).contains("No level ends the game"), "so is a game without an end")
+	var rt := _runtime(doc, root)
+	_win(rt)
+	_go_on(rt)
+	check.call(rt.level_id == "level-5", "winning follows the ways of the grid")
+	_win(rt)
+	_go_on(rt)
+	check.call(rt.level_id == "level-1", "even back")
+	rt.free()
+	GameLevels.make_first(def, "level-3")
+	check.call(def["levels"][0]["id"] == "level-3" and ArcadeFormat.prepare(doc).ok(), "another level can be the first")
+	GameLevels.set_layout(def, "line")
+	check.call(ArcadeFormat.prepare(doc).ok() and not def["levels"][0].has("place"), "back to a line")
+	GameLevels.set_layout(def, "grid")
+	for wrong in [["place", 1], ["place", 99], ["next", ["nowhere"]], ["next", ["level-1", "level-2"]], ["next", ["level-3"]]]:
+		var copy := doc.duplicate(true)
+		copy["definition"]["levels"][0][wrong[0]] = wrong[1]
+		check.call(not ArcadeFormat.prepare(copy).ok(), "a grid with %s is refused" % [wrong])
+	while GameLevels.add(def) != "":
+		pass
+	check.call(def["levels"].size() == GameLevels.MAX_LEVELS and ArcadeFormat.prepare(doc).ok(), "a full game has a place for every level")
+
+
+func test_exits_in_the_editor() -> void:
+	for scroll in SCROLLS:
+		var editor := await _editor(scroll)
+		check.call(not editor._tool_buttons["exit"].visible and not editor._exits.visible, "one level has no exits (%s)" % scroll)
+		editor._add_level()
+		editor._add_level()
+		editor._open_level("level-1")
+		await _frames(2)
+		var def: Dictionary = editor.document["definition"]
+		var canvas: LevelCanvas = editor._canvas
+		canvas.tool = "exit"
+		var at: Vector2 = canvas.stage_to_screen(Vector2(130, 150)) if canvas is StageCanvas else canvas.level_to_screen(60, 60)
+		_mouse(canvas, at, true)
+		_mouse(canvas, at, false)
+		check.call(def["exits"].size() == 1 and def["exits"][0]["to"] == "level-3" and canvas.exit == 0, "a click places an exit that skips a level (%s)" % scroll)
+		check.call(editor._validate().is_empty() and editor._exits._settings.visible, "it is ready, and its settings show: %s" % editor._validate())
+		editor._exits._open.button_pressed = false
+		check.call(not def["exits"][0]["open"], "it can be locked")
+		var row: RuleRow = _rows(editor)[0]
+		check.call(row.choices["exit"] == [{"id": "exit-1", "label": "Exit 1"}], "rules can name it")
+		canvas.tool = "select"
+		var was: int = def["exits"][0]["x"]
+		at -= Vector2(0, 40) if canvas is StageCanvas else Vector2.ZERO
+		_mouse(canvas, at, true)
+		var move := InputEventMouseMotion.new()
+		move.position = at + Vector2(40, 40)
+		move.button_mask = MOUSE_BUTTON_MASK_LEFT
+		canvas._gui_input(move)
+		_mouse(canvas, at + Vector2(40, 40), false)
+		check.call(def["exits"][0]["x"] > was, "it can be dragged (%s)" % scroll)
+		canvas.delete_selected()
+		check.call(def["exits"].is_empty() and not editor._exits._settings.visible and _rows(editor)[0].choices["exit"].is_empty(), "and deleted (%s)" % scroll)
+		editor.queue_free()
+		await _frames(1)
+
+
+static func _mouse(canvas: Control, at: Vector2, down: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = at
+	event.pressed = down
+	canvas._gui_input(event)
+
+
+func test_the_grid_in_the_editor() -> void:
+	var editor := await _editor(ScrollFrame.WALK)
+	for i in 3:
+		editor._add_level()
+	var def: Dictionary = editor.document["definition"]
+	var dialog: LevelMapDialog = editor._level_map
+	dialog.open(editor.document)
+	await _frames(2)
+	check.call(not dialog._place_box.visible, "a line needs no places")
+	dialog._layout_pick.item_selected.emit(1)
+	await _frames(2)
+	check.call(GameLevels.is_grid(def) and dialog._place_box.visible and editor._validate().is_empty(), "the map can be a grid")
+	var screen := Vector2(dialog._viewport.size)
+	var point := func(place: int) -> Vector2: return LevelMapView.spot(place, screen) * dialog._preview.size / screen
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = point.call(0)
+	dialog._on_preview_input(press)
+	var move := InputEventMouseMotion.new()
+	move.position = point.call(7)
+	dialog._on_preview_input(move)
+	check.call(dialog._shown == 0 and int(def["levels"][0]["place"]) == 7, "a level is dragged to its place")
+	dialog._next_pick.item_selected.emit(2)
+	check.call(def["levels"][0]["next"] == [def["levels"][2]["id"]], "and says where it leads")
+	dialog._page.value = 2
+	check.call(GameLevels.number(def, 0) == "2-8", "it can move to another world: %s" % GameLevels.number(def, 0))
+	dialog.hide()
+	editor.queue_free()
+	await _frames(1)

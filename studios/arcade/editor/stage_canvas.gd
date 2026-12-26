@@ -29,7 +29,7 @@ var decor := -1
 ## The segment picked last, which the map outlines.
 var segment := 0
 
-enum Hold { NONE, PLAYER, PROP, DECOR, EDGE }
+enum Hold { NONE, PLAYER, PROP, DECOR, EDGE, EXIT }
 var _hold := Hold.NONE
 var _hold_offset := Vector2.ZERO
 var _edge := -1
@@ -82,7 +82,29 @@ func show_segment(index: int) -> void:
 	queue_redraw()
 
 
+## Only one of an exit, a crate or a decoration is selected.
+func select_exit(index: int, scroll_to := false) -> void:
+	if index >= 0:
+		select_prop(-1)
+	super.select_exit(index, scroll_to)
+
+
+func _scroll_to_exit() -> void:
+	view_bottom = clampf(definition["exits"][exit]["x"] - visible_length() / 2.0, 0.0, max_view_bottom())
+
+
+func _pick_exit(p: Vector2) -> int:
+	return definition.get("exits", []).find_custom(func(e): return _exit_box(e).has_point(p))
+
+
+static func _exit_box(e: Dictionary) -> Rect2:
+	var at := LevelExits.foot(e)
+	return Rect2(at.x - 23, at.y - 74, 46, 72) if LevelExits.is_top(e) else Rect2(at.x - 24, at.y - 14, 48, 24)
+
+
 func select_prop(index: int) -> void:
+	if exit >= 0 and index >= 0:
+		select_exit(-1)
 	prop = index
 	prop_selected.emit(index)
 	if decor >= 0:
@@ -92,6 +114,8 @@ func select_prop(index: int) -> void:
 
 
 func select_decor(index: int) -> void:
+	if exit >= 0 and index >= 0:
+		select_exit(-1)
 	if prop >= 0:
 		prop = -1
 		prop_selected.emit(-1)
@@ -101,6 +125,9 @@ func select_decor(index: int) -> void:
 
 
 func delete_selected() -> void:
+	if exit >= 0:
+		remove_exit(exit)
+		return
 	if decor >= 0:
 		definition["decor"].remove_at(decor)
 		select_decor(-1)
@@ -139,7 +166,7 @@ func _gui_input(event: InputEvent) -> void:
 				_jump_minimap(event.position)
 		else:
 			mouse_default_cursor_shape = Control.CURSOR_HSIZE if tool == "select" and _edge_at(event.position) >= 0 else Control.CURSOR_ARROW
-	elif event is InputEventKey and event.pressed and event.keycode in [KEY_DELETE, KEY_BACKSPACE] and (prop >= 0 or decor >= 0):
+	elif event is InputEventKey and event.pressed and event.keycode in [KEY_DELETE, KEY_BACKSPACE] and (exit >= 0 or prop >= 0 or decor >= 0):
 		delete_selected()
 		accept_event()
 
@@ -152,6 +179,10 @@ func _press(at: Vector2) -> void:
 		_move_held(at)
 	elif tool == "erase":
 		_erase(at)
+	elif tool == "exit":
+		if _add_exit(p):
+			_hold = Hold.EXIT
+			_hold_offset = Vector2.ZERO
 	elif BrawlerBlocks.PROPS.has(tool):
 		if definition["props"].size() >= BrawlerFormat.MAX_PROPS:
 			return
@@ -181,16 +212,23 @@ func _press(at: Vector2) -> void:
 	else:
 		var hit := _prop_at(p)
 		select_prop(hit)
+		if exit >= 0:
+			select_exit(-1)
 		if hit >= 0:
 			_hold = Hold.PROP
 			_hold_offset = Vector2(definition["props"][hit]["x"], definition["props"][hit]["y"]) - p
 		elif _is_on(p, Vector2(definition["player"]["x"], definition["player"]["y"]), Vector2(20, 44)):
 			_hold = Hold.PLAYER
 			_hold_offset = Vector2(definition["player"]["x"], definition["player"]["y"]) - p
+		elif _pick_exit(p) >= 0:
+			select_exit(_pick_exit(p))
+			_hold = Hold.EXIT
+			_hold_offset = Vector2(definition["exits"][exit]["x"] - p.x, 0)
 		elif _edge_at(at) >= 0:
 			_hold = Hold.EDGE
 			_edge = _edge_at(at)
-			_before = {"segments": definition["segments"].duplicate(true), "props": definition["props"].duplicate(true), "decor": definition.get("decor", []).duplicate(true)}
+			_before = {"segments": definition["segments"].duplicate(true), "props": definition["props"].duplicate(true), "decor": definition.get("decor", []).duplicate(true),
+				"exits": definition.get("exits", []).duplicate(true)}
 			_hold_offset = Vector2(BrawlerFormat.segment_start(definition, _edge + 1) - p.x, 0)
 		else:
 			segment = BrawlerFormat.segment_at(definition, p.x)
@@ -209,6 +247,8 @@ func _move_held(at: Vector2) -> void:
 			definition["props"][prop]["y"] = int(pos.y)
 		Hold.DECOR:
 			_put_decor(definition["decor"][decor], p)
+		Hold.EXIT:
+			LevelExits.put(definition, exit, p)
 		Hold.EDGE:
 			# Always from what it was, so moving the edge there and back loses nothing.
 			for i in definition["segments"].size():
@@ -216,6 +256,8 @@ func _move_held(at: Vector2) -> void:
 			definition["props"].assign(_before["props"].duplicate(true))
 			if definition.has("decor"):
 				definition["decor"].assign(_before["decor"].duplicate(true))
+			if definition.has("exits"):
+				definition["exits"].assign(_before["exits"].duplicate(true))
 			BrawlerFormat.set_segment_length(definition, _edge, int(snappedf(p.x, 20)) - BrawlerFormat.segment_start(definition, _edge))
 	changed.emit()
 	queue_redraw()
@@ -233,6 +275,8 @@ func _erase(at: Vector2) -> void:
 		definition["props"].remove_at(hit)
 		select_prop(-1)
 		changed.emit()
+	elif _pick_exit(screen_to_stage(at)) >= 0:
+		remove_exit(_pick_exit(screen_to_stage(at)))
 
 
 func _put_decor(piece: Dictionary, p: Vector2) -> void:
@@ -320,6 +364,8 @@ func _draw_minimap() -> void:
 		at += float(s["length"])
 	for p in definition["props"]:
 		draw_rect(Rect2(r.position.x + p["x"] * k - 1, r.end.y - 8, 3, 3), Color("d9a566") if p["type"] == "crate" else Color("6fa8e8"))
+	for e in definition.get("exits", []):
+		draw_rect(Rect2(r.position.x + e["x"] * k - 2, r.position.y + 14 if LevelExits.is_top(e) else r.end.y - 5, 5, 5), Color("5fd3f3"))
 	var win := Rect2(r.position.x + view_bottom * k, r.position.y, visible_length() * k, r.size.y).intersection(r)
 	draw_rect(win, Color(1, 1, 1, 0.12))
 	draw_rect(win, Color(1, 1, 1, 0.7), false, 1.0)
@@ -348,6 +394,7 @@ func _draw() -> void:
 	for i in definition["segments"].size():
 		_draw_segment(i, from)
 		from += float(definition["segments"][i]["length"])
+	_draw_exits()
 	_draw_decor("behind")
 	# Crates, barrels and what stands on the street, from back to front.
 	var standing := []
@@ -367,6 +414,19 @@ func _draw() -> void:
 	_label(start + Vector2(-40, 12), "PLAYER", Color("5fd3f3"), 80)
 	draw_rect(Rect2(0, top, shown, high), Color(1, 1, 1, 0.25), false, 1.0)
 	_draw_minimap()
+
+
+func _draw_exits() -> void:
+	var exits: Array = definition.get("exits", [])
+	for i in exits.size():
+		var foot := LevelExits.foot(exits[i])
+		if foot.x < view_bottom - 60 or foot.x > view_bottom + visible_length() + 60:
+			continue
+		ExitArt.draw(self, exits[i]["look"], stage_to_screen(foot), pixel_scale(), exits[i]["open"])
+		_label_exit(i, stage_to_screen(foot - Vector2(0, 80 if LevelExits.is_top(exits[i]) else 30)))
+		if i == exit:
+			var box := _exit_box(exits[i])
+			draw_rect(Rect2(stage_to_screen(box.position), box.size * pixel_scale()), Color.WHITE, false, 1.0)
 
 
 ## Where the player, crates and barrels stand. The foreground fades there.

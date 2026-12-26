@@ -22,14 +22,15 @@ framework/            shared by every studio, no genre code
 studios/arcade/       the arcade studio (scrolling shooters, Wave Survival, beat 'em ups)
   arcade_format.gd    definition schema, validation, migrations
   game_levels.gd      several levels in one game: reading, changing and checking the list
+  level_exits.gd      exits of a level: looks, placing and checking them
   brawler_format.gd   what only beat 'em ups have in their definition
   blocks/             block sets (events, conditions, actions, enemy catalog): ShooterBlocks, BrawlerBlocks
   runtime/            ShooterSim (logic), ArenaSim (its Wave Survival version), ShooterView (presentation), GameArt (built-in art
                       or the game's sprites), GameBackground, SpriteMotion, ShooterSounds, ShooterRuntime,
-                      LevelMapView (the map between levels);
+                      LevelMapView (the map between levels), ExitArt;
                       BrawlerSim, BrawlerView, FighterArt, StageArt and ItemArt (beat 'em ups)
   editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SoundPanel, SpritePanel,
-                      LevelBar and LevelMapDialog (games with several levels),
+                      LevelBar, LevelMapDialog and ExitPanel (games with several levels),
                       ArenaWavesPanel and StarterArena (Wave Survival),
                       StageCanvas, StagePanel, FighterPanel and StarterStage (beat 'em ups),
                       WelcomeDialog, GuidedStart
@@ -200,14 +201,16 @@ The migration to v15 changes nothing in older designs.
 
 A game with one level is stored as before. A game with more has two more keys in its definition, and `GameLevels` is the only code that reads or changes them:
 
-- `levels`: `[{"id", "name", "next": [ids], "data": {...}}]` in the order they are played. `next` makes the levels connected points. Version 16 only accepts one straight line, and a map with branches can use the same data later.
-- `map`: `{"numbering": "worlds" or "plain", "per_world": 1 to 9}`.
+- `levels`: `[{"id", "name", "next": [ids], "data": {...}}]` in the order they are played. `next` is the way on after a win: one level, or none where the game ends. The first level of the list starts the game.
+- `map`: `{"numbering": "worlds" or "plain", "per_world": 1 to 9, "layout": "line" or "grid"}`. In a line (also when `layout` is missing), `GameLevels` keeps `next` in the order of the list. In a grid, each level has a free `next` and a `place` (page × 9 + spot, counted from the lower left corner), which also gives its number.
 
 **One level is always open.** Its parts (`GameLevels.LEVEL_KEYS`, the player's start and its own rules) are in the definition itself, as in a game with one level, and it has no `data`. The others keep the same parts in `data`. So the editor's panels work on the open level and know nothing about the rest. `open_level` swaps two levels, and `saved` is the document with the first level open, which is what gets saved and exported. Anything that has to look at every level uses `GameLevels.all` (each level as a definition with one level, sharing its parts), `parts` or `in_each`.
 
 **Rules** belong to the whole game, unless they are marked `level_only` or name a wave, section or segment. The game's rules run before the level's own.
 
 **Playing:** `ShooterRuntime` loads one level at a time as a definition of its own. A simulation that is not the last one ends with the event `level_over` in place of a win. The runtime then shows `LevelMapView`, makes a new simulation for the next level and passes on what `carry_over()` returned. "Game starts" happens once, "Level begins" (`level_start`) in every level, also in games with one. A restart begins at the level the runtime started with (`start_level`, the open one in a playtest).
+
+**Exits** are an optional part of each level: `exits: [{"id", "name", "look", "to", "open", "x"}]`, with `at` (the distance along the level) in games with a ship. In a beat 'em up, the look says whether it is on the upper or lower edge of the floor. `LevelExits` places and checks them, and `GameLevels.check_exits` checks where they lead. The sims answer `can_leave` (open, and in a beat 'em up no crate in front) and `_at_exit`; an exit that is taken ends the level as a win with `exit_to` set, and the runtime goes there instead of to `next`. When a level is beaten and an open exit is in sight, `_finish` waits before the win: for `FINISH_TICKS`, or until the fighter walks out to the right. Without exits a level ends exactly as before. The runtime remembers finished levels and used ways, so that `LevelMapView` shows only shortcuts the player knows; the editor's preview shows all.
 
 The migration to v16 changes nothing in older designs.
 

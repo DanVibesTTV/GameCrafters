@@ -86,6 +86,7 @@ func step(controls: Dictionary) -> void:
 	_move_pickups()
 	_report_broken_blocks()
 	_collide()
+	_look_for_exits(controls)
 	_count_enemy_seconds()
 	if tick % TICK_RATE == 0:
 		_dispatch(ShooterBlocks.EVENT_EVERY_SECOND, {"seconds": tick / TICK_RATE})
@@ -134,9 +135,9 @@ func _run_waves() -> void:
 			_dispatch(ShooterBlocks.EVENT_LEVEL_COMPLETE, {})
 			# A rule may have sent more enemies. The game ends after them.
 			if not is_over() and _to_come.is_empty():
-				_end("win")
+				_finish()
 		else:
-			_end("win")
+			_finish()
 
 
 func _begin_next_wave() -> void:

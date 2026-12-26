@@ -14,6 +14,8 @@ extends Control
 signal changed
 ## The selected enemies or blocks changed (indices into the definition's lists).
 signal selection_changed(enemies: Array, blocks: Array)
+## An exit was picked (its index), or none (-1).
+signal exit_selected(index: int)
 ## The visible part of the level moved (minimap jump).
 signal changed_view
 
@@ -22,7 +24,7 @@ const PICK_RADIUS := 10.0
 ## Outline colours for waves on the map, by wave order.
 const WAVE_COLORS := [Color("ffd166"), Color("06d6a0"), Color("ef476f"), Color("118ab2"), Color("c77dff"), Color("f78c6b")]
 
-## "select", "player", "erase", an enemy type id or a terrain block id
+## "select", "player", "erase", "exit", an enemy type id or a terrain block id
 ## (built-in or one of the game's own).
 var tool := "select"
 var definition: Dictionary
@@ -36,7 +38,10 @@ var selected: Array[int] = []
 ## Selected terrain block indices.
 var selected_blocks: Array[int] = []
 
-enum Drag { NONE, PLAYER, GROUP, BOX, BLOCKS }
+## The selected exit, or -1.
+var exit := -1
+
+enum Drag { NONE, PLAYER, GROUP, BOX, BLOCKS, EXIT }
 var _drag := Drag.NONE
 var _drag_start := Vector2.ZERO          # level coords where a group drag started
 var _drag_origins := {}                  # enemy index -> Vector2(x, at) at drag start
@@ -70,7 +75,7 @@ func set_definition(def: Dictionary, assets: Dictionary = {}) -> void:
 	selected.clear()
 	selected_blocks.clear()
 	view_bottom = 0.0
-	queue_redraw()
+	select_exit(-1)
 
 
 func sideways() -> bool:
@@ -152,7 +157,44 @@ func _scroll_to(items: Array, indices: Array) -> void:
 	queue_redraw()
 
 
+func select_exit(index: int, scroll_to := false) -> void:
+	exit = index
+	exit_selected.emit(index)
+	if scroll_to and index >= 0:
+		_scroll_to_exit()
+		changed_view.emit()
+	queue_redraw()
+
+
+func _scroll_to_exit() -> void:
+	view_bottom = clampf(definition["exits"][exit]["at"] - visible_length() / 2.0, 0.0, max_view_bottom())
+
+
+func remove_exit(index: int) -> void:
+	definition["exits"].remove_at(index)
+	select_exit(-1)
+	changed.emit()
+
+
+## The exit at a point of the level, or -1.
+func _pick_exit(p: Vector2) -> int:
+	return definition.get("exits", []).find_custom(func(e): return p.distance_to(Vector2(e["x"], e["at"])) <= 16.0)
+
+
+## Places a new exit at a point of the level. False if there are too many.
+func _add_exit(p: Vector2) -> bool:
+	var index := LevelExits.add(definition, p)
+	if index < 0:
+		return false
+	select_exit(index)
+	changed.emit()
+	return true
+
+
 func delete_selected() -> void:
+	if exit >= 0:
+		remove_exit(exit)
+		return
 	if selected.is_empty() and selected_blocks.is_empty():
 		return
 	_remove_all(definition["enemies"], selected)
@@ -224,7 +266,7 @@ func _gui_input(event: InputEvent) -> void:
 		_on_drag(event.position)
 		accept_event()
 	elif event is InputEventKey and event.pressed and (event.keycode == KEY_DELETE or event.keycode == KEY_BACKSPACE):
-		if not selected.is_empty() or not selected_blocks.is_empty():
+		if exit >= 0 or not selected.is_empty() or not selected_blocks.is_empty():
 			delete_selected()
 			accept_event()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_A and event.ctrl_pressed:
@@ -234,6 +276,16 @@ func _gui_input(event: InputEvent) -> void:
 
 func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 	var p := screen_to_level(screen_pos)
+	if tool == "exit":
+		if _add_exit(p):
+			_drag = Drag.EXIT
+		return
+	if tool == "select" and _pick(p) == -2 and _pick_exit(p) >= 0:
+		_set_selection([])
+		select_exit(_pick_exit(p))
+		_drag = Drag.EXIT
+		return
+	select_exit(-1)
 	match tool:
 		"select":
 			var hit := _pick(p)
@@ -358,6 +410,9 @@ func _on_drag(screen_pos: Vector2) -> void:
 			_box_to = screen_pos
 		Drag.BLOCKS:
 			_paint_blocks(p)
+		Drag.EXIT:
+			LevelExits.put(definition, exit, p)
+			changed.emit()
 	queue_redraw()
 
 
@@ -462,6 +517,8 @@ func _erase_at(p: Vector2) -> bool:
 		return true
 	if _set_block(p, ""):
 		changed.emit()
+	elif _pick_exit(p) >= 0:
+		remove_exit(_pick_exit(p))
 	return false
 
 
@@ -511,6 +568,8 @@ func _draw_minimap() -> void:
 			draw_rect(Rect2(part.position, part.size.max(Vector2.ONE)), Color(art.block_color(b["type"]), 0.8))
 	for e in definition["enemies"]:
 		draw_rect(Rect2(_minimap_part(e["x"], e["at"], 0, 0).position - Vector2(1, 1), Vector2(3, 3)), art.enemy_color(e["type"]))
+	for e in definition.get("exits", []):
+		draw_rect(Rect2(_minimap_part(e["x"], e["at"], 0, 0).position - Vector2(2, 2), Vector2(5, 5)), Color("5fd3f3"))
 	var win := _minimap_part(0, view_bottom, field_size().x, visible_length())
 	draw_rect(win.intersection(r), Color(1, 1, 1, 0.12))
 	draw_rect(win.intersection(r), Color(1, 1, 1, 0.6), false, 1.0)
@@ -592,6 +651,24 @@ func _draw_blocks() -> void:
 
 # --- Drawing --------------------------------------------------------------------
 
+func _draw_exits() -> void:
+	var exits: Array = definition.get("exits", [])
+	for i in exits.size():
+		var at := level_to_screen(exits[i]["x"], exits[i]["at"])
+		ExitArt.draw(self, exits[i]["look"], at, pixel_scale(), exits[i]["open"])
+		_label_exit(i, at + Vector2(0, 26 * pixel_scale()))
+		if i == exit:
+			draw_rect(Rect2(at, Vector2.ZERO).grow(17 * pixel_scale()), Color.WHITE, false, 1.0)
+
+
+## The name of an exit and where it leads, centered under a point.
+func _label_exit(i: int, at: Vector2) -> void:
+	var to := GameLevels.index_of(definition, definition["exits"][i]["to"])
+	var text := "%s: %s" % [definition["exits"][i]["name"], "to level " + GameLevels.number(definition, to) if to >= 0 else "leads nowhere"]
+	draw_string_outline(_font, at - Vector2(100, 0), text, HORIZONTAL_ALIGNMENT_CENTER, 200, 11, 4, Color(0, 0, 0, 0.8))
+	draw_string(_font, at - Vector2(100, 0), text, HORIZONTAL_ALIGNMENT_CENTER, 200, 11, Color("5fd3f3") if to >= 0 else Color("ff7b7b"))
+
+
 ## Use the same coordinates as the terrain editor. These guides do not snap enemies.
 func _draw_guides(width: float) -> void:
 	var step := ShooterBlocks.BLOCK_SIZE
@@ -644,6 +721,7 @@ func _draw() -> void:
 		else:
 			draw_string(_font, end + Vector2(4, 14), "LEVEL END", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("ffd166"))
 	draw_rect(level_rect(0, view_bottom, width, visible_length()), Color(1, 1, 1, 0.25), false, 1.0)
+	_draw_exits()
 	_draw_blocks()
 	_draw_waves()
 	# Enemies.
@@ -684,6 +762,7 @@ func _draw_arena() -> void:
 		draw_line(level_to_screen(i * 32, 0), level_to_screen(i * 32, field.y), Color(1, 1, 1, 0.07))
 		draw_line(level_to_screen(0, i * 32), level_to_screen(field.x, i * 32), Color(1, 1, 1, 0.07))
 	draw_rect(map, Color(0.37, 0.83, 0.95, 0.5), false, 1.0)
+	_draw_exits()
 	_draw_blocks()
 	_draw_selection_box()
 	var ship := level_to_screen(definition["player"]["x"], _player_at())

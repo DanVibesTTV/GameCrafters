@@ -12,6 +12,8 @@ extends RefCounted
 ## controls are turned (see [ScrollFrame]), so "up" always means forwards.
 
 const TICK_RATE := 60
+## How long a ship can still fly into an open exit once the level is beaten.
+const FINISH_TICKS := 8 * TICK_RATE
 const DT := 1.0 / TICK_RATE
 const PLAYER_RADIUS := 4.0
 ## Half the size of the ship's box against terrain blocks.
@@ -75,6 +77,12 @@ var level_complete_sent := false
 ## What the player brings from the level before (see [method carry_over]). Set
 ## before [method setup]; empty in the first level.
 var carried := {}
+## The ways to other levels: {id, name, x, at, look, top, to, open}
+var exits: Array[Dictionary] = []
+## The level that the exit the player took leads to, or "".
+var exit_to := ""
+## Ticks until the beaten level ends, or -1 before that.
+var finish_ticks := -1
 ## False when another level follows, so winning this one does not end the game.
 var last_level := true
 
@@ -176,6 +184,8 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 			_pending.remove_at(i)
 	interpreter = BlockInterpreter.new(program, _queries(), _actions())
 	interpreter.runtime_error.connect(func(msg): rule_errors.append(msg))
+	for e in definition.get("exits", []):
+		exits.append(e.merged({"top": LevelExits.is_top(e)}))
 	if carried.is_empty():
 		_dispatch(ShooterBlocks.EVENT_GAME_START, {})
 	else:
@@ -216,20 +226,79 @@ func step(controls: Dictionary) -> void:
 	_move_pickups()
 	_report_broken_blocks()
 	_collide()
+	_look_for_exits(controls)
 	_count_enemy_seconds()
 	if tick % TICK_RATE == 0:
 		_dispatch(ShooterBlocks.EVENT_EVERY_SECOND, {"seconds": tick / TICK_RATE})
 	if not level_complete_sent and distance >= level_length and _pending.is_empty() and _queued.is_empty() and enemies.is_empty():
 		level_complete_sent = true
 		_dispatch(ShooterBlocks.EVENT_LEVEL_COMPLETE, {})
-		if not is_over():
-			_end("win")
+	if level_complete_sent and not is_over():
+		_finish()
 	if not is_over() and player_lives <= 0:
 		_end("lose")
 
 
 func results() -> Dictionary:
 	return {"score": score, "outcome": outcome, "ticks": tick}
+
+
+# --- Exits --------------------------------------------------------------------
+
+## Where an exit is on the field: its middle, or where a fighter walks into it.
+## Those on the last screen of a level stay in sight until it is over.
+func exit_pos(exit: Dictionary) -> Vector2:
+	return Vector2(exit["x"], minf(distance, maxf(0.0, level_length - field.y)) + field.y - exit["at"])
+
+
+## Ends the beaten level, on every tick until it is over. With an open exit in
+## sight, the player first gets some time to take it instead of the way on.
+func _finish() -> void:
+	if finish_ticks < 0:
+		finish_ticks = FINISH_TICKS if _sees_open_exit() else 0
+		if finish_ticks > 0:
+			_event(&"way_choice", {})
+	else:
+		finish_ticks -= 1
+	if finish_ticks == 0:
+		_end("win")
+
+
+## The rule "Level complete: Win the game" is in every new game. It leaves the
+## end to [method _finish], so that an exit can still be taken.
+func _win_by_rule() -> void:
+	if exits.is_empty() or not level_complete_sent:
+		_end("win")
+
+
+func _sees_open_exit() -> bool:
+	return exits.any(func(e): return e["open"] and exit_pos(e).y >= 0 and exit_pos(e).y <= field.y)
+
+
+## True when nothing keeps the player from using this exit.
+func can_leave(exit: Dictionary) -> bool:
+	return exit["open"]
+
+
+func _at_exit(exit: Dictionary, _controls: Dictionary) -> bool:
+	return player_pos.distance_to(exit_pos(exit)) <= LevelExits.SHIP_REACH
+
+
+func _look_for_exits(controls: Dictionary) -> void:
+	for exit in exits:
+		if is_over() or player_lives <= 0:
+			return
+		if can_leave(exit) and _at_exit(exit, controls):
+			exit_to = exit["to"]
+			_dispatch(ShooterBlocks.EVENT_EXIT_TAKEN, {"exit": exit["id"], "pos": exit_pos(exit)})
+			_end("win")
+
+
+func _open_exit(id: String) -> void:
+	for exit in exits:
+		if exit["id"] == id and not exit["open"]:
+			exit["open"] = true
+			_event(&"exit_opened", {"exit": id, "pos": exit_pos(exit)})
 
 
 # --- Simulation ---------------------------------------------------------------
@@ -881,8 +950,8 @@ func _end(result: String) -> void:
 	if is_over():
 		return
 	outcome = result
-	if result == "win" and not last_level:
-		_event(&"level_over", {"score": score})
+	if result == "win" and (not last_level or exit_to != ""):
+		_event(&"level_over", {"score": score, "exit": exit_to != ""})
 	else:
 		_event(&"game_over", {"outcome": result, "score": score})
 
@@ -914,6 +983,7 @@ func _queries() -> Dictionary:
 		"chance": func(p, _ctx): return rng.randi_range(1, 100) <= int(p["percent"]),
 		"section_is": func(p, ctx): return ctx.get("section", "") == p["section"],
 		"section_was_passed": func(p, _ctx): return _sections_passed.has(p["section"]),
+		"exit_is": func(p, ctx): return ctx.get("exit", "") == p["exit"],
 		"ship_passed": func(p, _ctx): return ship_reach >= float(p["distance"]),
 		"weapon_is": func(p, _ctx): return weapon == p["weapon"],
 		"boss_phase_is": func(p, ctx): return int(ctx.get("phase", 0)) == int(p["phase"]),
@@ -958,9 +1028,10 @@ func _actions() -> Dictionary:
 				b["speed"] = float(enemy_types[b["type"]]["speed"]) * int(p["percent"]) / 100.0,
 		"clear_bullets": func(_p, _ctx): enemy_bullets.clear(),
 		"send_wave": func(p, _ctx): _send_wave(String(p["wave"])),
+		"open_exit": func(p, _ctx): _open_exit(String(p["exit"])),
 		"set_scroll_speed": func(p, _ctx): scroll_speed = float(p["speed"]),
 		"show_message": func(p, _ctx): _event(&"message", {"text": String(p["text"]).left(32)}),
-		"win_game": func(_p, _ctx): _end("win"),
+		"win_game": func(_p, _ctx): _win_by_rule(),
 		"lose_game": func(_p, _ctx): _end("lose"),
 		# Music blocks only send events; the runtime's MusicPlayer acts on them.
 		"play_music_section": func(p, _ctx): _event(&"music", {"op": "section", "section": String(p["section"]), "switch": p["switch"]}),
