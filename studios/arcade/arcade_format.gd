@@ -54,7 +54,9 @@ extends RefCounted
 ##      a special attack. See [BrawlerFormat]. Other games are unchanged.
 ##  16  Several levels: "levels" and "map" (see [GameLevels]) are only there in
 ##      games with more than one. Rules get "Level begins" and can be marked
-##      "level_only". Games with one level are unchanged.
+##      "level_only". Levels can have "exits" to other levels (see
+##      [LevelExits]) with "Exit taken", "Exit is" and "Open exit", and the map
+##      can be a grid with branches. Games with one level are unchanged.
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
@@ -204,6 +206,7 @@ static func prepare(document: Dictionary) -> FormatMigrator.Result:
 	if result.ok() and genre_for(result.document["definition"]["field"]["scroll"]) != manifest["genre"]:
 		result.errors.append("The game's genre does not match its map.")
 	if result.ok():
+		result.errors.append_array(GameLevels.check_exits(result.document["definition"]))
 		result.errors.append_array(_check_music(result.document))
 		result.errors.append_array(AssetChecks.check_sprites(result.document, sprite_uses(result.document["definition"]), "Remove it in My sprites and add it again."))
 		result.errors.append_array(AssetChecks.check_sounds(result.document, sound_uses(result.document["definition"])))
@@ -446,12 +449,16 @@ static func validate_definition(definition) -> PackedStringArray:
 		if w.get("wait_section", "") != "" and not section_names.has(w["wait_section"]):
 			errors.append("Wave \"%s\" waits for a section that no longer exists." % w["name"])
 	errors.append_array(_check_blocks(definition, section_names))
+	var broken_exits := LevelExits.check(definition)
+	errors.append_array(broken_exits)
+	if not broken_exits.is_empty():
+		return errors
 	var compiled := BlockCompiler.new(ShooterBlocks.library_for(definition)).compile(definition["rules"])
 	errors.append_array(compiled.errors)
 	if compiled.ok():
 		errors.append_array(AssetChecks.check_names(definition["rules"], ShooterBlocks.library_for(definition),
-			{"wave": wave_names, "block_section": section_names, "enemy_type": enemy_types},
-			{"wave": "a wave", "block_section": "a section", "enemy_type": "an enemy"}))
+			{"wave": wave_names, "block_section": section_names, "enemy_type": enemy_types, "exit": LevelExits.names(definition)},
+			{"wave": "a wave", "block_section": "a section", "enemy_type": "an enemy", "exit": "an exit"}))
 	return errors
 
 

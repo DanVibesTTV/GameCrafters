@@ -22,6 +22,8 @@ var _message := ""
 var _message_life := 0
 var _font: Font
 var _flash := 0
+## Ticks since the player took an exit.
+var _leaving := 0
 
 const HEAL_COLOR := Color("7ae582")
 const PICKUP_COLORS := {
@@ -74,8 +76,11 @@ func on_event(event: GameEvent) -> void:
 		&"wave_started":
 			_message = "WAVE %d" % event.data["number"]
 			_message_life = 90
+		&"exit_opened":
+			_message = "EXIT OPEN"
+			_message_life = 90
 		&"level_over":
-			_message = "LEVEL CLEAR"
+			_message = "" if event.data["exit"] else "LEVEL CLEAR"
 			_message_life = 1 << 30
 		&"game_over":
 			_message = ("YOU SURVIVED" if frame.still else "STAGE CLEAR") if event.data.get("outcome") == "win" else "GAME OVER"
@@ -106,6 +111,8 @@ func _watch_motion() -> void:
 
 func advance_effects() -> void:
 	_watch_motion()
+	if sim and sim.exit_to != "":
+		_leaving += 1
 	for i in range(_particles.size() - 1, -1, -1):
 		var p := _particles[i]
 		p["pos"] += p["vel"] / 60.0
@@ -123,6 +130,17 @@ func advance_effects() -> void:
 	if _flash > 0:
 		_flash -= 1
 	queue_redraw()
+
+
+## Where the exit is that the player took.
+func _exit_taken() -> Vector2:
+	var near := sim.player_pos
+	var way := INF
+	for exit in sim.exits:
+		if exit["to"] == sim.exit_to and sim.player_pos.distance_to(sim.exit_pos(exit)) < way:
+			near = sim.exit_pos(exit)
+			way = sim.player_pos.distance_to(near)
+	return near
 
 
 ## Draws the blocks in the rows that are on screen.
@@ -167,6 +185,8 @@ func _draw() -> void:
 			break
 		var y := fposmod(s.y + sim.distance * s.z * 1.5, 320.0)
 		draw_rect(frame.rect_to_screen(Rect2(floorf(s.x), floorf(y), 1, 1)), Color(1, 1, 1, s.z * 0.8))
+	for exit in sim.exits:
+		ExitArt.draw(self, exit["look"], frame.to_screen(sim.exit_pos(exit)).floor(), 1.0, exit["open"], sim.tick + _leaving)
 	_draw_blocks()
 	if sim is ArenaSim:
 		_draw_arriving(sim)
@@ -193,7 +213,11 @@ func _draw() -> void:
 		draw_rect(Rect2(frame.to_screen(b["pos"]) - Vector2(1, 1), Vector2(2, 2)), Color("ff8fab"))
 	if sim.player_lives > 0 and (sim.player_invulnerable == 0 or (sim.tick / 4) % 2 == 0):
 		var ship := frame.to_screen(sim.player_pos)
-		art.draw_player(self, ship, 1.0, sim.tick, sim.aim.angle(), _motion.state_of("player"))
+		var size := 1.0
+		if _leaving > 0:  # into the exit
+			size = maxf(0.05, 1.0 - _leaving / 24.0)
+			ship = ship.lerp(frame.to_screen(_exit_taken()), 1.0 - size)
+		art.draw_player(self, ship, size, sim.tick, sim.aim.angle(), _motion.state_of("player"))
 		if frame.still:  # a dot shows exactly where the ship aims
 			draw_rect(Rect2((ship + sim.aim * 11.0 - Vector2(0.5, 0.5)).floor(), Vector2(2, 2)), Color("5fd3f3", 0.8))
 		if sim.shield:
@@ -258,6 +282,8 @@ func _draw_hud(screen: Vector2) -> void:
 			draw_rect(Rect2(bar.position, Vector2(200 * frac, 4)), Color("f15bb5") if e["phase"] < 3 else Color("ff5a5a"))
 			draw_rect(bar, Color(1, 1, 1, 0.5), false, 1.0)
 			bar_y += 7
+	if sim.finish_ticks > 0 and not sim.is_over():
+		draw_string(_font, Vector2(screen.x / 2 - 100, screen.y / 2), "EXIT OPEN %d" % (sim.finish_ticks / ShooterSim.TICK_RATE + 1), HORIZONTAL_ALIGNMENT_CENTER, 200, 16, Color("5fd3f3"))
 	if sim is ArenaSim:
 		var arena: ArenaSim = sim
 		var wait := arena.seconds_to_wave()

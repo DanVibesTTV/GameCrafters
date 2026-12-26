@@ -90,7 +90,7 @@ static func segment_at(definition: Dictionary, x: float) -> int:
 
 ## Everything that stands on the stage: crates, barrels and decorations.
 static func _things(definition: Dictionary) -> Array:
-	return definition["props"] + definition.get("decor", [])
+	return definition["props"] + definition.get("decor", []) + definition.get("exits", [])
 
 
 ## Changes a segment's length. What stands behind it moves along, and what
@@ -112,7 +112,7 @@ static func remove_segment(definition: Dictionary, index: int) -> void:
 	var start := segment_start(definition, index)
 	var gone: Dictionary = definition["segments"][index]
 	var end := start + int(gone["length"])
-	for things: Array in [definition["props"], definition.get("decor", [])]:
+	for things: Array in [definition["props"], definition.get("decor", []), definition.get("exits", [])]:
 		things.assign(things.filter(func(p): return p["x"] < start or p["x"] >= end))
 	for p in _things(definition):
 		if p["x"] >= end:
@@ -230,13 +230,17 @@ static func check(definition: Dictionary, enemy_types: Dictionary) -> PackedStri
 			errors.append("A %s holds an unknown item." % p["type"])
 		if p["x"] > stage_length(definition) or p["y"] < FLOOR_TOP or p["y"] > FLOOR_BOTTOM:
 			errors.append("A %s stands outside the stage's floor." % p["type"])
+	var broken_exits := LevelExits.check(definition)
+	errors.append_array(broken_exits)
+	if not broken_exits.is_empty():
+		return errors
 	var lib := BrawlerBlocks.library()
 	var compiled := BlockCompiler.new(lib).compile(definition["rules"])
 	errors.append_array(compiled.errors)
 	if compiled.ok():
 		errors.append_array(AssetChecks.check_names(definition["rules"], lib,
-			{"wave": wave_names, "segment": segment_names, "enemy_type": enemy_types},
-			{"wave": "a wave", "segment": "a segment", "enemy_type": "an enemy"}))
+			{"wave": wave_names, "segment": segment_names, "enemy_type": enemy_types, "exit": LevelExits.names(definition)},
+			{"wave": "a wave", "segment": "a segment", "enemy_type": "an enemy", "exit": "an exit"}))
 	return errors
 
 

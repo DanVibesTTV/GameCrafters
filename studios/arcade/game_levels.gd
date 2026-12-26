@@ -6,10 +6,14 @@ extends RefCounted
 ## always was. A game with more has both:
 ##   "levels": [{"id", "name" (may be ""), "next": [ids of the levels it leads to],
 ##     "data": {...}}]
-##   "map": {"numbering" (NUMBERINGS), "per_world"}
+##   "map": {"numbering" (NUMBERINGS), "per_world", "layout" (LAYOUTS, "line" if missing)}
 ##
-## Levels are points joined by "next". For now they have to form one line from
-## the first to the last; a map with branches can later use the same data.
+## The first level in the list starts the game. "next" is where winning a level
+## leads, and an empty one ends the game. Exits ([LevelExits]) in a level can
+## lead to any other one. In a "line" each level leads to the one after it in the
+## list. In a "grid" the maker sets "next", and each level has a "place" on the
+## map: 0 to 8 are the 3 x 3 places of world 1, row by row from the lower left
+## corner, 9 to 17 those of world 2, and so on.
 ##
 ## One level is always "open": its parts (LEVEL_KEYS) are in the definition
 ## itself, as in a game with one level, and it has no "data". So the editor, and
@@ -25,11 +29,15 @@ const MAX_NAME := 24
 ## "plain" counts 1, 2, 3. "worlds" counts 1-1, 1-2, and so on, then 2-1.
 const NUMBERINGS := ["plain", "worlds"]
 const MAX_PER_WORLD := 9
+const LAYOUTS := ["line", "grid"]
+## Places in each world of a grid, and how many worlds there can be.
+const PAGE := 9
+const MAX_PAGES := 9
 ## The parts of a definition that each level has for itself. "start" (where the
 ## player begins) and "rules" are kept as well, see [method _take_out].
-const LEVEL_KEYS := ["field", "enemies", "waves", "blocks", "sections", "segments", "props", "decor", "arena", "background", "music"]
+const LEVEL_KEYS := ["field", "enemies", "waves", "blocks", "sections", "segments", "props", "decor", "arena", "background", "music", "exits"]
 ## Settings of rule blocks that name a part of one level.
-const LEVEL_PARAMS := ["wave", "block_section", "segment"]
+const LEVEL_PARAMS := ["wave", "block_section", "segment", "exit"]
 
 
 static func has_levels(definition: Dictionary) -> bool:
@@ -54,7 +62,7 @@ static func open_id(definition: Dictionary) -> String:
 	return ""
 
 
-## The level that comes after this one, or "" after the last.
+## The level that winning this one leads to, or "" if that ends the game.
 static func next_of(definition: Dictionary, id: String) -> String:
 	var next: Array = list(definition)[index_of(definition, id)]["next"]
 	return "" if next.is_empty() else next[0]
@@ -70,17 +78,26 @@ static func in_worlds(definition: Dictionary) -> bool:
 	return definition.get("map", {}).get("numbering", "plain") == "worlds"
 
 
+static func is_grid(definition: Dictionary) -> bool:
+	return definition.get("map", {}).get("layout", "line") == "grid"
+
+
 ## How many levels one page of the map shows: a world, or nine levels.
 static func per_page(definition: Dictionary) -> int:
-	return int(definition["map"]["per_world"]) if in_worlds(definition) else 9
+	return int(definition["map"]["per_world"]) if in_worlds(definition) and not is_grid(definition) else PAGE
 
 
-## "1-2" or "2".
+## The page of the map a level is on. A world has one.
+static func page_of(definition: Dictionary, index: int) -> int:
+	return (int(list(definition)[index]["place"]) if is_grid(definition) else index) / per_page(definition)
+
+
+## "1-2" or "2". In a grid with worlds the number is the level's place.
 static func number(definition: Dictionary, index: int) -> String:
 	if not in_worlds(definition):
 		return str(index + 1)
-	var per_world := per_page(definition)
-	return "%d-%d" % [index / per_world + 1, index % per_world + 1]
+	var at := int(list(definition)[index]["place"]) if is_grid(definition) else index
+	return "%d-%d" % [at / per_page(definition) + 1, at % per_page(definition) + 1]
 
 
 ## "Level 1-2", with its name if it has one.
@@ -252,23 +269,37 @@ static func _insert(definition: Dictionary, data: Dictionary) -> String:
 	while index_of(definition, "level-%d" % n) >= 0:
 		n += 1
 	var id := "level-%d" % n
-	levels.insert(index_of(definition, open_id(definition)) + 1, {"id": id, "name": "", "next": [], "data": data})
-	_join(levels)
+	var at := index_of(definition, open_id(definition))
+	var level := {"id": id, "name": "", "next": levels[at]["next"], "data": data}
+	if is_grid(definition):
+		level["place"] = _free_place(definition, int(levels[at]["place"]))
+	levels[at]["next"] = [id]
+	levels.insert(at + 1, level)
+	_join(definition)
 	open_level(definition, id)
 	return id
 
 
 ## Takes a level out. The last one left makes it a game with one level again.
+## What led to it leads on to where it led; exits to it lead nowhere.
 static func remove(definition: Dictionary, id: String) -> void:
 	var levels: Array = definition["levels"]
 	var i := index_of(definition, id)
 	if open_id(definition) == id:
 		open_level(definition, levels[i + 1 if i + 1 < levels.size() else i - 1]["id"])
-	levels.remove_at(i)
-	_join(levels)
+	var gone: Dictionary = levels.pop_at(i)
+	for l in levels:
+		if l["next"] == [id]:
+			l["next"] = gone["next"].filter(func(n): return n != l["id"])
+	for part in parts(definition):
+		for exit in part.get("exits", []):
+			if exit["to"] == id:
+				exit["to"] = ""
+	_join(definition)
 	if levels.size() == 1:
 		definition.erase("levels")
 		definition.erase("map")
+		definition.erase("exits")
 		for r in definition["rules"]:
 			r.erase("level_only")
 
@@ -280,13 +311,94 @@ static func move(definition: Dictionary, id: String, by: int) -> void:
 	if i + by < 0 or i + by >= levels.size():
 		return
 	levels.insert(i + by, levels.pop_at(i))
-	_join(levels)
+	_join(definition)
 
 
-## Makes the list one line: each level leads to the one after it.
-static func _join(levels: Array) -> void:
+## The game starts with this level. In a line it moves to the front.
+static func make_first(definition: Dictionary, id: String) -> void:
+	var levels: Array = definition["levels"]
+	levels.push_front(levels.pop_at(index_of(definition, id)))
+	_join(definition)
+
+
+## Switches between LAYOUTS. A new grid keeps the look of the line, which runs
+## back and forth from the lower left corner.
+static func set_layout(definition: Dictionary, layout: String) -> void:
+	var levels: Array = definition["levels"]
+	definition["map"]["layout"] = layout
+	for i in levels.size():
+		if layout == "grid":
+			var column := i % 3 if (i % PAGE / 3) % 2 == 0 else 2 - i % 3
+			levels[i]["place"] = i / 3 * 3 + column
+		else:
+			levels[i].erase("place")
+	_join(definition)
+
+
+## Puts a level on another place of the grid. A level that is there takes its old place.
+static func set_place(definition: Dictionary, id: String, place: int) -> void:
+	var level: Dictionary = definition["levels"][index_of(definition, id)]
+	for l in definition["levels"]:
+		if int(l["place"]) == place:
+			l["place"] = level["place"]
+	level["place"] = place
+
+
+## The free place closest to [param near], in its world if there is one.
+static func _free_place(definition: Dictionary, near: int) -> int:
+	var taken := {}
+	for l in definition["levels"]:
+		taken[int(l.get("place", -1))] = true
+	for page in range(near / PAGE, MAX_PAGES) + range(near / PAGE):
+		var best := -1
+		var best_way := INF
+		for spot in PAGE:
+			var way := Vector2(spot % 3 - near % 3, spot / 3 - near % PAGE / 3).length() if page == near / PAGE else float(spot)
+			if not taken.has(page * PAGE + spot) and way < best_way:
+				best = page * PAGE + spot
+				best_way = way
+		if best >= 0:
+			return best
+	return -1
+
+
+## Makes a line's levels each lead to the one after it.
+static func _join(definition: Dictionary) -> void:
+	var levels: Array = definition["levels"]
+	if is_grid(definition):
+		return
 	for i in levels.size():
 		levels[i]["next"] = [levels[i + 1]["id"]] if i + 1 < levels.size() else []
+
+
+# --- Exits --------------------------------------------------------------------------
+
+## The exits in a level.
+static func exits_of(definition: Dictionary, id: String) -> Array:
+	var level: Dictionary = list(definition)[index_of(definition, id)]
+	return level.get("data", definition).get("exits", [])
+
+
+## Every way through an exit, as [from, to] with the ids of the levels.
+static func shortcuts(definition: Dictionary) -> Array:
+	var out := []
+	for l in list(definition):
+		for exit in exits_of(definition, l["id"]):
+			if index_of(definition, exit["to"]) >= 0 and not [l["id"], exit["to"]] in out:
+				out.append([l["id"], exit["to"]])
+	return out
+
+
+## Exits that lead nowhere. Only the whole game knows its levels, so this is
+## not part of the check of one level.
+static func check_exits(definition: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray()
+	var levels := list(definition)
+	for i in levels.size():
+		for exit in exits_of(definition, levels[i]["id"]):
+			if index_of(definition, exit["to"]) < 0 or exit["to"] == levels[i]["id"]:
+				out.append("%s\"%s\" leads nowhere. Pick a level under Exits." % ["Level %s: " % number(definition, i) if levels.size() > 1 else "", exit["name"]])
+	return out
 
 
 # --- Checks -------------------------------------------------------------------------
@@ -319,13 +431,22 @@ static func check_shape(definition: Dictionary) -> PackedStringArray:
 			return PackedStringArray(["All levels of a game must be the same kind of game."])
 	if open != 1 or not ["x", "y"].all(func(k): return typeof(definition["player"].get(k)) in [TYPE_INT, TYPE_FLOAT]):
 		return broken
-	for i in levels.size():
-		if levels[i]["next"] != ([levels[i + 1]["id"]] if i + 1 < levels.size() else []):
-			return PackedStringArray(["The levels must follow each other in one line."])
 	var map = definition.get("map")
 	if typeof(map) != TYPE_DICTIONARY or not map.get("numbering") in NUMBERINGS or not typeof(map.get("per_world")) in [TYPE_INT, TYPE_FLOAT] \
-			or map["per_world"] < 1 or map["per_world"] > MAX_PER_WORLD:
+			or map["per_world"] < 1 or map["per_world"] > MAX_PER_WORLD or not map.get("layout", "line") in LAYOUTS:
 		return PackedStringArray(["The settings of the level map are broken."])
+	var places := {}
+	for i in levels.size():
+		var l: Dictionary = levels[i]
+		if not is_grid(definition):
+			if l["next"] != ([levels[i + 1]["id"]] if i + 1 < levels.size() else []):
+				return PackedStringArray(["The levels must follow each other in one line."])
+			continue
+		if l["next"].size() > 1 or l["next"].any(func(n): return not seen.has(n) or n == l["id"]):
+			return PackedStringArray(["A level leads to one that does not exist."])
+		if not typeof(l.get("place")) in [TYPE_INT, TYPE_FLOAT] or l["place"] < 0 or l["place"] >= PAGE * MAX_PAGES or places.has(int(l["place"])):
+			return PackedStringArray(["Two levels share a place on the map, or one is outside of it."])
+		places[int(l["place"])] = true
 	return PackedStringArray()
 
 
@@ -352,6 +473,32 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 	for i in levels.size():
 		if i > 0 and levels[i]["rules"].any(func(r): return r["event"] == ShooterBlocks.EVENT_GAME_START and is_own_rule(r, lib)):
 			out.append("Level %s: \"Game starts\" only happens in the first level. Use \"Level begins\" here." % number(definition, i))
-		if i + 1 < levels.size() and levels[i].get("arena", {}).get("endless", false):
-			out.append("Level %s is endless, so the levels after it are never reached." % number(definition, i))
+		if next_of(definition, list(definition)[i]["id"]) != "" and levels[i].get("arena", {}).get("endless", false):
+			out.append("Level %s is endless, so it never leads to the next one by itself." % number(definition, i))
+	if levels.size() > 1:
+		out.append_array(_way_hints(definition))
+	return out
+
+
+## Levels that nothing leads to, and games without an end.
+static func _way_hints(definition: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray()
+	var ways := shortcuts(definition)
+	for l in definition["levels"]:
+		for next in l["next"]:
+			ways.append([l["id"], next])
+	var reached := [definition["levels"][0]["id"]]
+	for id in reached:  # grows while it runs
+		for way in ways:
+			if way[0] == id and not way[1] in reached:
+				reached.append(way[1])
+	var ends := false
+	for i in definition["levels"].size():
+		var id: String = definition["levels"][i]["id"]
+		if not id in reached:
+			out.append("Nothing leads to level %s. Lead a level or an exit to it." % number(definition, i))
+		elif next_of(definition, id) == "":
+			ends = true
+	if not ends:
+		out.append("No level ends the game. Set one to \"End of the game\" under Level map.")
 	return out

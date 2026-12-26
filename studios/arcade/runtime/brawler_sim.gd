@@ -48,6 +48,8 @@ const OUTSIDE := 24.0
 ## How far the player walks in by itself.
 const WALK_IN := 56.0
 const DARK_TICKS := 14
+## Walking against an open exit for this long takes it.
+const EXIT_TICKS := 8
 ## Walking against an enemy for this long grabs it.
 const GRAB_TICKS := 5
 ## An enemy breaks free after this long.
@@ -121,6 +123,8 @@ var _combo_at := 0
 var _combo_until := 0
 var _connected := false
 var _grab_push := 0
+## Ticks the player has pushed into an exit.
+var _exit_push := 0
 var _hold_left := 0
 var _knees := 0
 ## Where a lifted enemy was when the throw began, seen from the player.
@@ -166,6 +170,7 @@ func step(controls: Dictionary) -> void:
 	_move_bullets()
 	_move_pickups()
 	_count_streak()
+	_look_for_exits(controls)
 	_count_enemy_seconds()
 	if tick % TICK_RATE == 0:
 		_dispatch(ShooterBlocks.EVENT_EVERY_SECOND, {"seconds": tick / TICK_RATE})
@@ -277,7 +282,7 @@ func _run_stage() -> void:
 	if _all_cleared:
 		# A rule may have sent more enemies. The game ends after them.
 		if not is_over() and enemies.is_empty() and _to_come.is_empty():
-			_end("win")
+			_finish()
 		return
 	if not _segment_begun:
 		_segment_begun = true
@@ -354,6 +359,57 @@ func _bring_in_enemies() -> void:
 			"strength": float(_waves.get(next["wave"], {}).get("strength", 100)) / 100.0,
 			# A third of them goes around to the player's other side.
 			"side": (1.0 if e["id"] % 3 == 0 else -1.0) * (1.0 if from_left else -1.0)})
+
+
+# --- Exits ---------------------------------------------------------------------------
+
+func exit_pos(exit: Dictionary) -> Vector2:
+	return LevelExits.foot(exit)
+
+
+## With an open exit in sight, the player leaves the beaten stage on foot: through
+## the exit, or to the right.
+func _finish() -> void:
+	if finish_ticks < 0:
+		finish_ticks = 1 if _sees_open_exit() else 0
+		if finish_ticks > 0:
+			_event(&"way_choice", {})
+	if finish_ticks == 0 or player_moving and player_facing > 0.0 and player_pos.x >= distance + SCREEN.x - 17.0:
+		_end("win")
+
+
+func _sees_open_exit() -> bool:
+	return exits.any(func(e): return e["open"] and exit_pos(e).x >= distance and exit_pos(e).x <= distance + SCREEN.x)
+
+
+## Crates and barrels in front of an exit block it.
+func can_leave(exit: Dictionary) -> bool:
+	return exit["open"] and not is_blocked(exit)
+
+
+func is_blocked(exit: Dictionary) -> bool:
+	return props.any(func(p):
+		var away: Vector2 = (p["pos"] - exit_pos(exit)).abs()
+		return away.x <= LevelExits.BLOCK_REACH.x and away.y <= LevelExits.BLOCK_REACH.y)
+
+
+func _look_for_exits(controls: Dictionary) -> void:
+	if exits.is_empty():
+		return
+	var at := exits.any(func(e): return can_leave(e) and _is_pushing(e, controls))
+	_exit_push = _exit_push + 1 if at else 0
+	super._look_for_exits(controls)
+
+
+func _at_exit(exit: Dictionary, controls: Dictionary) -> bool:
+	return _exit_push >= EXIT_TICKS and _is_pushing(exit, controls)
+
+
+## True while the player stands at an exit and walks towards it.
+func _is_pushing(exit: Dictionary, controls: Dictionary) -> bool:
+	var away := (player_pos - exit_pos(exit)).abs()
+	return player_state == "free" and passage == "" and away.x <= LevelExits.WALK_REACH and away.y <= 2.0 \
+		and float(controls.get("y", 0.0)) * (-1.0 if exit["top"] else 1.0) > 0.3
 
 
 # --- The player ----------------------------------------------------------------------

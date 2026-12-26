@@ -39,7 +39,12 @@ var start_level := ""
 var map: LevelMapView
 ## A beaten level stays on the screen this long before the map comes.
 const LEVEL_END_TICKS := 130
+## The same after the player took an exit.
+const EXIT_TICKS := 45
 var _end_tick := 0
+## Levels the player has been through, and the ways between them ([from, to] ids).
+var _done := []
+var _walked := []
 ## Ticks played in the levels before.
 var _ticks_before := 0
 
@@ -144,6 +149,8 @@ func _music_sections_used(song: String) -> Array:
 func _on_initialize() -> PackedStringArray:
 	_close_map()
 	_ticks_before = 0
+	_done.clear()
+	_walked.clear()
 	# After a game was played, the start is loaded anew, so nothing of it stays on the screen.
 	if level_id != start_level or sim:
 		var errors := _load_level(start_level)
@@ -260,9 +267,9 @@ func step_once(controls: Dictionary) -> void:
 		view.advance_effects()
 	if not sim.is_over() or not lifecycle.is_in(GameLifecycle.State.RUNNING):
 		return
-	if sim.outcome == "win" and not sim.last_level:
+	if sim.outcome == "win" and _next_level() != "":
 		_end_tick += 1
-		if _end_tick >= LEVEL_END_TICKS:
+		if _end_tick >= (EXIT_TICKS if sim.exit_to != "" else LEVEL_END_TICKS):
 			_open_map()
 		return
 	var results := sim.results()
@@ -274,13 +281,21 @@ func step_once(controls: Dictionary) -> void:
 
 # --- From level to level ------------------------------------------------------------
 
+## Where the player goes from the level just finished, or "" if the game ends.
+func _next_level() -> String:
+	return sim.exit_to if GameLevels.index_of(definition, sim.exit_to) >= 0 else GameLevels.next_of(definition, level_id)
+
+
 func _open_map() -> void:
 	if sounds:
 		sounds.reset()
 	var from := GameLevels.index_of(definition, level_id)
-	var to := GameLevels.index_of(definition, GameLevels.next_of(definition, level_id))
+	var to := GameLevels.index_of(definition, _next_level())
+	for entry in [[_done, level_id], [_walked, [level_id, _next_level()]]]:
+		if not entry[1] in entry[0]:
+			entry[0].append(entry[1])
 	map = LevelMapView.new()
-	map.setup(definition, view.art, frame.screen_size(), from, to, {"score": sim.score, "lives": sim.player_lives})
+	map.setup(definition, view.art, frame.screen_size(), from, to, {"score": sim.score, "lives": sim.player_lives}, _done, _walked)
 	viewport.add_child(map)
 	view.visible = false
 
@@ -297,7 +312,7 @@ func _go_to_next_level() -> void:
 	var carried := sim.carry_over()
 	_ticks_before += sim.tick
 	_close_map()
-	var errors := _load_level(GameLevels.next_of(definition, level_id))
+	var errors := _load_level(_next_level())
 	if not errors.is_empty():  # checked at the start, so this never happens
 		rule_error.emit(" ".join(errors))
 		_finish(sim.results())
