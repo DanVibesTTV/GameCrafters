@@ -6,6 +6,42 @@ extends HelpWindow
 
 func _init() -> void:
 	super("PixelStudio help")
+	if Edition.pinball:
+		_add_pinball_topics()
+	else:
+		_add_arcade_topics()
+	add_topic("Frames and keys", [
+		"Up to %d frames make a small animation%s. \"Frames per second\" sets how fast %s. \"Show previous frame\" shows the frame before faintly, which helps to keep movements small." % ([SpriteFormat.MAX_FRAMES]
+			+ (["", "it plays"] if Edition.pinball else [", and every frame type has its own", "all of them play"])),
+		table([
+			["Left click", "use the tool"],
+			["Right click", "erase"],
+			["Mouse wheel, + and -", "zoom"],
+			["Middle button, or Space and drag", "move the picture"],
+			["0", "show the whole picture"],
+			["B, E, R, G, I", "pencil, eraser, box, fill, color picker"],
+			["Ctrl+Z, Ctrl+Y, Ctrl+S", "undo, redo, save"],
+		]),
+		"After you save a sprite again, games you have open in the %s editor pick up the new version." % Edition.builder(),
+	])
+
+
+func _add_pinball_topics() -> void:
+	add_topic("Sprites on a table", [
+		"Save your sprite, go to Pinball and select a part. Pick the sprite there under \"Look\". These parts can wear one: bumpers, targets, rollovers, holes, posts and lights. The part \"Picture\" is only the sprite, painted on the table.",
+		"The sprite sits in the middle of its part and shows at the size you draw it. What the ball hits stays the part's own: change that with \"Size\" or \"Length\".",
+		table([
+			["Bumpers", "about 34 x 34 for the normal size"],
+			["Lights, rollovers", "about 14 x 14"],
+			["Pictures", "up to 64 x 64. Put several side by side for a bigger one."],
+		]),
+		"Lights, targets and rollovers can have three images: one for off, one for lit and one for blinking. Without the others, the first one gets brighter when it is lit.",
+		"\"Image turned\" turns a sprite to any angle on the table, so you only draw it once.",
+		"\"Open…\" also lists the pre-made sprites of the table Midnight Circuit. They open as copies, so repaint them as you like.",
+	])
+
+
+func _add_arcade_topics() -> void:
 	add_topic("Which way to draw", [
 		"Games show your sprite the way you drew it. So draw it facing the way it should fly:",
 		FacingGuide.new(),
@@ -56,17 +92,4 @@ func _init() -> void:
 			["Background tiles", "Any size. The tile repeats in all directions, so its left edge should match its right edge, and its top its bottom."],
 		]),
 		"An enemy's hit size comes from its drawing, and you can change it in the Arcade editor. Your ship always keeps its small hit area, however big you draw it.",
-	])
-	add_topic("Frames and keys", [
-		"Up to %d frames make a small animation, and every frame type has its own. \"Frames per second\" sets how fast all of them play. \"Show previous frame\" shows the frame before faintly, which helps to keep movements small." % SpriteFormat.MAX_FRAMES,
-		table([
-			["Left click", "use the tool"],
-			["Right click", "erase"],
-			["Mouse wheel, + and -", "zoom"],
-			["Middle button, or Space and drag", "move the picture"],
-			["0", "show the whole picture"],
-			["B, E, R, G, I", "pencil, eraser, box, fill, color picker"],
-			["Ctrl+Z, Ctrl+Y, Ctrl+S", "undo, redo, save"],
-		]),
-		"After you save a sprite again, games you have open in the Arcade editor pick up the new version.",
 	])

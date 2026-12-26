@@ -128,7 +128,7 @@ func _changed(rebuild_lists: bool = false) -> void:
 func _validate() -> PackedStringArray:
 	var errors := SongFormat.validate(song)
 	if errors.is_empty():
-		_problems.text = "No problems. Saved songs can be picked in the Arcade editor's Music panel."
+		_problems.text = "No problems. Saved songs can be picked in the %s editor's Music panel." % Edition.builder()
 		_problems.add_theme_color_override("font_color", Color("7ae582"))
 	else:
 		_problems.text = "\n".join(errors)
@@ -520,7 +520,7 @@ func _save() -> void:
 		return
 	dirty = false
 	_refresh_title()
-	_set_status("Saved \"%s\". The Arcade editor's Music panel lists it now." % song["title"])
+	_set_status("Saved \"%s\". The %s editor's Music panel lists it now." % [song["title"], Edition.builder()])
 
 
 func _show_open_dialog() -> void:

@@ -16,6 +16,9 @@ signal title_changed
 const DRAFT_DELAY_MS := 1500
 
 var document: Dictionary
+## Finished designs that come with the studio: [{"title", "path"}]. "Open" lists
+## them after the saved ones.
+var examples: Array = []
 var dirty := false: set = _set_dirty
 
 var _dir: String
@@ -184,6 +187,9 @@ func show_open_dialog() -> void:
 	if _open_list.item_count == 0:
 		_open_list.add_item("No saved designs yet.")
 		_open_list.set_item_disabled(0, true)
+	for example: Dictionary in examples:
+		_open_list.add_item("%s   (example, opens a copy)" % example["title"])
+		_open_list.set_item_metadata(_open_list.item_count - 1, example)
 	_open_dialog.popup_centered(Vector2i(520, 360))
 
 
@@ -192,10 +198,24 @@ func _open_selected() -> void:
 	if picked.is_empty() or _open_list.get_item_metadata(picked[0]) == null:
 		return
 	_open_dialog.hide()
-	var path: String = _open_list.get_item_metadata(picked[0])
+	var what = _open_list.get_item_metadata(picked[0])
+	if typeof(what) == TYPE_DICTIONARY:
+		ask_discard(open_example.bind(what))
+		return
+	var path: String = what
 	ask_discard(func():
 		var errors := PackedStringArray()
 		open(GamePackage.read_file(path, errors), errors))
+
+
+## Examples open as the player's own copy.
+func open_example(example: Dictionary) -> void:
+	var errors := PackedStringArray()
+	var doc := GamePackage.read_file(example["path"], errors)
+	if errors.is_empty():
+		doc = GamePackage.make_copy(doc, "My " + example["title"])
+	if open(doc, errors, example["title"]):
+		status.emit("This is your own copy of %s. Press Playtest to play it, then change anything you like." % example["title"])
 
 
 ## Calls [param then], after a question if there are unsaved changes.

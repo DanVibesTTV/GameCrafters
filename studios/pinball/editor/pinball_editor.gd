@@ -31,6 +31,18 @@ const TOOLS := {
 }
 const HINT := "Click: place, select, drag\nShift+click or drag a box: select several\nRound grip: turn the selected part\nArrow keys: move by one pixel\nAlt while dragging: no grid\nRight click: erase\n1 and 2: work on layer 1 or 2\nCtrl+D: duplicate, Ctrl+Z: undo"
 const MACHINE_TIP := "Drag the points of the shell, the plunger, or the round grip where its lane ends. Click the shell's line for a new point, right click removes one."
+## The first thing a new player sees, see [WelcomeDialog].
+const WELCOME := {
+	"head": "Build your own pinball table",
+	"about": "Place bumpers, ramps and flippers, set the rules with blocks and play your table right away. No coding needed.",
+	"new": "Start a new table",
+	"examples": [
+		{"title": "Midnight Circuit", "path": "res://teasers/midnight_circuit/midnight_circuit.gwgame", "icon": "res://teasers/midnight_circuit/icon.png",
+			"about": "Seven jobs, a rooftop level and a multiball finale"},
+		{"title": "Storm Relay", "path": "res://teasers/storm_relay/storm_relay.gwgame", "icon": "res://teasers/storm_relay/icon.png",
+			"about": "Break open the reactor and light three relay towers"},
+	],
+}
 const PLAYER := preload("res://app/teaser/teaser_player.gd")
 const DIM := StudioTheme.MUTED
 
@@ -75,6 +87,9 @@ var _left_panel: Control
 var _undo_button: Button
 var _redo_button: Button
 var _new_dialog: AcceptDialog
+var _welcome: WelcomeDialog
+var _guide: GuidedStart
+var _save_button: Button
 var _export_dialog: ExportDialog
 var _new_pick := {}
 
@@ -90,6 +105,7 @@ var _rules_due := 0
 
 
 func _ready() -> void:
+	store.examples = WELCOME["examples"]
 	add_child(store)
 	_build_ui()
 	store.opened.connect(_show_document)
@@ -102,6 +118,7 @@ func _ready() -> void:
 func start_session() -> void:
 	if not store.restore():
 		_set_status("This is Starlight, a finished table. Press Playtest to play it, then change anything you like.")
+		_welcome.popup_centered()
 
 
 static func _can_edit(doc: Dictionary) -> bool:
@@ -118,6 +135,7 @@ func _definition() -> Dictionary:
 
 
 func _show_document() -> void:
+	_guide.stop()
 	_undo.clear()
 	_redo.clear()
 	_canvas.selection = []
@@ -366,6 +384,67 @@ func _add_rule() -> void:
 	_on_changed()
 	await get_tree().process_frame
 	_rules_scroll.scroll_vertical = int(_rules_scroll.get_v_scroll_bar().max_value)
+
+
+# --- Guided start -----------------------------------------------------------------------------
+
+## The guided start works on Starlight: play it, add bumpers, change a rule, see
+## it in 3D, save.
+func start_guide() -> void:
+	store.start_new(StarterTable.new_document("classic"))
+	var before := {}
+	_guide.start([
+		{"text": "This is Starlight, a finished table. Press \"Playtest\" to play it.",
+			"target": func(): return _playtest_button,
+			"done": func(): return _runtime != null},
+		{"text": "Hold Space and let go to launch the ball. The left and right arrows (or A and D) move the flippers. Seen enough? Press \"Stop playtest\".",
+			"target": func(): return _playtest_button,
+			"done": func(): return _runtime == null},
+		{"text": "Now make it yours. Pick the Bumper on the left.",
+			"enter": _pick_tool.bind("select"),
+			"target": func(): return _tool_buttons["bumper"],
+			"done": func(): return _canvas.tool == "bumper"},
+		{"text": "Click on free spots of the table to place two more bumpers. A right click takes a part away again.",
+			"enter": func(): before["bumpers"] = _count_bumpers(),
+			"target": func(): return _canvas,
+			"done": func(): return _count_bumpers() >= before["bumpers"] + 2},
+		{"text": "Rules make your table work. Rule 1 gives points for every bumper hit. Change how many!",
+			"enter": func():
+				_pick_tool("select")
+				_rules_scroll.scroll_vertical = 0
+				before["rule"] = JSON.stringify(_definition()["rules"][0])
+				before["rules"] = _rule_texts(),
+			"target": func(): return _rule_row_of(before["rule"]),
+			# Moving a rule is not enough.
+			"done": func(): return _rule_texts() != before["rules"]},
+		{"text": "Now press \"Final\". It plays the table as the finished game, tilted in 3D. Press \"Stop\" when you're done.",
+			"enter": func(): before["played"] = false,
+			"target": func(): return _final_button,
+			"done": func():
+				before["played"] = before["played"] or _final != null
+				return before["played"] and _final == null},
+		{"text": "Name your table under \"Table\" on the left if you like, then press \"Save\" to keep it.",
+			"target": func(): return _save_button,
+			"done": func(): return not store.dirty},
+	])
+
+
+func _count_bumpers() -> int:
+	return _definition()["parts"].filter(func(p): return p["type"] == "bumper").size()
+
+
+## Every rule as text, in an order that moving them does not change.
+func _rule_texts() -> Array:
+	var out: Array = _definition()["rules"].map(func(r): return JSON.stringify(r))
+	out.sort()
+	return out
+
+
+func _rule_row_of(text: String) -> Control:
+	for row in _rules_box.get_children():
+		if not row.is_queued_for_deletion() and JSON.stringify(row.rule) == text:
+			return row
+	return null
 
 
 func _ask_export() -> void:
@@ -649,7 +728,7 @@ func _build_ui() -> void:
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(body)
 	_canvas = TableCanvas.new()
-	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_canvas.custom_minimum_size.x = 320
 	_canvas.changed.connect(_on_table_changed)
 	_canvas.selection_changed.connect(func(): _part_panel.show_parts(store.document, _canvas.selected_parts()))
@@ -660,16 +739,24 @@ func _build_ui() -> void:
 	left.add_child(_margin(_build_left_panel(), 8))
 	_left_panel = left
 	body.add_child(left)
-	body.add_child(_canvas)
+	# The guide's band sits above the table, whichever way it is shown.
+	var middle := VBoxContainer.new()
+	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	middle.add_theme_constant_override("separation", 0)
+	body.add_child(middle)
+	_guide = GuidedStart.new()
+	_guide.finished.connect(func(): _set_status("That's all you need to build tables. Open Midnight Circuit or Storm Relay (Open…) to see how a bigger one is made."))
+	middle.add_child(_guide)
+	middle.add_child(_canvas)
 	_playtest_area = _build_playtest_area()
-	body.add_child(_playtest_area)
+	middle.add_child(_playtest_area)
 	_final_area = Control.new()
-	_final_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_final_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_final_area.clip_contents = true
 	_final_area.visible = false
 	# The player leaves clicks and taps to whatever is behind it. That is this area.
 	_final_area.gui_input.connect(func(event): if _final: _final._unhandled_input(event))
-	body.add_child(_final_area)
+	middle.add_child(_final_area)
 	_right_panel = _margin(_build_right_panel(), 8)
 	body.add_child(_right_panel)
 	_status = Label.new()
@@ -679,6 +766,27 @@ func _build_ui() -> void:
 	_build_new_dialog()
 	_export_dialog = ExportDialog.new(store)
 	add_child(_export_dialog)
+	_build_welcome()
+
+
+func _build_welcome() -> void:
+	add_child(_guide.marker)
+	_welcome = WelcomeDialog.new(WELCOME)
+	_welcome.guide_picked.connect(func(): store.ask_discard(start_guide))
+	_welcome.example_picked.connect(func(example): store.ask_discard(store.open_example.bind(example)))
+	_welcome.new_picked.connect(func(): store.ask_discard(_new_dialog.popup_centered))
+	add_child(_welcome)
+	var shade := ColorRect.new()
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.color = Color("03071c99")
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shade.hide()
+	add_child(shade)
+	_welcome.visibility_changed.connect(func(): shade.visible = _welcome.visible)
+	# In the host the document buttons sit above the editor.
+	item_rect_changed.connect(func():
+		_guide.marker.offset_top = minf(0, document_bar.global_position.y - global_position.y)
+		shade.offset_top = _guide.marker.offset_top)
 
 
 func _on_table_changed(done: bool) -> void:
@@ -701,7 +809,8 @@ func _build_top_bar() -> Control:
 	row.add_child(VSeparator.new())
 	row.add_child(_button("New", func(): store.ask_discard(_new_dialog.popup_centered), "Start a new table"))
 	row.add_child(_button("Open…", func(): store.show_open_dialog(), "Open a saved table"))
-	row.add_child(_button("Save", func(): store.save(), "Save this table (Ctrl+S)"))
+	_save_button = _button("Save", func(): store.save(), "Save this table (Ctrl+S)")
+	row.add_child(_save_button)
 	row.add_child(VSeparator.new())
 	row.add_child(_button("Export file", func(): store.export_file(), "Download this table as a .gwgame file that others can open in the editor"))
 	row.add_child(_button("Import file", func(): store.import_file(), "Open a .gwgame file someone shared"))
@@ -709,10 +818,11 @@ func _build_top_bar() -> Control:
 	row.add_child(VSeparator.new())
 	_playtest_button = _button("Playtest (F5)", _toggle_playtest, "Play the table right here (F5)")
 	_playtest_button.theme_type_variation = "StudioPlay"
-	_playtest_button.custom_minimum_size.x = 120
+	_playtest_button.custom_minimum_size.x = 106
 	row.add_child(_playtest_button)
 	_final_button = _button("Final (F6)", _toggle_final, "Play the table the way the exported game will look (F6)")
 	row.add_child(_final_button)
+	row.add_child(_button(" ? ", func(): _welcome.popup_centered(), "Help: guided start and example tables"))
 	return document_bar.finish()
 
 
@@ -833,7 +943,7 @@ func _build_right_panel() -> Control:
 func _build_playtest_area() -> Control:
 	var area := HBoxContainer.new()
 	area.visible = false
-	area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	area.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var room := Control.new()
 	room.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	room.resized.connect(_fit_screen)

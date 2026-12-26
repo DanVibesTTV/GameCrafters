@@ -248,6 +248,7 @@ func _validate() -> PackedStringArray:
 	var errors := SpriteFormat.validate(to_document())
 	_problems.text = "\n".join(errors) if not errors.is_empty() \
 		else "No problems. Save it, then pick it as the look of a segment in a Beat 'em up." if is_stage() \
+		else "No problems. Save it, then pick it as the look of a part or picture on your table." if Edition.pinball \
 		else "No problems. Saved sprites can be used in the Arcade editor under My sprites."
 	_problems.add_theme_color_override("font_color", Color("7ae582") if errors.is_empty() else Color("ff7b7b"))
 	return errors
@@ -662,7 +663,8 @@ func _save() -> void:
 	sprite["version"] = doc["version"]
 	dirty = false
 	_refresh_title()
-	_set_status("Saved \"%s\". %s" % [sprite["title"], "In Arcade, pick it as the look of a segment in a Beat 'em up." if is_stage() else "Use it in Arcade under My sprites."])
+	_set_status("Saved \"%s\". %s" % [sprite["title"], "In Arcade, pick it as the look of a segment in a Beat 'em up." if is_stage() \
+		else "In Pinball, select a part or a picture and pick it under Look." if Edition.pinball else "Use it in Arcade under My sprites."])
 
 
 ## Goes on with a copy, so the saved sprite stays as it is.
@@ -679,6 +681,11 @@ func _show_open_dialog() -> void:
 	_open_list.clear()
 	for s in SpriteLibrary.list_saved():
 		_open_list.add_item("%s   (%d x %d)" % [s["title"], s["width"], s["height"]], SpriteSet.icon(SpriteFormat.cover(s), 32))
+		_open_list.set_item_metadata(_open_list.item_count - 1, s)
+	for s in BuiltinSprites.all():
+		_open_list.add_item("%s   (pre-made, opens a copy)" % s["title"], SpriteSet.icon(SpriteFormat.cover(s), 32))
+		s["sprite_id"] = SpriteFormat.new_id()
+		s["version"] = 0
 		_open_list.set_item_metadata(_open_list.item_count - 1, s)
 	if _open_list.item_count == 0:
 		_open_list.add_item("No saved sprites yet.")
@@ -812,7 +819,9 @@ func _build_ui() -> void:
 	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	middle.add_child(_canvas)
 	_canvas.add_child(_build_zoom_buttons())
-	middle.add_child(_build_state_strip())
+	var state_strip := _build_state_strip()
+	state_strip.visible = not Edition.pinball  # tables show the idle frames only
+	middle.add_child(state_strip)
 	middle.add_child(_build_frame_strip())
 	body.add_child(middle)
 	body.add_child(_scrolled(_build_right_panel()))
@@ -830,7 +839,9 @@ func _build_top_bar() -> Control:
 	row.add_child(_button("Redo", func(): _undo_step(_redo, _undo, "redo"), "Redo (Ctrl+Y)"))
 	row.add_child(VSeparator.new())
 	_new_menu = PopupMenu.new()
-	var new_button := _button("New", _show_new_menu, "Start a new sprite, fighter or stage")
+	# Tables have no fighters or stages, so there is nothing to choose.
+	var new_button := _button("New", func(): _ask_discard(_new_sprite), "Start a new sprite") if Edition.pinball \
+		else _button("New", _show_new_menu, "Start a new sprite, fighter or stage")
 	new_button.name = "New"
 	row.add_child(new_button)
 	_new_menu.add_item("Empty sprite: ship, enemy or block")
@@ -1007,7 +1018,8 @@ func _build_right_panel() -> Control:
 		sprite["tags"] = Array(t.split(",", false)).map(func(s): return s.strip_edges()).filter(func(s): return s != "")
 		_changed())
 	panel.add_child(_tags_edit)
-	panel.add_child(_dim_label("Frame types for"))
+	var use_label := _dim_label("Frame types for")
+	panel.add_child(use_label)
 	_use_pick = OptionButton.new()
 	_use_pick.focus_mode = Control.FOCUS_NONE
 	_use_pick.tooltip_text = "What this sprite is drawn for. It decides which frame types are offered below the drawing."
@@ -1020,10 +1032,14 @@ func _build_right_panel() -> Control:
 	_state_tip.custom_minimum_size.y = 84
 	_state_tip.add_theme_color_override("font_color", Color.WHITE)
 	panel.add_child(_state_tip)
+	for control: Control in [use_label, _use_pick, _state_tip]:
+		control.visible = not Edition.pinball
 	panel.add_child(_heading("Canvas"))
 	var row := HBoxContainer.new()
 	panel.add_child(row)
 	var sizes := "Blocks are 16 x 16. Enemies and ships look good at 16 to 32, bosses at 48 to 64.\nFighters are about 24 x 44, on a canvas of 48 or 64."
+	if Edition.pinball:
+		sizes = "Bumpers are about 32 wide, lights 14, targets 6 x 22.\nA picture on the table can be up to 64 x 64."
 	_width_pick = _size_pick(row, "Width in pixels.\n" + sizes)
 	var by := Label.new()
 	by.text = "x"

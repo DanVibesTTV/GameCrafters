@@ -98,6 +98,9 @@ func _click(at: Vector2) -> void:
 func _pick(host: Control, index: int) -> void:
 	_click(_switch_rect(host, index).get_center())
 	await _frames(3)
+	if index == PINBALL and not host.pinball_locked:
+		host._studios[PINBALL]._welcome.hide()  # it would take the clicks
+		await _frames(1)
 
 
 func _key(code: Key) -> void:
@@ -264,7 +267,7 @@ func test_builder_and_tool_rows_keep_one_document_bar() -> void:
 			if bar.is_visible_in_tree():
 				count += 1
 				check.call(bar.global_position.x >= _switch_rect(host, PIXEL).end.x, "actions clear the switcher")
-				check.call(Rect2(Vector2.ZERO, SCREEN).encloses(bar.get_global_rect()), "actions fit the screen")
+				check.call(Rect2(Vector2.ZERO, SCREEN).encloses(bar.get_global_rect()), "actions fit the screen: %s" % bar.get_global_rect())
 		check.call(count == 1, "there is exactly one document bar")
 	_close()
 

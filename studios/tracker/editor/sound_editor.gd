@@ -177,7 +177,7 @@ func _save() -> void:
 	dirty = false
 	_refresh_title()
 	_rebuild_list()
-	_set_status("Saved \"%s\". The Arcade editor's Sounds panel lists it now, under %s." % [sound["title"], "Background, movement" if sound["loop"] else "Game moments"])
+	_set_status("Saved \"%s\". The %s editor's Sounds panel lists it now, under %s." % [sound["title"], Edition.builder(), "Background, movement" if sound["loop"] else "Game moments"])
 
 
 ## Pre-made sounds by group, then the player's own.

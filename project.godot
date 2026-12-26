@@ -13,6 +13,7 @@ config_version=5
 config/name="GameCrafters: Arcade"
 config/description="Build arcade games from blocks, in the browser."
 config/version="0.2.0"
+config/version.pinball="0.1.0"
 run/main_scene="uid://btfehmyho78ga"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 boot_splash/bg_color=Color(0.0392157, 0.0431373, 0.0941176, 1)
