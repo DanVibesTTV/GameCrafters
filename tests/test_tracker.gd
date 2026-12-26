@@ -33,7 +33,7 @@ func test_builtin_songs_are_valid_and_survive_json() -> void:
 
 
 func test_full_tracks_are_ready_to_use() -> void:
-	check.call(BuiltinSongs.all().size() == 5, "listed with the pre-made songs")
+	check.call(BuiltinSongs.all().size() == 6, "listed with the pre-made songs")
 	for id in BuiltinSongs.TRACK_PATHS:
 		var s := BuiltinSongs.track(id)
 		check.call(s.get("song_id", "") == id, "%s loads under its own id" % id)

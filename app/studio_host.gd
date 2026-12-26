@@ -18,6 +18,9 @@ const PINBALL := 3
 ## upcoming feature until Pinball is released; the pinball build and the
 ## project run from Godot have it open. Tests set it before the app starts.
 var pinball_locked := OS.has_feature("web") and not OS.has_feature("pinball")
+## GameCrafters: Pinball leaves arcade games to GameCrafters: Arcade, which has a
+## page and saved games of its own. Its button opens that page.
+var arcade_elsewhere := Edition.pinball
 var _studio_buttons: Array[Button]
 var _studios: Array[Control] = []
 var _current := -1
@@ -60,7 +63,7 @@ func _ready() -> void:
 		_studio_buttons[PINBALL].disabled = true
 		_studio_buttons[PINBALL].tooltip_text = "Upcoming feature"
 	# The build of GameCrafters: Pinball opens on its own studio.
-	show_studio(PINBALL if OS.has_feature("pinball") else 0)
+	show_studio(PINBALL if Edition.pinball else 0)
 	var problem := WebStorage.problem()
 	if problem != "":
 		var notice := AcceptDialog.new()
@@ -98,6 +101,11 @@ func show_studio(index: int) -> void:
 		_started.append(index)
 		studio.start_session()
 	_studio_buttons[index].button_pressed = true
+
+
+func _open_arcade_page() -> void:
+	if not Edition.open_page(Edition.ARCADE_PAGE):
+		_studio_buttons[0].tooltip_text = "Your browser blocked the new tab. Visit %s" % Edition.ARCADE_PAGE.trim_prefix("https://")
 
 
 func _branding() -> Control:
@@ -149,10 +157,13 @@ func _switcher() -> Control:
 			button.text = STUDIOS[index][0]
 			button.tooltip_text = tips[index]
 			button.focus_mode = Control.FOCUS_NONE
-			button.toggle_mode = true
-			button.button_group = group
+			var link := index == 0 and arcade_elsewhere
+			button.toggle_mode = not link
+			button.button_group = null if link else group
 			button.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
-			button.pressed.connect(show_studio.bind(index))
+			button.pressed.connect(_open_arcade_page if link else show_studio.bind(index))
+			if link:
+				button.tooltip_text = "GameCrafters: Arcade has a page of its own. Opens in a new tab."
 			button.custom_minimum_size = Vector2(151, 30)
 			button.icon = _nav_icon(index, accent)
 			button.alignment = HORIZONTAL_ALIGNMENT_LEFT

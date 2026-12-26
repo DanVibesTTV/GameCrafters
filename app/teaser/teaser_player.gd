@@ -196,7 +196,7 @@ func _refresh_side() -> void:
 		if not teaser:
 			_side.text = "BEST\n%s\n\n\nMade with\nGameCrafters: Pinball" % PinballView.commas(best)
 			return
-		_side.text = "BEST\n%s\n\n\nThis whole table was\nbuilt in the upcoming\n\nGameCrafters: Pinball\n\nBuild your own table:\nplace parts, set rules,\ndraw art and compose\nthe music.\n\nComing soon" % PinballView.commas(best)
+		_side.text = "BEST\n%s\n\n\nThis whole table was\nbuilt in\n\nGameCrafters: Pinball\n\nBuild your own table:\nplace parts, set rules,\ndraw art and compose\nthe music.\n\nFree on itch.io" % PinballView.commas(best)
 	elif _side:
 		_side.text = "%s\n\nBEST\n%d\n\n\nMade with\nGameCrafters: Arcade\n\nEvery wave, power-up\nand boss phase is\nbuilt from editor blocks." % [_title.to_upper(), best]
 

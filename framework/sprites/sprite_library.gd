@@ -24,6 +24,23 @@ static func list_saved() -> Array:
 	return out
 
 
+## The sprites a game can pick, without stages: saved ones first, then the ones
+## that came with the game ([param own]: id -> sprite), then the pre-made ones.
+## [{ "sprite": Dictionary, "builtin": bool }], each id once.
+static func list_all(own: Dictionary = {}) -> Array:
+	var out := []
+	var ids := {}
+	var add := func(sprites: Array, builtin: bool):
+		for s: Dictionary in sprites:
+			if not ids.has(s["sprite_id"]) and not SpriteFormat.is_stage(s):
+				ids[s["sprite_id"]] = true
+				out.append({"sprite": s, "builtin": builtin})
+	add.call(list_saved(), false)
+	add.call(own.values().filter(func(s): return SpriteFormat.prepare(s).ok()), false)
+	add.call(BuiltinSprites.all(), true)
+	return out
+
+
 ## A saved sprite by id, or {}.
 static func find(sprite_id: String) -> Dictionary:
 	var path := saved_path(sprite_id)

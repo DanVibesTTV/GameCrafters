@@ -96,6 +96,8 @@ func refresh() -> void:
 		_numbers[i]["slider"].visible = used
 		if used:
 			_numbers[i]["label"].text = numbers[i][0]
+			# From 0, or a smaller range cuts the last value down, which counts as a change by the player.
+			_numbers[i]["slider"].set_value_no_signal(0)
 			_numbers[i]["slider"].max_value = numbers[i][2]
 			_numbers[i]["slider"].set_value_no_signal(_number(found[1], numbers[i]))
 	_meaning.text = EffectDemo.describe(found[0], found[1], int(_grid.song["bpm"]), int(_grid.song["speed"])) if found[0] != "" else ""

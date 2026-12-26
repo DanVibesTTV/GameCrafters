@@ -27,6 +27,10 @@ const TRACK_PATHS := {
 	MEGACITY_THEME_FAST_ID: "res://framework/audio/songs/megacity_theme_fast_edit.gwsong",
 }
 
+## The song of Midnight Circuit, from the table's own folder.
+const MIDNIGHT_CIRCUIT_ID := "midnight-circuit"
+const MIDNIGHT_CIRCUIT_PATH := "res://teasers/midnight_circuit/midnight_circuit.gwsong"
+
 ## Drum letters: instrument index and note.
 const DRUMS := {"K": [3, 36], "S": [4, 60], "H": [5, 84]}
 
@@ -35,7 +39,7 @@ static var _tracks := {}
 
 static func all() -> Array:
 	var out := [neon_run(), pixel_cafe()]
-	for id in TRACK_PATHS:
+	for id in TRACK_PATHS.keys() + [MIDNIGHT_CIRCUIT_ID]:
 		var song := track(id)
 		if not song.is_empty():
 			out.append(song)
@@ -49,10 +53,11 @@ static func by_id(song_id: String) -> Dictionary:
 	return {}
 
 
-## One of the full tracks in TRACK_PATHS, or {} in a build without its file.
+## One of the songs that are files, or {} in a build without its file.
 static func track(song_id: String) -> Dictionary:
-	if not _tracks.has(song_id) and FileAccess.file_exists(TRACK_PATHS[song_id]):
-		_tracks[song_id] = SongLibrary.read_file(TRACK_PATHS[song_id], PackedStringArray())
+	var path: String = TRACK_PATHS.get(song_id, MIDNIGHT_CIRCUIT_PATH)
+	if not _tracks.has(song_id) and FileAccess.file_exists(path):
+		_tracks[song_id] = SongLibrary.read_file(path, PackedStringArray())
 	return _tracks.get(song_id, {}).duplicate(true)
 
 

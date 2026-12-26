@@ -1,13 +1,13 @@
 class_name WelcomeDialog
 extends AcceptDialog
 ## The first thing a new player sees, and later the "Help" button: a guided
-## start, the example games, or a new design.
+## start, the example games, or a new design. Arcade and Pinball have one each,
+## with words of their own.
 
 signal guide_picked
 signal example_picked(example: Dictionary)
 signal new_picked
 
-const DISCORD_URL := "https://discord.gg/5gVrJQXy7C"
 const EXAMPLES := [
 	{"title": "Comet Crown", "path": "res://teasers/comet_crown/comet_crown.gwgame", "icon": "res://teasers/comet_crown/icon.png",
 		"about": "26 waves, power-ups and a boss with three phases"},
@@ -15,10 +15,18 @@ const EXAMPLES := [
 		"about": "Own sprites, walls, healing enemies and a queen"},
 ]
 
+const ARCADE := {
+	"head": "Build your own arcade game",
+	"about": "Place enemies, set the rules with blocks and play your game right away. No coding needed.",
+	"new": "Start a new game",
+	"examples": EXAMPLES,
+}
+
 var _discord: Button
 
 
-func _init() -> void:
+## [param words]: "head", "about", "new" and "examples", like [constant ARCADE].
+func _init(words: Dictionary = ARCADE) -> void:
 	title = "Welcome"
 	var border := StudioTheme.box("141b30", "45597d", 7)
 	border.expand_margin_top = 32
@@ -30,8 +38,8 @@ func _init() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
 	add_child(box)
-	box.add_child(_text("Build your own arcade game", 24, Color("ffd166")))
-	box.add_child(_text("Place enemies, set the rules with blocks and play your game right away. No coding needed.", 16, Color.WHITE))
+	box.add_child(_text(words["head"], 24, Color("ffd166")))
+	box.add_child(_text(words["about"], 16, Color.WHITE))
 	var guide := _choice("Show me how", "Build your first changes in seven small steps", load("res://app/branding/icon.png"))
 	guide.add_theme_stylebox_override("normal", StudioTheme.box("154052", "5ae3e8", 7))
 	guide.pressed.connect(_pick.bind(guide_picked.emit))
@@ -40,22 +48,22 @@ func _init() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	box.add_child(row)
-	for example: Dictionary in EXAMPLES:
+	for example: Dictionary in words["examples"]:
 		var b := _choice(example["title"], example["about"], load(example["icon"]))
 		b.pressed.connect(_pick.bind(example_picked.emit.bind(example)))
 		row.add_child(b)
 	var fresh := Button.new()
-	fresh.text = "Start a new game"
+	fresh.text = words["new"]
 	fresh.pressed.connect(_pick.bind(new_picked.emit))
 	box.add_child(fresh)
 	_discord = Button.new()
 	_discord.text = "Join the Discord: share your games, get help, suggest ideas"
 	_discord.flat = true
-	_discord.tooltip_text = DISCORD_URL
+	_discord.tooltip_text = Edition.DISCORD
 	_discord.add_theme_color_override("font_color", Color("a5b4ff"))
 	_discord.pressed.connect(_open_discord)
 	box.add_child(_discord)
-	box.add_child(_text("\"Save\" keeps your designs in this browser. Use \"Export file\" for a backup or to share a game.\nVersion %s" % ProjectSettings.get_setting("application/config/version"), 12, StudioTheme.MUTED))
+	box.add_child(_text("\"Save\" keeps your designs in this browser. Use \"Export file\" for a backup or to share a game.\nVersion %s" % Edition.version(), 12, StudioTheme.MUTED))
 
 
 func _pick(then: Callable) -> void:
@@ -63,20 +71,10 @@ func _pick(then: Callable) -> void:
 	then.call()
 
 
-## Opens a new tab, because Discord refuses to load inside itch.io's frame. If
-## the browser blocks the tab, the button shows the address instead.
+## If the browser blocks the new tab, the button shows the address instead.
 func _open_discord() -> void:
-	var opened := true
-	if OS.has_feature("web"):
-		opened = bool(JavaScriptBridge.eval("""(function () {
-			var tab = window.open('%s', '_blank');
-			if (tab) { tab.opener = null; }
-			return Boolean(tab);
-		})()""" % DISCORD_URL, true))
-	else:
-		opened = OS.shell_open(DISCORD_URL) == OK
-	if not opened:
-		_discord.text = "Your browser blocked the new tab. Visit %s" % DISCORD_URL.trim_prefix("https://")
+	if not Edition.open_page(Edition.DISCORD):
+		_discord.text = "Your browser blocked the new tab. Visit %s" % Edition.DISCORD.trim_prefix("https://")
 
 
 static func _choice(head: String, about: String, icon: Texture2D) -> Button:

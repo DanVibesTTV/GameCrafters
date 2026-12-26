@@ -14,7 +14,8 @@ var document: Dictionary
 var values: Array = []
 
 var _parts: Array = []
-## Sprites that can be picked: saved ones, and those that came with this game.
+## Sprites that can be picked, as [method SpriteLibrary.list_all] gives them:
+## saved ones, those that came with this game, and the pre-made ones.
 var _sprites: Array = []
 
 
@@ -225,14 +226,10 @@ func _new_group() -> void:
 
 
 func _sprite_row() -> void:
-	_sprites = SpriteLibrary.list_saved().filter(func(s): return not SpriteFormat.is_stage(s))
-	var own: Dictionary = document.get("assets", {}).get("sprites", {})
-	for id in own:
-		if not _sprites.any(func(s): return s["sprite_id"] == id) and SpriteFormat.prepare(own[id]).ok():
-			_sprites.append(own[id])
+	_sprites = SpriteLibrary.list_all(document.get("assets", {}).get("sprites", {}))
 	var lamps := _parts.all(func(p): return PinballParts.has_lamp(p["type"]))
 	var worn := _parts.all(func(p): return p.get("sprite", "") != "")
-	_sprite_pick("sprite", "Image, off" if lamps and worn else "Look", "Built-in", "Draw your own in PixelStudio under Shared Tools. The size the ball hits stays the part's own.")
+	_sprite_pick("sprite", "Image, off" if lamps and worn else "Look", "Built-in", "Pick a pre-made image, or draw your own in PixelStudio under Shared Tools. The size the ball hits stays the part's own.")
 	if worn and lamps:
 		_sprite_pick("sprite_lit", "Image, lit", "Brighter", "What the light looks like while it is lit.")
 		_sprite_pick("sprite_blinking", "Image, blinking", "Off, lit, off", "What the light looks like while it blinks. An image with several frames plays them, a still one takes turns with the image for off.")
@@ -244,13 +241,13 @@ func _sprite_row() -> void:
 
 func _sprite_pick(key: String, label: String, none: String, tip: String) -> void:
 	var current: String = _parts[0].get(key, "")
-	var at := _sprites.find_custom(func(s): return s["sprite_id"] == current)
-	var pick := _pick_row(label, [none] + _sprites.map(func(s): return s["title"]), 0 if current == "" else (at + 1 if at >= 0 else -1), func(i):
-		use_sprite({} if i == 0 else _sprites[i - 1], key)
+	var at := _sprites.find_custom(func(e): return e["sprite"]["sprite_id"] == current)
+	var pick := _pick_row(label, [none] + _sprites.map(func(e): return e["sprite"]["title"] + (" (pre-made)" if e["builtin"] else "")), 0 if current == "" else (at + 1 if at >= 0 else -1), func(i):
+		use_sprite({} if i == 0 else _sprites[i - 1]["sprite"], key)
 		show_parts.call_deferred(document, _parts))
 	pick.tooltip_text = tip
 	for i in _sprites.size():
-		pick.set_item_icon(i + 1, SpriteSet.icon(SpriteFormat.images(_sprites[i])[0]))
+		pick.set_item_icon(i + 1, SpriteSet.icon(SpriteFormat.images(_sprites[i]["sprite"])[0]))
 
 
 ## Gives the selected parts a sprite ({} = the built-in look) and keeps the

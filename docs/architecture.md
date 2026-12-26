@@ -15,10 +15,11 @@ framework/            shared by every studio, no genre code
   audio/              SongFormat, TrackerSynth, LiveTrackerPlayer (editor), SongRenderer +
                       MusicPlayer (games), BuiltinSongs, SongLibrary; SoundFormat, SoundRenderer,
                       SoundPlayer (games), SoundPreview (editors), BuiltinSounds, SoundLibrary
-  ui/                 HelpWindow (topics on the left, text and things to try on the right), ExportDialog
+  ui/                 HelpWindow (topics on the left, text and things to try on the right), ExportDialog,
+                      Edition (which release this build is: Arcade or Pinball)
   storage/            WebStorage (what the browser build has to know about saving), DesignStore
                       (save, open, drafts, import and export for a game studio; Pinball uses it)
-  sprites/            SpriteFormat, SpriteLibrary, SpritePalettes, SpriteSet (draws a game's sprites)
+  sprites/            SpriteFormat, SpriteLibrary, BuiltinSprites, SpritePalettes, SpriteSet (draws a game's sprites)
 studios/arcade/       the arcade studio (scrolling shooters, Wave Survival, beat 'em ups)
   arcade_format.gd    definition schema, validation, migrations
   game_levels.gd      several levels in one game: reading, changing and checking the list
@@ -330,6 +331,10 @@ A table is 320 × 560 pixels, with a 40-pixel score display above it. `definitio
 - **Starlight** is the benchmark table, **Sky Deck** the one with two layers, and **Deep Space** the one with wormholes, a spinner, a magnet and changing colors. All are made only of parts and rules that the editor offers. `tools/pinball_bot.gd` plays Starlight, or the others with the argument `decks` or `space`, and reports scores, game length and which parts were hit.
 - **Opening files:** each studio refuses the other's designs with a message, by the genre in the manifest.
 
-Until Pinball is released, web builds without the feature tag `pinball` grey out the Pinball button and show "Upcoming feature" on hover (`pinball_locked` in `app/studio_host.gd`). Running the project from Godot has it open.
+**Two editions, one app.** GameCrafters: Arcade and GameCrafters: Pinball have a page each on itch.io. `Edition` tells them apart by the feature tag `pinball`. The Pinball edition (preset "Web (Pinball)") opens the Pinball builder, its Arcade button opens the arcade page, and PixelStudio leaves out what tables don't use (frame types, fighters, stages). Its version number is `config/version.pinball` in `project.godot`; raise it with every upload.
 
-The preset "Web (Pinball)" builds the same app with the feature tag `pinball`, which opens the Pinball builder. It saves into a browser database of its own, `gamecrafters-pinball`. Like the arcade editor's, it must never be renamed once players have saved tables in it.
+**Example tables and pre-made assets.** The welcome window and "Open" offer Midnight Circuit and Storm Relay as copies. `BuiltinSprites` reads the sprites of Midnight Circuit from the table itself, and `BuiltinSongs` lists its song, so both editors can use them in any game. Presets that offer them need `teasers/midnight_circuit/*` in their `include_filter`.
+
+Web builds without the feature tag `pinball` grey out the Pinball button and show "Upcoming feature" on hover (`pinball_locked` in `app/studio_host.gd`). Running the project from Godot has it open.
+
+The preset "Web (Pinball)" saves into a browser database of its own, `gamecrafters-pinball`. Like the arcade editor's, it must never be renamed once players have saved tables in it.

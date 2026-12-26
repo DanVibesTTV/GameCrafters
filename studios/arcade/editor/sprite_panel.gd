@@ -80,17 +80,18 @@ func refresh() -> void:
 		return
 	var picked: String = _saved[_sprite_pick.selected]["sprite_id"] if _sprite_pick.selected >= 0 and not _saved.is_empty() else ""
 	var all := SpriteLibrary.list_saved()
-	_saved = all.filter(func(s): return not SpriteFormat.is_stage(s))
+	var pickable := SpriteLibrary.list_all()
+	_saved = pickable.map(func(e): return e["sprite"])
 	_saved_stages = all.filter(SpriteFormat.is_stage)
 	_sprite_pick.clear()
 	for i in _saved.size():
-		_sprite_pick.add_icon_item(SpriteSet.icon(SpriteFormat.images(_saved[i])[0]), _saved[i]["title"])
+		_sprite_pick.add_icon_item(SpriteSet.icon(SpriteFormat.images(_saved[i])[0]), _saved[i]["title"] + (" (pre-made)" if pickable[i]["builtin"] else ""))
 		if _saved[i]["sprite_id"] == picked:
 			_sprite_pick.select(i)
 	_sprite_pick.disabled = _saved.is_empty()
 	_add_button.disabled = _saved.is_empty()
-	if _saved.is_empty():
-		_info.text = "No saved sprites yet. Draw one in PixelStudio under Shared Tools and press Save there."
+	if pickable.all(func(e): return e["builtin"]):
+		_info.text = "%sDraw one in PixelStudio under Shared Tools and press Save there." % ("No saved sprites yet. " if _saved.is_empty() else "Pick a pre-made sprite, or make your own: ")
 	else:
 		_info.text = "Blocks are 16 x 16 pixels; other sizes are scaled. The ship keeps its small hit area."
 		if ScrollFrame.is_walking(document["definition"]):
@@ -160,8 +161,8 @@ func stages() -> Array:
 	return out
 
 
-## The sprites an own item can look like: those saved in PixelStudio, and those
-## that came with the game.
+## The sprites an own item can look like: those saved in PixelStudio, those that
+## came with the game, and the pre-made ones.
 func small_sprites() -> Array:
 	var out := _saved.duplicate()
 	var own: Dictionary = document.get("assets", {}).get("sprites", {})

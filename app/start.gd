@@ -14,7 +14,7 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var path := GameExport.game_path(arguments)
 	if path == "":
-		get_tree().change_scene_to_file.call_deferred("res://app/main.tscn")
+		get_tree().change_scene_to_file.call_deferred("res://app/intro/intro.tscn")
 		return
 	# The player lays itself out in real pixels, like the teasers do.
 	get_window().content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
