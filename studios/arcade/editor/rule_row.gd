@@ -558,7 +558,7 @@ func _build_params(container: Control, spec: Dictionary, block: Dictionary) -> v
 				var spin := SpinBox.new()
 				spin.min_value = float(p.get("min", -999999))
 				spin.max_value = float(p.get("max", 999999))
-				spin.step = 1.0 if p["type"] == "int" else 0.1
+				spin.step = 1.0 if p["type"] == "int" else 0.01
 				spin.custom_arrow_step = 1.0 if p["type"] == "int" else 0.5
 				spin.value = float(values.get(name, 0))
 				spin.custom_minimum_size.x = 96
