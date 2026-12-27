@@ -10,6 +10,10 @@ extends GameRuntime
 ## Debugger hooks: which rule ran, and rule programs stopped by the interpreter.
 signal rule_fired(event_id: String, rule_index: int)
 signal rule_error(message: String)
+## A level is about to be loaded. [param carried]: what the player brings (see
+## [method ShooterSim.carry_over]), empty at the start of a game. A host can still
+## change the assets of the level here.
+signal level_opening(id: String, carried: Dictionary)
 
 ## Controls source. Defaults to the shared input service; tests and replays swap it.
 var controls_provider: Callable = ArcadeControls.read_controls
@@ -35,6 +39,13 @@ var level_id := ""
 var level: Dictionary = {}
 ## The level to start with, for the editor's playtest. "" is the first one.
 var start_level := ""
+## For hosts with saved games or level codes: where the next [method restart]
+## begins instead, or {} for the start of the game.
+##   level: the id of a level
+##   carried: what the player brings (ShooterSim.carried)
+##   unlocked: level id -> ids of exits that items opened there
+##   done: ids of the levels the map shows as finished
+var start_with := {}
 ## The map between two levels while it shows, or null.
 var map: LevelMapView
 ## The inventory while it is open, or null.
@@ -93,11 +104,12 @@ func _on_load(game_definition: Dictionary) -> PackedStringArray:
 	if start_level == "" or GameLevels.index_of(game_definition, start_level) < 0:
 		start_level = GameLevels.list(game_definition)[0]["id"]
 	_load_sounds()
-	return _load_level(start_level)
+	return _load_level(start_level, {})
 
 
 ## Compiles a level's rules, and gets its picture and music ready.
-func _load_level(id: String) -> PackedStringArray:
+func _load_level(id: String, carried: Dictionary) -> PackedStringArray:
+	level_opening.emit(id, carried)
 	var wanted := GameLevels.level_definition(definition, id)
 	var compiled := BlockCompiler.new(ShooterBlocks.library_for(wanted)).compile(wanted["rules"])
 	if not compiled.ok():
@@ -171,17 +183,21 @@ func _on_initialize() -> PackedStringArray:
 	_close_bag()
 	_bag_at = ""
 	_taken.clear()
-	_unlocked.clear()
 	_heard.clear()
 	_ticks_before = 0
-	_done.clear()
 	_walked.clear()
 	# After a game was played, the start is loaded anew, so nothing of it stays on the screen.
-	if level_id != start_level or sim:
-		var errors := _load_level(start_level)
+	var first: String = start_with.get("level", start_level)
+	var carried: Dictionary = start_with.get("carried", {})
+	_unlocked = start_with.get("unlocked", {}).duplicate(true)
+	_done = start_with.get("done", []).duplicate()
+	for i in range(1, _done.size()):
+		_walked.append([_done[i - 1], _done[i]])
+	if level_id != first or sim:
+		var errors := _load_level(first, carried)
 		if not errors.is_empty():
 			return errors
-	_begin_level({})
+	_begin_level(carried)
 	return PackedStringArray()
 
 
@@ -443,7 +459,7 @@ func _go_to_next_level() -> void:
 	var carried := sim.carry_over()
 	_ticks_before += sim.tick
 	_close_map()
-	var errors := _load_level(_next_level())
+	var errors := _load_level(_next_level(), carried)
 	if not errors.is_empty():  # checked at the start, so this never happens
 		rule_error.emit(" ".join(errors))
 		_finish(sim.results())
