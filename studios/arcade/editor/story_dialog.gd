@@ -55,6 +55,8 @@ class Scene extends Node2D:
 			art.draw_player(self, place().get_center())
 		elif art.enemy_types.has(who):
 			art.draw_enemy(self, who, place().get_center())
+		elif art.npc_types.has(who):
+			art.draw_npc(self, who, place().get_center())
 		elif who != "":
 			art.draw_portrait(self, who, place())
 
@@ -169,6 +171,8 @@ func _refresh() -> void:
 	var enemies := ShooterBlocks.enemy_catalog(def)
 	for id in enemies:
 		_speakers.append({"who": id, "label": enemies[id]["label"]})
+	for npc in GameNpcs.of(def):
+		_speakers.append({"who": npc["id"], "label": npc["name"]})
 	for sprite in sprites_provider.call():
 		_speakers.append({"who": sprite["sprite_id"], "label": sprite["title"], "sprite": sprite})
 	for c in _rows.get_children():

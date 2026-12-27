@@ -10,7 +10,7 @@ extends RefCounted
 ## Each level can have some lying around:
 ##   "placed_items": [{"id", "item", "x", and "y" (beat 'em up) or "at" (shooters)}]
 ## Crates and barrels ("holds") can have them inside, rules can drop, give and take
-## them, and an exit can ask for one ("needs", see [LevelExits]).
+## them, and an exit ("needs", see [LevelExits]) or an NPC ([GameNpcs]) can ask for one.
 
 const MAX_ITEMS := 24
 const MAX_PLACED := 100
@@ -78,6 +78,7 @@ static func remove(definition: Dictionary, id: String) -> void:
 		for prop in part.get("props", []):
 			if prop["holds"] == id:
 				prop["holds"] = ""
+	GameNpcs.forget(definition, id, ["wants", "reward"])
 
 
 ## Puts an item into the open level: at x and "at" in a shooter, or at a point of
@@ -112,14 +113,14 @@ static func put_piece(definition: Dictionary, piece: Dictionary, pos: Vector2) -
 
 # --- Checks -------------------------------------------------------------------------
 
-static func _is_whole(value, lo: int, hi: int) -> bool:
+static func is_whole(value, lo: int, hi: int) -> bool:
 	return typeof(value) in [TYPE_INT, TYPE_FLOAT] and value >= lo and value <= hi
 
 
 ## True if [method put_piece] could have set the place of this piece.
 static func has_place(definition: Dictionary, p: Dictionary) -> bool:
-	return _is_whole(p.get("x"), 0, 1 << 30) and (_is_whole(p.get("y"), BrawlerFormat.FLOOR_TOP, BrawlerFormat.FLOOR_BOTTOM) if ScrollFrame.is_walking(definition) \
-		else _is_whole(p.get("at"), 0, 1 << 30))
+	return is_whole(p.get("x"), 0, 1 << 30) and (is_whole(p.get("y"), BrawlerFormat.FLOOR_TOP, BrawlerFormat.FLOOR_BOTTOM) if ScrollFrame.is_walking(definition) \
+		else is_whole(p.get("at"), 0, 1 << 30))
 
 
 static func is_outside(definition: Dictionary, p: Dictionary) -> bool:
@@ -140,7 +141,7 @@ static func check(definition: Dictionary) -> PackedStringArray:
 	for i in items:
 		if typeof(i) != TYPE_DICTIONARY or not ["id", "name", "look", "sprite", "use"].all(func(k): return typeof(i.get(k)) == TYPE_STRING) \
 				or i["id"] == "" or seen.has(i["id"]) or i["id"] in known or not LOOKS.has(i["look"]) \
-				or not (i["use"] in USES or i["use"] in known) or not _is_whole(i.get("max"), 1, MAX_COUNT) or not _is_whole(i.get("start"), 0, MAX_COUNT):
+				or not (i["use"] in USES or i["use"] in known) or not is_whole(i.get("max"), 1, MAX_COUNT) or not is_whole(i.get("start"), 0, MAX_COUNT):
 			return PackedStringArray(["One of this game's items is broken."])
 		seen[i["id"]] = true
 	return PackedStringArray()
@@ -172,10 +173,9 @@ static func names(definition: Dictionary) -> Dictionary:
 	return out
 
 
-## Exits that ask for an item players can never get. [param levels]: the
+## The items players can get somewhere: id -> true. [param levels]: the
 ## definitions of all levels.
-static func hints(levels: Array) -> PackedStringArray:
-	var out := PackedStringArray()
+static func findable(levels: Array) -> Dictionary:
 	var found := {}
 	for item in of(levels[0]):
 		if item["start"] > 0:
@@ -189,6 +189,15 @@ static func hints(levels: Array) -> PackedStringArray:
 			for a in r.get("actions", []):
 				if a.get("block", "") in ["give_own_item", "drop_own_item"]:
 					found[a["params"]["item"]] = true
+		for p in level.get("placed_npcs", []):
+			found[GameNpcs.catalog(level)[p["npc"]]["reward"]] = true
+	return found
+
+
+## Exits that ask for an item players can never get.
+static func hints(levels: Array) -> PackedStringArray:
+	var out := PackedStringArray()
+	var found := findable(levels)
 	var known := names(levels[0])
 	for level in levels:
 		for e in level.get("exits", []):

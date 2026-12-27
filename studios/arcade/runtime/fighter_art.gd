@@ -32,6 +32,22 @@ const LOOKS := {
 	"boss": {"leg": 12.5, "torso": 17.5, "arm": 9.8, "head": 5.4, "limb": 3.2, "body": 7.0,
 		"skin": Color("e0a884"), "hair": Color("e9e4f5"), "top": Color("d13f93"), "sleeve": Color("d13f93"), "pants": Color("8c2a68"), "shoes": Color("1f1a2b"), "glove": Color("ffd166"),
 		"trim": Color("ffffff"), "style": "slick"},
+	# People who do not fight (see [GameNpcs]).
+	"kid": {"leg": 6.0, "torso": 9.0, "arm": 5.0, "head": 4.4, "limb": 1.8, "body": 3.6,
+		"skin": Color("e8b48c"), "hair": Color("3a2a22"), "top": Color("ffd166"), "sleeve": Color("ffd166"), "pants": Color("4f7fd0"), "shoes": Color("e5484d"), "glove": Color("e8b48c"),
+		"trim": Color("e5484d"), "style": "tuft"},
+	"granny": {"leg": 7.6, "torso": 11.0, "arm": 6.2, "head": 4.5, "limb": 1.9, "body": 4.6,
+		"skin": Color("f0cdb0"), "hair": Color("dcdce6"), "top": Color("9a6fc0"), "sleeve": Color("9a6fc0"), "pants": Color("6a4a8a"), "shoes": Color("4a3a50"), "glove": Color("f0cdb0"),
+		"trim": Color("f3e9ff"), "style": "bun"},
+	"worker": {"leg": 9.5, "torso": 13.0, "arm": 7.2, "head": 4.5, "limb": 2.5, "body": 5.4,
+		"skin": Color("a9714b"), "hair": Color("ffb01f"), "top": Color("ff8c2b"), "sleeve": Color("4d6a9a"), "pants": Color("3d5580"), "shoes": Color("6b4a2c"), "glove": Color("d8c39a"),
+		"trim": Color("f5ffa8"), "style": "helmet"},
+	"shopkeeper": {"leg": 9.0, "torso": 12.5, "arm": 6.8, "head": 4.7, "limb": 2.3, "body": 5.8,
+		"skin": Color("e6a982"), "hair": Color("5c4636"), "top": Color("f2efe6"), "sleeve": Color("f2efe6"), "pants": Color("4a4458"), "shoes": Color("2a2433"), "glove": Color("e6a982"),
+		"trim": Color("2f9e6e"), "style": "moustache"},
+	"medic": {"leg": 9.5, "torso": 12.5, "arm": 7.0, "head": 4.5, "limb": 2.2, "body": 4.6,
+		"skin": Color("c98f68"), "hair": Color("2c2233"), "top": Color("f4f8ff"), "sleeve": Color("f4f8ff"), "pants": Color("7fb6d6"), "shoes": Color("e9eef7"), "glove": Color("7fd6c2"),
+		"trim": Color("e5484d"), "style": "ponytail"},
 }
 
 ## Joint angles in degrees: 0 hangs straight down, 90 points forwards.
@@ -68,6 +84,10 @@ const POSES := {
 	"throw": [[24, 0, 70, 76, -30, 20, -34, -40, 34, 4]],
 	"slam_wind": [[-14, -6, 172, 190, 160, 178, -16, -32, 24, 2]],
 	"slam": [[52, -16, 40, 30, 60, 40, -20, -60, 56, -20]],
+	# People who do not fight.
+	"stand": [[2, 0, 8, 24, -6, 14, -7, -10, 9, 5], [3, 0, 10, 28, -4, 18, -7, -10, 9, 5]],
+	"stroll": [[5, 0, 26, 44, -18, 2, -26, -44, 30, 12], [5, 0, 16, 34, -8, 10, -12, -56, 18, 0], [4, 0, 2, 20, 6, 24, 13, -40, 4, -8],
+		[5, 0, -18, 2, 26, 44, 30, 12, -26, -44], [5, 0, -8, 10, 16, 34, 18, 0, -12, -56], [4, 0, 6, 24, 2, 20, 4, -8, 13, -40]],
 	"win": [[0, 0, 170, 176, 20, 100, -8, -12, 10, 6], [0, 0, 160, 176, 20, 100, -8, -12, 10, 6]],
 }
 
@@ -91,6 +111,14 @@ static func draw(canvas: CanvasItem, look: String, pose: String, frame: int, fee
 	canvas.draw_set_transform(feet.floor(), 0.0, Vector2(facing * scale, scale))
 	canvas.draw_texture(texture(look, pose, frame, hands), -FEET, tint)
 	canvas.draw_set_transform(Vector2.ZERO)
+
+
+## How big a figure is that just stands there.
+static func size_of(look: String) -> Vector2:
+	var key := "size:" + look
+	if not _made.has(key):
+		_made[key] = Vector2(make_image(look, "stand").get_used_rect().size)
+	return _made[key]
 
 
 ## The upper part of a figure, for lists and the health bar.
@@ -190,6 +218,20 @@ static func _dress(img: Image, look: Dictionary, look_id: String, by: Vector2, h
 			_limb(img, by + shoulder + front * body * 0.5, by + hip + back * 7.0 + front * body * 0.55, 1.7, 0.6, look["trim"])
 			_limb(img, by + shoulder + front * body * 0.7 - back, by + hip + back * 8.0 + front * body * 0.62, 0.6, 0.6, Color("2a1a3a"))
 			_limb(img, by + shoulder + front, by + hip + back * 6.0 + front * 3.4, 0.7, 0.7, Color("8c2a68"))
+		"kid":  # a striped shirt
+			for i in 2:
+				_limb(img, by + hip + back * (3.0 + i * 3.0) - front * body * 0.7, by + hip + back * (3.0 + i * 3.0) + front * body * 0.7, 0.6, 0.6, look["trim"])
+		"granny":  # a long skirt and a shawl
+			_limb(img, by + hip + back, by + hip - back * 7.0, body * 0.8, body * 1.05, look["pants"], true)
+			_limb(img, chest - front * body * 0.8 + back, chest + front * body * 0.8 - back, 1.3, 1.1, look["trim"])
+		"worker":  # a vest with bright stripes
+			_limb(img, chest - front * body * 0.6 - back * 3.0, chest + front * body * 0.8 - back * 3.0, 0.8, 0.8, look["trim"])
+			_limb(img, by + shoulder + front * 2.0, by + hip + back * 2.0 + front * 2.0, 0.7, 0.7, look["trim"])
+		"shopkeeper":  # an apron
+			_limb(img, chest + front * body * 0.45 - back, by + hip - back * 4.0 + front * body * 0.3, 1.8, 2.8, look["trim"])
+		"medic":  # a red cross
+			_limb(img, chest + front * 0.6 - back * 2.0, chest + front * 3.6 - back * 2.0, 0.7, 0.7, look["trim"])
+			_limb(img, chest + front * 2.1 - back * 0.5, chest + front * 2.1 - back * 3.5, 0.7, 0.7, look["trim"])
 
 
 static func _head(img: Image, look: Dictionary, at: Vector2, tilt: float) -> void:
@@ -224,6 +266,26 @@ static func _head(img: Image, look: Dictionary, at: Vector2, tilt: float) -> voi
 		"slick":
 			for spot in [[-0.45, -0.45, 0.72], [0.1, -0.75, 0.5], [-0.85, 0.1, 0.45], [0.6, -0.75, 0.35]]:
 				_ball(img, place.call(spot[0], spot[1]), r * spot[2], hair)
+		"tuft":
+			for spot in [[-0.45, -0.4, 0.7], [0.05, -0.75, 0.55], [0.5, -0.75, 0.35]]:
+				_ball(img, place.call(spot[0], spot[1]), r * spot[2], hair)
+			_limb(img, place.call(-0.2, -1.1), place.call(-0.5, -1.7), 0.8, 0.5, hair)
+		"bun":
+			for spot in [[-0.5, -0.35, 0.75], [0.1, -0.8, 0.5], [-0.8, 0.2, 0.4]]:
+				_ball(img, place.call(spot[0], spot[1]), r * spot[2], hair)
+			_ball(img, place.call(-1.0, -0.95), r * 0.52, hair)
+		"helmet":
+			_ball(img, place.call(-0.1, -0.5), r * 0.95, hair)
+			_ball(img, place.call(0.3, 0.2), r * 0.72, look["skin"])
+			_limb(img, place.call(-1.0, -0.3), place.call(1.45, -0.3), 0.8, 0.7, hair.darkened(0.15))
+		"moustache":
+			for spot in [[-0.75, 0.0, 0.45], [-0.6, -0.35, 0.4]]:
+				_ball(img, place.call(spot[0], spot[1]), r * spot[2], hair)
+			_limb(img, place.call(0.45, 0.62), place.call(1.05, 0.68), 0.9, 0.7, hair)
+		"ponytail":
+			for spot in [[-0.45, -0.45, 0.72], [0.1, -0.75, 0.5], [0.55, -0.7, 0.32]]:
+				_ball(img, place.call(spot[0], spot[1]), r * spot[2], hair)
+			_limb(img, place.call(-1.0, -0.2), place.call(-1.7, 1.0), 1.4, 0.7, hair)
 	if look["style"] == "slick":  # sunglasses
 		_limb(img, place.call(0.1, -0.05), place.call(0.95, -0.05), 0.9, 0.9, Color("17132a"))
 	else:

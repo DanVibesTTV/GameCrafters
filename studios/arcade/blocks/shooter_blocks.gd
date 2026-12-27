@@ -72,6 +72,8 @@ const VALUE_LABELS := {
 	"chase": "Chase the ship", "weave": "Chase in curves", "charge": "Charge", "keep_away": "Keep away", "wander": "Wander",
 	"around": "Around the ship", "edges": "All edges", "top": "Top edge", "bottom": "Bottom edge", "left": "Left edge", "right": "Right edge",
 	"free": "Mouse, right stick", "move": "Where it flies", "auto": "By itself",
+	"enemies": "Enemies", "player": "The player", "on": "On", "off": "Off", "stop": "Stop at friends", "through": "Pass through friends",
+	"stay": "Stays in place", "pace": "Goes up and down", "follow": "Follows the player",
 	"now": "Right away", "beat": "At the next beat", "bar": "At the next bar", "pattern": "At the pattern's end",
 }
 
@@ -102,6 +104,10 @@ const EVENT_EXIT_TAKEN := "exit_taken"
 const EVENT_ITEM_TAKEN := "item_taken"
 const EVENT_ITEM_USED := "item_used"
 const EVENT_STORY_ENDED := "story_ended"
+const EVENT_NPC_MET := "npc_met"
+const EVENT_NPC_HELPED := "npc_helped"
+const EVENT_NPC_HIT := "npc_hit"
+const EVENT_NPC_LOST := "npc_lost"
 const EVENT_ENEMY_DESTROYED := "enemy_destroyed"
 const EVENT_ENEMY_SECOND := "enemy_second"
 const EVENT_ENEMY_ESCAPED := "enemy_escaped"
@@ -116,6 +122,13 @@ const EVENT_BOSS_PHASE := "boss_phase"
 const EVENT_BLOCK_DESTROYED := "block_destroyed"
 const EVENT_SECTION_PASSED := "section_passed"
 const EVENT_WAVE_STARTED := "wave_started"
+
+## What can hurt an NPC.
+const HIT_BY := ["enemies", "player"]
+## "on": the player's own shots and attacks hurt NPCs. "off" is how a game begins.
+const FRIENDLY_FIRE := ["on", "off"]
+## What an NPC does to them without friendly fire. A game begins with "through".
+const FRIEND_SHOTS := ["stop", "through"]
 
 static var _library: BlockLibrary
 static var _arena_library: BlockLibrary
@@ -282,6 +295,11 @@ static func library() -> BlockLibrary:
 	lib.add_event(EVENT_ITEM_USED, "Own item used", ["item"])
 	# A conversation was clicked away, or a ticker has gone by.
 	lib.add_event(EVENT_STORY_ENDED, "Story text finished", ["story"])
+	# NPCs: met for the first time, given what they wanted, hurt, or beaten.
+	lib.add_event(EVENT_NPC_MET, "NPC is met", ["npc"])
+	lib.add_event(EVENT_NPC_HELPED, "NPC gets what it wants", ["npc"])
+	lib.add_event(EVENT_NPC_HIT, "NPC is hit", ["npc", "hit_by"])
+	lib.add_event(EVENT_NPC_LOST, "NPC is lost", ["npc", "hit_by"])
 	lib.add_condition("enemy_type_is", "Enemy is", {"type": enemy_param}, "enemy_type")
 	lib.add_condition("cooldown", "Cooldown (seconds)", {"seconds": {"type": "int", "min": 1, "max": 120, "default": 5}}, "seconds")
 	lib.add_condition("enemy_health", "Enemy health at most (%)", {"percent": {"type": "int", "min": 1, "max": 100, "default": 50}}, "enemy")
@@ -300,6 +318,11 @@ static func library() -> BlockLibrary:
 	lib.add_condition("has_own_item", "Player has own item", {"item": {"type": "item"}, "count": {"type": "int", "min": 1, "max": GameItems.MAX_COUNT, "default": 1}})
 	# "story" params name one of the game's story texts; ArcadeFormat checks that it exists.
 	lib.add_condition("story_is", "Story text is", {"story": {"type": "story"}}, "story")
+	# "npc" params name one of the game's NPCs; ArcadeFormat checks that it exists.
+	lib.add_condition("npc_is", "NPC is", {"npc": {"type": "npc"}}, "npc")
+	lib.add_condition("hit_by_is", "Hit by", {"by": {"type": "enum", "values": HIT_BY}}, "hit_by")
+	lib.add_condition("npc_is_there", "NPC is in the level", {"npc": {"type": "npc"}})
+	lib.add_condition("npc_was_helped", "NPC has what it wanted", {"npc": {"type": "npc"}})
 	lib.add_condition("ship_passed", "Ship has passed distance", {"distance": {"type": "int", "min": 0, "max": 20000, "default": 600}})
 	lib.add_condition("chance", "Random chance (%)", {"percent": {"type": "int", "min": 1, "max": 100, "default": 25}})
 	lib.add_condition("weapon_is", "Ship weapon is", {"weapon": {"type": "enum", "values": WEAPONS}})
@@ -341,6 +364,11 @@ static func library() -> BlockLibrary:
 	lib.add_action("set_scroll_speed", "Set scroll speed", {"speed": {"type": "int", "min": 5, "max": 200, "default": 30}})
 	lib.add_action("show_message", "Show message", {"text": {"type": "string"}})
 	lib.add_action("show_story", "Show story text", {"story": {"type": "story"}})
+	# Both stay as they are until a rule changes them, in later levels as well.
+	lib.add_action("set_friendly_fire", "Set friendly fire", {"fire": {"type": "enum", "values": FRIENDLY_FIRE}})
+	lib.add_action("set_friend_shots", "Set shots at friends", {"shots": {"type": "enum", "values": FRIEND_SHOTS}})
+	lib.add_action("set_npc_move", "Set NPC movement", {"npc": {"type": "npc"}, "move": {"type": "enum", "values": GameNpcs.MOVES.keys()}})
+	lib.add_action("heal_npc", "Heal NPC", {"npc": {"type": "npc"}, "amount": {"type": "int", "min": 1, "max": GameNpcs.MAX_HEALTH, "default": 1}})
 	lib.add_action("win_game", "Win the game")
 	lib.add_action("lose_game", "Lose the game")
 	# Music triggers. "section" params name a section of the game's song; ArcadeFormat checks it.

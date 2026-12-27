@@ -6,7 +6,7 @@ extends RefCounted
 ## Pose -> the sprite states that fit, best first. A sprite without any of them
 ## shows its idle frames and leans instead.
 const FOR_POSE := {
-	"walk": ["walk"],
+	"walk": ["walk"], "stand": [], "stroll": ["walk"],
 	"jab": ["punch"], "hook": ["punch"], "uppercut": ["punch"], "pipe": ["punch"], "wind": ["punch"], "lunge_wind": ["punch"], "lunge": ["punch"],
 	"kick": ["kick", "punch"], "knee": ["kick", "punch"], "sweep": ["kick", "punch"], "spin_kick": ["kick", "punch"],
 	"spin": ["special", "kick", "punch"], "shockwave": ["special", "punch"], "slam_wind": ["special", "punch"], "slam": ["special", "punch"],

@@ -43,7 +43,9 @@ var start_level := ""
 ## begins instead, or {} for the start of the game.
 ##   level: the id of a level
 ##   carried: what the player brings (ShooterSim.carried)
-##   unlocked: level id -> ids of exits that items opened there
+##   unlocked: level id -> ids of exits that were opened there
+##   npcs: level id -> what its NPCs remember (SimNpcs.memory)
+##   helped: ids of the NPCs that got what they wanted
 ##   done: ids of the levels the map shows as finished
 var start_with := {}
 ## The map between two levels while it shows, or null.
@@ -76,6 +78,10 @@ var _walked := []
 ## placed items that were taken, and of exits that were opened.
 var _taken := {}
 var _unlocked := {}
+## The same for NPCs (see SimNpcs.memory), and the ids of those who got what they
+## wanted in any level.
+var _npcs := {}
+var _helped := []
 ## Ticks played in the levels before.
 var _ticks_before := 0
 
@@ -190,6 +196,8 @@ func _on_initialize() -> PackedStringArray:
 	var first: String = start_with.get("level", start_level)
 	var carried: Dictionary = start_with.get("carried", {})
 	_unlocked = start_with.get("unlocked", {}).duplicate(true)
+	_npcs = start_with.get("npcs", {}).duplicate(true)
+	_helped = start_with.get("helped", []).duplicate()
 	_done = start_with.get("done", []).duplicate()
 	for i in range(1, _done.size()):
 		_walked.append([_done[i - 1], _done[i]])
@@ -220,6 +228,8 @@ func _begin_level(carried: Dictionary) -> void:
 	sim.taken = _taken.get_or_add(level_id, [])
 	sim.unlocked = _unlocked.get_or_add(level_id, [])
 	sim.heard = _heard.get_or_add(level_id, [])
+	sim.npcs.memory = _npcs.get_or_add(level_id, {})
+	sim.npcs.helped = _helped
 	sim.last_level = GameLevels.next_of(definition, level_id) == ""
 	sim.setup(level, program)
 	sim.interpreter.rule_fired.connect(func(e, i): rule_fired.emit(e, i))

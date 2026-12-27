@@ -137,7 +137,7 @@ func add_role(sprite: Dictionary, role: String, base: String) -> String:
 		id = _free("my-%s-%%d" % role, types, "id", 1)
 		var type := {"id": id, "name": _free_name(sprite["title"], types), "sprite": sprite["sprite_id"], "base": base}
 		if role == "enemy":
-			type.merge(_body(sprite, ScrollFrame.is_walking(def)))
+			type.merge(body_of(sprite, ScrollFrame.is_walking(def)))
 			# Like the built-in enemies, it scores right away. The rule can be changed.
 			def["rules"].append(ArcadeFormat.points_rule(id, ShooterBlocks.default_points(def)[base]))
 		types.append(type)
@@ -272,7 +272,7 @@ func update_from_library() -> PackedStringArray:
 			continue
 		var def: Dictionary = document["definition"]
 		var walks := ScrollFrame.is_walking(def)
-		var old_body := _body(old, walks)
+		var old_body := body_of(old, walks)
 		for types: Array in [def["enemy_types"], def["block_types"]]:
 			for t in types:
 				if t["sprite"] != id:
@@ -280,10 +280,13 @@ func update_from_library() -> PackedStringArray:
 				if t["name"] == old["title"] and latest["title"] != old["title"]:
 					t["name"] = _free_name(latest["title"], types)
 				if t.has("radius"):
-					var body := _body(latest, walks)
+					var body := body_of(latest, walks)
 					if int(t["radius"]) != old_body["radius"]:
 						body["radius"] = t["radius"]  # set by hand: keep it
 					t.merge(body, true)
+		for n in GameNpcs.of(def):
+			if n["sprite"] == id:
+				n["radius"] = body_of(latest, walks)["radius"]
 		sprites[id] = latest
 		updated.append(latest["title"])
 	if not updated.is_empty():
@@ -299,7 +302,7 @@ func clear_tool() -> void:
 
 ## Hit size and height of an enemy, taken from what is drawn. A fighter that
 ## [param stands] is as wide as its body, however tall it is.
-static func _body(sprite: Dictionary, stands := false) -> Dictionary:
+static func body_of(sprite: Dictionary, stands := false) -> Dictionary:
 	var art := SpriteFormat.art_rect(SpriteFormat.images(sprite)).size
 	return {"radius": clampi(roundi(art.x / 3.0 if stands else (art.x + art.y) / 4.0), 3, ArcadeFormat.MAX_HIT_RADIUS), "width": art.x, "height": art.y}
 

@@ -57,8 +57,9 @@ extends RefCounted
 ##      "level_only". Levels can have "exits" to other levels (see
 ##      [LevelExits]) with "Exit taken", "Exit is" and "Open exit", and the map
 ##      can be a grid with branches. Games can have own items and an
-##      inventory (see [GameItems]), and story texts (see [GameStory]). All of that is optional, so games with one
-##      level are unchanged.
+##      inventory (see [GameItems]), story texts (see [GameStory]), and NPCs with
+##      "Set friendly fire" and "Set shots at friends" (see [GameNpcs]). All of
+##      that is optional, so games with one level are unchanged.
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
@@ -263,6 +264,7 @@ static func sprite_uses(definition: Dictionary) -> Array:
 	for t in definition["enemy_types"] + definition["block_types"]:
 		uses.append({"name": "\"%s\"" % t["name"], "sprite": t["sprite"]})
 	uses.append_array(GameStory.sprite_uses(definition))
+	uses.append_array(GameNpcs.sprite_uses(definition))
 	for i in GameItems.of(definition):
 		if i["sprite"] != "":
 			uses.append({"name": "\"%s\"" % i["name"], "sprite": i["sprite"]})
@@ -391,6 +393,9 @@ static func validate_definition(definition) -> PackedStringArray:
 	errors.append_array(GameStory.check(definition))
 	if not errors.is_empty():
 		return errors
+	errors.append_array(GameNpcs.check(definition))
+	if not errors.is_empty():
+		return errors
 	var enemy_types := ShooterBlocks.enemy_catalog(definition)
 	var music = definition.get("music", no_music())
 	if typeof(music) != TYPE_DICTIONARY or typeof(music.get("song")) != TYPE_STRING or typeof(music.get("start_section")) != TYPE_STRING:
@@ -459,6 +464,7 @@ static func validate_definition(definition) -> PackedStringArray:
 	errors.append_array(_check_blocks(definition, section_names))
 	errors.append_array(GameItems.check_placed(definition))
 	errors.append_array(GameStory.check_spots(definition))
+	errors.append_array(GameNpcs.check_placed(definition))
 	var broken_exits := LevelExits.check(definition)
 	errors.append_array(broken_exits)
 	if not broken_exits.is_empty():
@@ -467,8 +473,8 @@ static func validate_definition(definition) -> PackedStringArray:
 	errors.append_array(compiled.errors)
 	if compiled.ok():
 		errors.append_array(AssetChecks.check_names(definition["rules"], ShooterBlocks.library_for(definition),
-			{"wave": wave_names, "block_section": section_names, "enemy_type": enemy_types, "exit": LevelExits.names(definition), "item": GameItems.names(definition), "story": GameStory.names(definition)},
-			{"wave": "a wave", "block_section": "a section", "enemy_type": "an enemy", "exit": "an exit", "item": "an item", "story": "a story text"}))
+			{"wave": wave_names, "block_section": section_names, "enemy_type": enemy_types, "exit": LevelExits.names(definition), "item": GameItems.names(definition), "story": GameStory.names(definition), "npc": GameNpcs.names(definition)},
+			{"wave": "a wave", "block_section": "a section", "enemy_type": "an enemy", "exit": "an exit", "item": "an item", "story": "a story text", "npc": "an NPC"}))
 	return errors
 
 
@@ -652,6 +658,7 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 	else:
 		out = _level_hints(definition)
 	out.append_array(GameStory.hints(GameLevels.all(definition)))
+	out.append_array(GameNpcs.hints(GameLevels.all(definition)))
 	return out
 
 

@@ -23,6 +23,8 @@ var walks := false
 
 ## The game's own items (GameItems.catalog).
 var item_types: Dictionary
+## Its NPCs (GameNpcs.catalog).
+var npc_types: Dictionary
 
 var _player_sprite: String
 ## In Wave Survival the ship's own sprite can turn as well.
@@ -36,6 +38,7 @@ func _init(definition: Dictionary = {}, assets: Dictionary = {}) -> void:
 	enemy_types = ShooterBlocks.enemy_catalog(definition)
 	block_types = ShooterBlocks.block_catalog(definition)
 	item_types = GameItems.catalog(definition)
+	npc_types = GameNpcs.catalog(definition)
 	sprites = SpriteSet.new(assets)
 	_assets = assets
 	background = GameBackground.new(definition, sprites)
@@ -58,14 +61,15 @@ func draw_enemy(canvas: CanvasItem, type: String, center: Vector2, scale: float 
 
 
 ## A fighter of a beat 'em up in a pose of [FighterArt], with its feet on
-## [param feet]. [param type] "" is the player. [param facing]: 1.0 or -1.0.
+## [param feet]. [param type] "" is the player, and an NPC goes by its id.
+## [param facing]: 1.0 or -1.0.
 ## Own sprites are drawn facing right. They show the frames that fit the pose
 ## (FighterStates), and lean if they have none. [param part]: how much of the
 ## pose is over, from 0 to 1, or -1 if it repeats.
 func draw_fighter(canvas: CanvasItem, type: String, pose: String, frame: int, feet: Vector2, facing := 1.0, tint := Color.WHITE, scale := 1.0, hands := "", tick := 0, state := SpriteFormat.IDLE, part := -1.0) -> void:
 	var sprite := _fighter_sprite(type)
 	if sprite == "":
-		FighterArt.draw(canvas, "player" if type == "" else _base(enemy_types, type), pose, frame, feet, facing, scale, tint, hands)
+		FighterArt.draw(canvas, _look_of(type), pose, frame, feet, facing, scale, tint, hands)
 		return
 	var own := FighterStates.pick(pose, sprites.states(sprite))
 	var lean: float = SPRITE_LEAN.get(pose, 0.0) if own == "" else 0.0
@@ -112,15 +116,58 @@ func draw_portrait(canvas: CanvasItem, who: String, area: Rect2) -> void:
 		sprite = _player_sprite
 	elif enemy_types.has(who):
 		sprite = _sprite_of(enemy_types, who)
+	elif npc_types.has(who):
+		sprite = _sprite_of(npc_types, who)
 	if sprites.has(sprite):
 		var size := sprites.art_size(sprite)
 		sprites.draw(canvas, sprite, area.get_center(), area.size.x / maxf(size.x, size.y) * 0.9, Color.WHITE, 0)
-	elif walks and (who == "player" or enemy_types.has(who)):
+	elif walks and (who == "player" or enemy_types.has(who) or npc_types.has(who)):
 		draw_face(canvas, "" if who == "player" else who, area)
 	elif who == "player":
 		draw_player(canvas, area.get_center(), 2.0)
 	elif enemy_types.has(who):
 		draw_enemy(canvas, who, area.get_center(), minf(2.0, area.size.x / (float(enemy_types[who].get("radius", 8)) * 2.4)))
+	elif npc_types.has(who):
+		draw_npc(canvas, who, area.get_center(), minf(2.0, area.size.x / (float(npc_types[who]["radius"]) * 2.4)))
+
+
+## An NPC with its middle on [param center]. In a beat 'em up it stands still
+## there; the running game uses [method draw_fighter].
+func draw_npc(canvas: CanvasItem, id: String, center: Vector2, scale := 1.0, tint := Color.WHITE, tick := 0, state := SpriteFormat.IDLE) -> void:
+	var sprite := _sprite_of(npc_types, id)
+	if sprite != "":
+		sprites.draw(canvas, sprite, center, scale, tint, tick, state)
+	elif walks:
+		draw_fighter(canvas, id, "stand", 0, center + Vector2(0, npc_size(id).y / 2.0 * scale), -1.0, tint, scale)
+	else:
+		PixelSprites.draw(canvas, npc_types[id]["look"], center, scale, tint, sideways)
+
+
+func npc_size(id: String) -> Vector2:
+	var sprite := _sprite_of(npc_types, id)
+	if sprite != "":
+		return sprites.art_size(sprite)
+	if walks:
+		return FighterArt.size_of(npc_types[id]["look"])
+	var size := PixelSprites.size_of(npc_types[id]["look"])
+	return Vector2(size.y, size.x) if sideways else size
+
+
+## The optional states of an NPC's sprite. Built-in art has none.
+func npc_states(id: String) -> Array:
+	var sprite := _sprite_of(npc_types, id)
+	return sprites.states(sprite) if sprite != "" else []
+
+
+## A square picture of an NPC, for lists.
+func npc_icon(id: String) -> Texture2D:
+	var sprite := _sprite_of(npc_types, id)
+	return SpriteSet.icon(sprites.image(sprite)) if sprite != "" else npc_look_icon(npc_types[id]["look"])
+
+
+## The same for a built-in look.
+func npc_look_icon(look: String) -> Texture2D:
+	return FighterArt.icon(look) if walks else SpriteSet.icon(PixelSprites.make_image(look, 1, sideways))
 
 
 ## A decoration of a beat 'em up, with the middle of its lower edge on [param foot].
@@ -162,14 +209,21 @@ func fighter_icon(type: String) -> Texture2D:
 	var key := "icon:%s" % type
 	if not _tiles.has(key):
 		var sprite := _fighter_sprite(type)
-		_tiles[key] = SpriteSet.icon(sprites.image(sprite)) if sprite != "" else FighterArt.icon("player" if type == "" else _base(enemy_types, type))
+		_tiles[key] = SpriteSet.icon(sprites.image(sprite)) if sprite != "" else FighterArt.icon(_look_of(type))
 	return _tiles[key]
 
 
 func _fighter_sprite(type: String) -> String:
 	if type == "":
 		return _player_sprite if sprites.has(_player_sprite) else ""
-	return _sprite_of(enemy_types, type)
+	return _sprite_of(npc_types if npc_types.has(type) else enemy_types, type)
+
+
+## The FighterArt look of someone without an own sprite.
+func _look_of(type: String) -> String:
+	if npc_types.has(type):
+		return npc_types[type]["look"]
+	return "player" if type == "" else _base(enemy_types, type)
 
 
 ## [param heading]: where the ship aims, as an angle. Only used if [member turns].

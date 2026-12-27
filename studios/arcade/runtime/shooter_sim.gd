@@ -33,6 +33,8 @@ const PICKUP_RADIUS := 9.0
 const SHIELD_GRACE_TICKS := 60
 ## How far up a column must be free for the ship to restart there after a crush.
 const RESTART_CLEAR_ROWS := 4
+## How close the ship comes to an NPC to meet it, measured from its hull.
+const MEET_REACH := 22.0
 ## Enemy paths that may leave the screen sideways (others stay inside).
 const FREE_PATHS := ["swoop_left", "swoop_right", "loop"]
 
@@ -86,7 +88,7 @@ var items := {}
 var inventory := false
 ## Own items lying around in the level: {id, item, x, at or y}
 var placed: Array[Dictionary] = []
-## Ids of placed items that were taken and exits an item opened, in any earlier
+## Ids of placed items that were taken and exits that were opened, in any earlier
 ## visit to this level. The runtime keeps both lists for the whole game.
 var taken := []
 var unlocked := []
@@ -95,6 +97,8 @@ var unlocked := []
 var spots: Array[Dictionary] = []
 var heard := []
 var _refused_tick := -REFUSE_TICKS
+## The level's NPCs, and those who follow the player.
+var npcs := SimNpcs.new()
 ## The ways to other levels: {id, name, x, at, look, top, to, open, needs, keeps}
 var exits: Array[Dictionary] = []
 ## The level that the exit the player took leads to, or "".
@@ -211,6 +215,7 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 	for id in item_types:
 		if item_types[id]["start"] > 0:
 			items[id] = mini(int(item_types[id]["start"]), int(item_types[id]["max"]))
+	npcs.setup(self, carried.get("friends", []))
 	if carried.is_empty():
 		_dispatch(ShooterBlocks.EVENT_GAME_START, {})
 	else:
@@ -221,13 +226,16 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 		shield = carried.get("shield", shield)
 		interpreter.variables = carried.get("variables", {}).duplicate()
 		items = carried.get("items", {}).duplicate()
+		npcs.friendly_fire = carried.get("friendly_fire", false)
+		npcs.stops_shots = carried.get("stops_shots", false)
 	_dispatch(ShooterBlocks.EVENT_LEVEL_START, {})
 
 
 ## What goes along into the next level. Health is full again there.
 func carry_over() -> Dictionary:
 	return {"score": score, "multiplier": multiplier, "lives": maxi(1, player_lives), "weapon": weapon, "shield": shield,
-		"variables": interpreter.variables, "items": items}
+		"variables": interpreter.variables, "items": items, "friends": npcs.leave(),
+		"friendly_fire": npcs.friendly_fire, "stops_shots": npcs.stops_shots}
 
 
 func is_over() -> bool:
@@ -252,6 +260,7 @@ func step(controls: Dictionary) -> void:
 	_move_pickups()
 	_look_for_items()
 	_look_for_spots()
+	npcs.step(self)
 	_report_broken_blocks()
 	_collide()
 	_look_for_exits(controls)
@@ -287,11 +296,11 @@ func _on_field(thing: Dictionary) -> Vector2:
 ## sight, the player first gets some time to take it instead of the way on.
 func _finish() -> void:
 	if finish_ticks < 0:
-		finish_ticks = FINISH_TICKS if sees_open_exit() or _sees_items() else 0
+		finish_ticks = FINISH_TICKS if sees_open_exit() or _sees_items() or npcs.is_anyone_waiting(self) else 0
 		if finish_ticks > 0:
 			_event(&"way_choice", {})
 	else:
-		finish_ticks = finish_ticks - 1 if sees_open_exit() or _sees_items() else 0
+		finish_ticks = finish_ticks - 1 if sees_open_exit() or _sees_items() or npcs.is_anyone_waiting(self) else 0
 	if finish_ticks == 0:
 		_end("win")
 
@@ -299,7 +308,7 @@ func _finish() -> void:
 ## The rule "Level complete: Win the game" is in every new game. It leaves the
 ## end to [method _finish], so that an exit or an item can still be taken.
 func _win_by_rule() -> void:
-	if exits.is_empty() and not _sees_items() or not level_complete_sent:
+	if exits.is_empty() and not _sees_items() and not npcs.is_anyone_waiting(self) or not level_complete_sent:
 		_end("win")
 
 
@@ -356,14 +365,16 @@ func _touches(exit: Dictionary, controls: Dictionary) -> bool:
 func _unlock(exit: Dictionary) -> void:
 	if not exit.get("keeps", false):
 		_lose_item(exit["needs"], 1)
-	unlocked.append(exit["id"])
 	_open_exit(exit["id"])
 
 
+## Opens an exit for the whole game. It stays open when the player comes back,
+## because what opened it (an item, a quest) may not happen a second time.
 func _open_exit(id: String) -> void:
 	for exit in exits:
 		if exit["id"] == id and not exit["open"]:
 			exit["open"] = true
+			unlocked.append(id)
 			_event(&"exit_opened", {"exit": id, "pos": exit_pos(exit)})
 
 
@@ -440,6 +451,87 @@ func _give_item(id: String, count: int) -> void:
 		return
 	for i in count:
 		_have_effect(id)
+
+
+## Something an NPC gives: an own item, or one of the genre that works at once.
+func _collect_reward(kind: String) -> void:
+	if item_types.has(kind):
+		_give_item(kind, 1)
+	else:
+		_apply_powerup(kind)
+
+
+# --- NPCs ---------------------------------------------------------------------
+# What SimNpcs asks: how NPCs move and how close the player has to come.
+
+func sees_npc(n: Dictionary) -> bool:
+	return _in_sight(n["pos"])
+
+
+## True while the player is next to an NPC.
+func is_beside(n: Dictionary) -> bool:
+	return player_lives > 0 and player_pos.distance_to(n["pos"]) <= n["radius"] + MEET_REACH
+
+
+func can_talk() -> bool:
+	return true
+
+
+## Where the first, second, ... of those who follow flies: beside the ship.
+func npc_place(index: int) -> Vector2:
+	var row := index / 2
+	return (player_pos + Vector2((18 + row * 14) * (-1 if index % 2 == 0 else 1), 10 + row * 12)).clamp(Vector2(8, 8), field - Vector2(8, 8))
+
+
+func npc_follows(n: Dictionary, index: int) -> void:
+	n["pos"] = n["pos"].move_toward(npc_place(index), player_speed * 1.15 * DT)
+
+
+## [param by]: how far from its place it is now.
+func npc_paces(n: Dictionary, by: float) -> Vector2:
+	var at := item_pos(n["piece"])
+	return Vector2(clampf(at.x + by, 8, field.x - 8), at.y)
+
+
+## A place on the map that is at this point of the field now.
+func npc_piece(pos: Vector2) -> Dictionary:
+	return {"x": pos.x, "at": minf(distance, maxf(0.0, level_length - field.y)) + field.y - pos.y}
+
+
+## Where the one is that an enemy goes after: the player, or a hunted NPC.
+func _goal(e: Dictionary) -> Vector2:
+	var npc := npcs.target_of(e)
+	return player_pos if npc.is_empty() else npc["pos"]
+
+
+## Shots and enemies against NPCs.
+func _collide_npcs() -> void:
+	for n in npcs.list.duplicate():
+		if is_over() or not sees_npc(n):
+			continue
+		if npcs.friendly_fire and n["max_health"] > 0 or npcs.stops_shots:
+			for i in range(player_bullets.size() - 1, -1, -1):
+				var at: Vector2 = player_bullets[i]["pos"]
+				if at.distance_to(n["pos"]) <= n["radius"] + 1.0:
+					player_bullets.remove_at(i)
+					if not npcs.friendly_fire or not npcs.hurt(self, n, 1, "player"):
+						_event(&"block_hit", {"pos": at})
+		if n["max_health"] == 0:
+			continue
+		for i in range(enemy_bullets.size() - 1, -1, -1):
+			if npcs.can_be_hurt(n) and enemy_bullets[i]["pos"].distance_to(n["pos"]) <= n["radius"]:
+				enemy_bullets.remove_at(i)
+				npcs.hurt(self, n, 1, "enemies")
+		for e in enemies.duplicate():
+			if not npcs.can_be_hurt(n):
+				break
+			if e["hp"] <= 0 or e["pos"].distance_to(n["pos"]) > e["radius"] + n["radius"] * 0.7 or not enemies.has(e):
+				continue
+			if not e["boss"]:  # rammed, like with the ship
+				enemies.erase(e)
+				_event(&"explosion", {"pos": e["pos"], "size": e["radius"], "enemy_type": e["type"], "boss": false})
+				_resolve_wave(e, false)
+			npcs.hurt(self, n, 1, "enemies")
 
 
 # --- Story --------------------------------------------------------------------
@@ -735,7 +827,7 @@ func _enemy_shoots(e: Dictionary) -> void:
 		e["spin"] += 0.45
 		_fire_pattern("spiral", e["pos"], e["shot_speed"], e["spin"])
 	else:
-		_fire_pattern(e["fire"], e["pos"], e["shot_speed"])
+		_fire_pattern(e["fire"], e["pos"], e["shot_speed"], 0.0, _goal(e))
 
 
 ## Moves one enemy for one tick. Blocks stop it unless its wave flies through
@@ -767,7 +859,7 @@ func _move_on_path(e: Dictionary) -> void:
 			e["pos"].x = e["base_x"] + sin(e["age"] * 0.05) * 40.0
 		"dive":
 			e["pos"].y += speed * DT
-			e["pos"].x = move_toward(e["pos"].x, player_pos.x, 30.0 * speed / 70.0 * DT)
+			e["pos"].x = move_toward(e["pos"].x, _goal(e).x, 30.0 * speed / 70.0 * DT)
 		"swoop_left", "swoop_right":
 			# Come down to the upper third, then curve off to one side.
 			if e["pos"].y > field.y * 0.3:
@@ -809,9 +901,10 @@ func _move_on_path(e: Dictionary) -> void:
 			e["pos"].y += speed * DT
 
 
-## Fires an enemy shot pattern from [param origin].
-func _fire_pattern(pattern: String, origin: Vector2, speed: float, spin: float = 0.0) -> void:
-	var aim := (player_pos - origin).angle()
+## Fires an enemy shot pattern from [param origin], at the player if there is no
+## other [param goal].
+func _fire_pattern(pattern: String, origin: Vector2, speed: float, spin: float = 0.0, goal := Vector2.INF) -> void:
+	var aim := ((goal if goal.is_finite() else player_pos) - origin).angle()
 	var angles: Array = []
 	match pattern:
 		"down": angles = [PI / 2]
@@ -979,6 +1072,8 @@ func _apply_powerup(kind: String) -> void:
 
 
 func _collide() -> void:
+	if not npcs.list.is_empty():
+		_collide_npcs()
 	# Player bullets vs enemies.
 	var bi := player_bullets.size() - 1
 	while bi >= 0:
@@ -1149,6 +1244,10 @@ func _queries() -> Dictionary:
 		"own_item_is": func(p, ctx): return ctx.get("item", "") == p["item"],
 		"has_own_item": func(p, _ctx): return items.get(p["item"], 0) >= int(p["count"]),
 		"story_is": func(p, ctx): return ctx.get("story", "") == p["story"],
+		"npc_is": func(p, ctx): return ctx.get("npc", "") == p["npc"],
+		"hit_by_is": func(p, ctx): return ctx.get("hit_by", "") == p["by"],
+		"npc_is_there": func(p, _ctx): return npcs.is_there(p["npc"]),
+		"npc_was_helped": func(p, _ctx): return p["npc"] in npcs.helped,
 		"exit_is": func(p, ctx): return ctx.get("exit", "") == p["exit"],
 		"ship_passed": func(p, _ctx): return ship_reach >= float(p["distance"]),
 		"weapon_is": func(p, _ctx): return weapon == p["weapon"],
@@ -1196,6 +1295,10 @@ func _actions() -> Dictionary:
 		"send_wave": func(p, _ctx): _send_wave(String(p["wave"])),
 		"open_exit": func(p, _ctx): _open_exit(String(p["exit"])),
 		"show_story": func(p, _ctx): _event(&"story", {"story": String(p["story"])}),
+		"set_friendly_fire": func(p, _ctx): npcs.friendly_fire = p["fire"] == "on",
+		"set_friend_shots": func(p, _ctx): npcs.stops_shots = p["shots"] == "stop",
+		"set_npc_move": func(p, _ctx): npcs.set_move(self, String(p["npc"]), String(p["move"])),
+		"heal_npc": func(p, _ctx): npcs.heal(self, String(p["npc"]), int(p["amount"])),
 		"drop_own_item": func(p, ctx): _drop_powerup(String(p["item"]), ctx["pos"] if ctx.has("pos") else _default_spot()),
 		"give_own_item": func(p, _ctx): _give_item(String(p["item"]), int(p["count"])),
 		"take_own_item": func(p, _ctx): _lose_item(String(p["item"]), int(p["count"])),

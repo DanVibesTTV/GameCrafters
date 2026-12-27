@@ -55,6 +55,8 @@ var _steps := PackedInt32Array()
 var _cols := 0
 var _rows := 0
 var _map_ship := Vector2i(-1, -1)
+## The same to each NPC that enemies go after: its id -> {cell, blocks, steps}
+var _npc_maps := {}
 var _map_blocks := -1
 
 
@@ -86,6 +88,7 @@ func step(controls: Dictionary) -> void:
 	_move_pickups()
 	_look_for_items()
 	_look_for_spots()
+	npcs.step(self)
 	_report_broken_blocks()
 	_collide()
 	_look_for_exits(controls)
@@ -187,8 +190,8 @@ func _bring_in_enemies() -> void:
 		var e: Dictionary = enemies.back()
 		e["path"] = ShooterBlocks.ARENA_MOVES.get(e["path"], e["path"])
 		e["arrived"] = true
-		e["sees"] = _sees(e)
-		e["heading"] = (player_pos - e["pos"]).angle()
+		e["sees"] = _sees(e, _goal(e))
+		e["heading"] = (_goal(e) - e["pos"]).angle()
 		if e["boss"]:
 			_dispatch(ShooterBlocks.EVENT_BOSS_ARRIVES, {"wave": e["wave"], "pos": e["pos"], "enemy_id": e["id"]})
 
@@ -231,9 +234,13 @@ func _middle(cell: Vector2i) -> Vector2:
 
 
 func _steps_at(cell: Vector2i) -> int:
+	return _steps_on(_steps, cell)
+
+
+func _steps_on(map: PackedInt32Array, cell: Vector2i) -> int:
 	if cell.x < 0 or cell.y < 0 or cell.x >= _cols or cell.y >= _rows:
 		return -1
-	return _steps[cell.y * _cols + cell.x]
+	return map[cell.y * _cols + cell.x]
 
 
 ## Counts the squares from everywhere to the ship. Only needed again when the
@@ -244,10 +251,15 @@ func _update_map() -> void:
 		return
 	_map_ship = ship
 	_map_blocks = blocks.size()
-	_steps.resize(_cols * _rows)
-	_steps.fill(-1)
-	_steps[ship.y * _cols + ship.x] = 0
-	var queue: Array[Vector2i] = [ship]
+	_steps = _count_steps(ship)
+
+
+func _count_steps(to: Vector2i) -> PackedInt32Array:
+	var steps := PackedInt32Array()
+	steps.resize(_cols * _rows)
+	steps.fill(-1)
+	steps[to.y * _cols + to.x] = 0
+	var queue: Array[Vector2i] = [to]
 	var i := 0
 	while i < queue.size():
 		var cell := queue[i]
@@ -255,20 +267,34 @@ func _update_map() -> void:
 		for k in 4:
 			var next: Vector2i = cell + NEIGHBOURS[k]
 			if next.x >= 0 and next.y >= 0 and next.x < _cols and next.y < _rows \
-					and _steps[next.y * _cols + next.x] < 0 and not blocks.has(next):
-				_steps[next.y * _cols + next.x] = _steps[cell.y * _cols + cell.x] + 1
+					and steps[next.y * _cols + next.x] < 0 and not blocks.has(next):
+				steps[next.y * _cols + next.x] = steps[cell.y * _cols + cell.x] + 1
 				queue.append(next)
+	return steps
+
+
+## The squares to walk to the one an enemy goes after.
+func _map_for(e: Dictionary) -> PackedInt32Array:
+	var npc := npcs.target_of(e)
+	if npc.is_empty():
+		return _steps
+	var cell := _cell_at(npc["pos"])
+	var map: Dictionary = _npc_maps.get(npc["id"], {})
+	if map.is_empty() or map["cell"] != cell or map["blocks"] != blocks.size():
+		map = {"cell": cell, "blocks": blocks.size(), "steps": _count_steps(cell)}
+		_npc_maps[npc["id"]] = map
+	return map["steps"]
 
 
 static func _body(e: Dictionary) -> float:
 	return minf(e["radius"] * 0.6, MAX_BODY)
 
 
-## True if an enemy can go straight to the ship.
-func _sees(e: Dictionary) -> bool:
+## True if an enemy can go straight to [param goal].
+func _sees(e: Dictionary, goal: Vector2) -> bool:
 	if blocks.is_empty():
 		return true
-	var way: Vector2 = player_pos - e["pos"]
+	var way: Vector2 = goal - e["pos"]
 	var side := way.normalized().orthogonal() * _body(e)
 	var parts := ceili(way.length() / 6.0)
 	for i in range(1, parts):
@@ -278,18 +304,20 @@ func _sees(e: Dictionary) -> bool:
 	return true
 
 
-## Direction to the ship: straight, or square by square around the blocks.
-func _way_to_ship(e: Dictionary) -> Vector2:
-	var straight: Vector2 = (player_pos - e["pos"]).normalized()
+## Direction to the ship, or to the NPC it goes after: straight, or square by
+## square around the blocks.
+func _way_to_goal(e: Dictionary) -> Vector2:
+	var straight: Vector2 = (_goal(e) - e["pos"]).normalized()
 	if e["terrain"] == "pass" or e["sees"]:
 		return straight
 	var cell := _cell_at(e["pos"])
-	var best := _steps_at(cell)
+	var map := _map_for(e)
+	var best := _steps_on(map, cell)
 	if best <= 0:
 		return straight
 	var target := cell
 	for n: Vector2i in NEIGHBOURS:
-		var steps := _steps_at(cell + n)
+		var steps := _steps_on(map, cell + n)
 		if steps < 0 or steps >= best:
 			continue
 		# No cutting corners.
@@ -311,7 +339,7 @@ func _move_enemies() -> void:
 			e["hit"] -= 1
 		e["age"] += 1
 		if (e["age"] + e["id"]) % LOOK_EVERY == 0:
-			e["sees"] = _sees(e)
+			e["sees"] = _sees(e, _goal(e))
 		var motion := _steer(e) * DT
 		if (e["age"] + e["id"]) % 3 == 0:
 			motion += _make_room(e, crowd)
@@ -330,8 +358,8 @@ func _move_enemies() -> void:
 ## Speed and direction of an enemy in this tick. Its "heading" is where it faces.
 func _steer(e: Dictionary) -> Vector2:
 	var speed: float = e["speed"]
-	var way := _way_to_ship(e)
-	var far: float = e["pos"].distance_to(player_pos)
+	var way := _way_to_goal(e)
+	var far: float = e["pos"].distance_to(_goal(e))
 	match e["path"]:
 		"weave":
 			way = way.rotated(sin(e["age"] * 0.08) * 0.9)
@@ -354,7 +382,7 @@ func _steer(e: Dictionary) -> Vector2:
 				way = -way
 			elif e["sees"] and far < 120.0:
 				way = way.orthogonal() * (1.0 if e["id"] % 2 == 0 else -1.0)
-				e["heading"] = (player_pos - e["pos"]).angle()
+				e["heading"] = (_goal(e) - e["pos"]).angle()
 				return way * speed
 		"wander":
 			if e["age"] % 90 == 1:
@@ -422,7 +450,7 @@ func _nearest_enemy() -> Dictionary:
 	var best_far := INF
 	for e in enemies:
 		var far: float = e["pos"].distance_squared_to(player_pos)
-		if e["sees"] and far < best_far:
+		if far < best_far and (e["sees"] if npcs.target_of(e).is_empty() else _sees(e, player_pos)):
 			best_far = far
 			best = e
 	return best
@@ -480,3 +508,32 @@ func _actions() -> Dictionary:
 
 func _has_reached(spot: Dictionary) -> bool:
 	return player_pos.distance_to(item_pos(spot)) <= GameStory.REACH
+
+
+# --- NPCs -----------------------------------------------------------------------------
+
+func npc_place(_index: int) -> Vector2:
+	return player_pos
+
+
+## Goes where the ship went, so it never gets stuck behind a block.
+func npc_follows(n: Dictionary, index: int) -> void:
+	var way: Array = n["way"]
+	var gap := 20.0 + index * 14.0
+	if way.is_empty() or way[-1].distance_to(player_pos) >= 4.0:
+		way.append(player_pos)
+	if n["pos"].distance_to(player_pos) <= gap:
+		if _sees({"pos": n["pos"], "radius": PLAYER_HALF}, player_pos):
+			way.clear()  # no need to walk every loop of the ship
+		return
+	var left := player_speed * 1.2 * DT
+	while left > 0.001 and not way.is_empty():
+		var step := minf(left, n["pos"].distance_to(way[0]))
+		n["pos"] = n["pos"].move_toward(way[0], step)
+		left -= step
+		if n["pos"].is_equal_approx(way[0]):
+			way.pop_front()
+
+
+func npc_paces(n: Dictionary, by: float) -> Vector2:
+	return _slide(n["pos"], PLAYER_HALF, item_pos(n["piece"]) + Vector2(by, 0) - n["pos"])["pos"].clamp(Vector2(8, 8), field - Vector2(8, 8))

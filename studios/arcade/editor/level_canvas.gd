@@ -26,7 +26,7 @@ const PICK_RADIUS := 10.0
 ## Outline colours for waves on the map, by wave order.
 const WAVE_COLORS := [Color("ffd166"), Color("06d6a0"), Color("ef476f"), Color("118ab2"), Color("c77dff"), Color("f78c6b")]
 
-## "select", "player", "erase", "exit", "item" ([member item]), "story" ([member story]), an enemy type id or a terrain block id
+## "select", "player", "erase", "exit", "item" ([member item]), "story" ([member story]), "npc" ([member npc]), an enemy type id or a terrain block id
 ## (built-in or one of the game's own).
 var tool := "select"
 var definition: Dictionary
@@ -48,9 +48,13 @@ var placed := -1
 ## The story text the tool "story" places, and the selected spot, or -1.
 var story := ""
 var spot := -1
+## The NPC the tool "npc" places, and the selected placed one, or -1.
+var npc := ""
+var placed_npc := -1
 
 const SPOT := Color("ff9fd0")
-enum Drag { NONE, PLAYER, GROUP, BOX, BLOCKS, EXIT, ITEM, SPOT }
+const NPC := Color("8fe3b0")
+enum Drag { NONE, PLAYER, GROUP, BOX, BLOCKS, EXIT, ITEM, SPOT, NPC }
 var _drag := Drag.NONE
 var _drag_start := Vector2.ZERO          # level coords where a group drag started
 var _drag_origins := {}                  # enemy index -> Vector2(x, at) at drag start
@@ -169,6 +173,7 @@ func _scroll_to(items: Array, indices: Array) -> void:
 func select_exit(index: int, scroll_to := false) -> void:
 	exit = index
 	placed = -1
+	placed_npc = -1
 	if spot >= 0:
 		spot = -1
 		spot_selected.emit(-1)
@@ -247,6 +252,35 @@ func remove_spot(index: int) -> void:
 	changed.emit()
 
 
+## Selects an NPC that stands in the level, or none (-1).
+func select_npc(index: int) -> void:
+	select_exit(-1)
+	placed_npc = index
+
+
+func remove_npc(index: int) -> void:
+	definition["placed_npcs"].remove_at(index)
+	select_npc(-1)
+	changed.emit()
+
+
+## The NPC at a point of the level, or -1.
+func _pick_npc(p: Vector2) -> int:
+	return definition.get("placed_npcs", []).find_custom(func(n): return p.distance_to(Vector2(n["x"], n["at"])) <= maxf(9.0, art.npc_size(n["npc"]).x / 2.0))
+
+
+## Places the picked NPC at a point of the level. False if there are too many.
+func _add_npc(p: Vector2) -> bool:
+	if not art.npc_types.has(npc):
+		return false
+	var index := GameNpcs.place(definition, npc, p)
+	if index < 0:
+		return false
+	select_npc(index)
+	changed.emit()
+	return true
+
+
 func _spot_pos(s: Dictionary) -> Vector2:
 	return Vector2(s["x"], s["at"])
 
@@ -268,6 +302,9 @@ func _add_spot(p: Vector2) -> bool:
 
 
 func delete_selected() -> void:
+	if placed_npc >= 0:
+		remove_npc(placed_npc)
+		return
 	if spot >= 0:
 		remove_spot(spot)
 		return
@@ -348,7 +385,7 @@ func _gui_input(event: InputEvent) -> void:
 		_on_drag(event.position)
 		accept_event()
 	elif event is InputEventKey and event.pressed and (event.keycode == KEY_DELETE or event.keycode == KEY_BACKSPACE):
-		if exit >= 0 or placed >= 0 or spot >= 0 or not selected.is_empty() or not selected_blocks.is_empty():
+		if exit >= 0 or placed >= 0 or spot >= 0 or placed_npc >= 0 or not selected.is_empty() or not selected_blocks.is_empty():
 			delete_selected()
 			accept_event()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_A and event.ctrl_pressed:
@@ -376,6 +413,16 @@ func _on_left_press(screen_pos: Vector2, shift: bool) -> void:
 		_set_selection([])
 		select_spot(_pick_spot(p))
 		_drag = Drag.SPOT
+		return
+	if tool == "npc":
+		_set_selection([])
+		if _add_npc(p):
+			_drag = Drag.NPC
+		return
+	if tool == "select" and _pick(p) == -2 and _pick_npc(p) >= 0:
+		_set_selection([])
+		select_npc(_pick_npc(p))
+		_drag = Drag.NPC
 		return
 	if tool == "select" and _pick(p) == -2 and _pick_placed(p) >= 0:
 		_set_selection([])
@@ -518,6 +565,9 @@ func _on_drag(screen_pos: Vector2) -> void:
 		Drag.SPOT:
 			GameItems.put_piece(definition, definition["story_spots"][spot], p)
 			changed.emit()
+		Drag.NPC:
+			GameItems.put_piece(definition, definition["placed_npcs"][placed_npc], p)
+			changed.emit()
 		Drag.ITEM:
 			GameItems.put(definition, placed, p)
 			changed.emit()
@@ -625,6 +675,8 @@ func _erase_at(p: Vector2) -> bool:
 		return true
 	if _pick_spot(p) >= 0:
 		remove_spot(_pick_spot(p))
+	elif _pick_npc(p) >= 0:
+		remove_npc(_pick_npc(p))
 	elif _pick_placed(p) >= 0:
 		remove_placed(_pick_placed(p))
 	elif _set_block(p, ""):
@@ -682,6 +734,8 @@ func _draw_minimap() -> void:
 		draw_rect(Rect2(_minimap_part(e["x"], e["at"], 0, 0).position - Vector2(1, 1), Vector2(3, 3)), art.enemy_color(e["type"]))
 	for i in definition.get("placed_items", []):
 		draw_rect(Rect2(_minimap_part(i["x"], i["at"], 0, 0).position - Vector2(1, 1), Vector2(3, 3)), Color("ffd166"))
+	for n in definition.get("placed_npcs", []):
+		draw_rect(Rect2(_minimap_part(n["x"], n["at"], 0, 0).position - Vector2(1, 1), Vector2(3, 3)), NPC)
 	for s in definition.get("story_spots", []):
 		draw_rect(_minimap_part(0, s["at"], field_size().x, 0).grow(0.5), Color(SPOT, 0.8))
 	for e in definition.get("exits", []):
@@ -822,6 +876,25 @@ func _draw_placed() -> void:
 			draw_rect(Rect2(at, Vector2.ZERO).grow(10 * pixel_scale()), Color.WHITE, false, 1.0)
 
 
+func _draw_npcs() -> void:
+	var all: Array = definition.get("placed_npcs", [])
+	for i in all.size():
+		if art.npc_types.has(all[i]["npc"]):
+			_draw_npc(i, level_to_screen(all[i]["x"], all[i]["at"]))
+
+
+## One NPC with its middle on [param at], and its name.
+func _draw_npc(i: int, at: Vector2) -> void:
+	var id: String = definition["placed_npcs"][i]["npc"]
+	var half := art.npc_size(id) * pixel_scale() / 2.0
+	art.draw_npc(self, id, at, pixel_scale())
+	var under := at + Vector2(-60, half.y + 12)
+	draw_string_outline(_font, under, art.npc_types[id]["name"], HORIZONTAL_ALIGNMENT_CENTER, 120, 11, 4, Color(0, 0, 0, 0.8))
+	draw_string(_font, under, art.npc_types[id]["name"], HORIZONTAL_ALIGNMENT_CENTER, 120, 11, NPC)
+	if i == placed_npc:
+		draw_rect(Rect2(at - half, half * 2.0).grow(3), Color.WHITE, false, 1.0)
+
+
 ## The name of an exit and where it leads, centered under a point.
 func _label_exit(i: int, at: Vector2) -> void:
 	var to := GameLevels.index_of(definition, definition["exits"][i]["to"])
@@ -885,6 +958,7 @@ func _draw() -> void:
 	_draw_exits()
 	_draw_blocks()
 	_draw_placed()
+	_draw_npcs()
 	_draw_spots()
 	_draw_waves()
 	# Enemies.
@@ -928,6 +1002,7 @@ func _draw_arena() -> void:
 	_draw_exits()
 	_draw_blocks()
 	_draw_placed()
+	_draw_npcs()
 	_draw_spots()
 	_draw_selection_box()
 	var ship := level_to_screen(definition["player"]["x"], _player_at())
