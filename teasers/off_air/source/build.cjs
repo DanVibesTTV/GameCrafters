@@ -14,7 +14,7 @@ const definition={
  seed:2189,player:{x:52,y:189,lives:4,speed:104,health:118,combo:['jab','hook','kick','uppercut'],special:'spin',grab:true,sprite:'oa-kit'},
  enemy_types:types.map(([id,base],i)=>({id,base,name:id==='nell'?'The Auctioneer':cast[id][0],sprite:'oa-'+id,...(id=>big.includes(id)?{radius:10,height:55,width:28}:{radius:7,height:48,width:22})(id)})),
  enemy_hp:Object.fromEntries(types.map(([id,,hp])=>[id,hp])),block_types:[],rules:[],sounds:soundset,
- items:[],inventory:true,decor_sprites:['rain','live','steam','coil','rail','arrow'].map(x=>'oa-'+x),story:[],
+ items:[],inventory:true,decor_sprites:['rain','live','steam','coil','rail','arrow','code-0','code-1','code-2','code-3','code-4','code-5'].map(x=>'oa-'+x),story:[],
  map:{numbering:'worlds',per_world:3,layout:'grid'},levels:[]
 };
 const reels=['Rent tape','Cargo tape','Choir tape','Master tape'];
@@ -199,6 +199,9 @@ for(let i=0;i<12;i++){
  definition.levels.push(level)
 }
 require('./quests.cjs')({definition,plan:{foe,cast,song},make:{rule,block,all,no,section,say,msg,mark,sfx,gift,has,got,iswave,phase,is,speed,variable,story,tick}});
+// The board with the level code hangs where every level starts: x, and its lower edge.
+const boards={oa0:[176,128],oa1:[160,128],oa2:[215,128],oa3:[212,120],oa5:[150,124],oa9:[232,124],oa11:[94,128],u0:[270,122],u1:[284,122],u2:[120,118],h0:[290,124],h1:[186,130],h2:[240,124],r1:[222,124]};
+definition.levels.forEach(l=>{const [x,y]=boards[l.id]||[215,124];(l.data||definition).decor.unshift({sprite:'oa-code-'+Math.floor(l.place/9),x,y,place:'behind',flip:false})});
 const doc={format_version:16,manifest:{format:'gamecrafters.game',game_id:'off-air-vesper-2189',title:'OFF AIR',author:'GameCrafters',genre:'arcade.brawler',min_runtime_version:'0.2.0',game_version:'1.1.0',required_features:[],player_modes:['solo'],guide:'Recover four recordings before dawn. Smash marked containers and hold Up at open doors. A locked door says what it needs: some keys turn up worlds later, and then you go back.\nWASD / arrows move. J hit. K jump. L spin. I bag. P pause.'},definition,assets:{songs:{[song.song_id]:song},sounds,sprites}};
 const out=process.argv[2];
 if(!out)throw 'node build.cjs <design.json>';

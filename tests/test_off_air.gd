@@ -39,6 +39,34 @@ func run(check: Callable, _root: Node, name: Callable) -> void:
 		var again := _sim(def, back[0], {back[1]: 1.0}, {})
 		_check.call(_exit(again, "down-a")["open"], "%s: a way down when coming back" % back[0])
 
+	name.call("off_air_codes")
+	var codes := {}
+	for level in GameLevels.list(def):
+		_check.call(level["id"] in OffAirCode.LEVELS, "%s has codes" % level["id"])
+		for quest in OffAirCode.Quest.size():
+			for tape in OffAirCode.Tape.size():
+				var tapes := (quest * 5 + tape * 3) % 16
+				var from := OffAirCode._start(level["id"], quest, tape, tapes, quest % 5, tape % 2, quest % 5, tape)
+				var code := OffAirCode.encode(level["id"], from["carried"])
+				codes[code] = true
+				if OffAirCode.decode(code) != from:
+					_check.call(false, "%s: the code brings back %s" % [code, from])
+	_check.call(codes.size() == OffAirCode.LEVELS.size() * OffAirCode.Quest.size() * OffAirCode.Tape.size(), "no two codes are the same")
+	_check.call(OffAirCode.decode(codes.keys()[7].to_lower()) == OffAirCode.decode(codes.keys()[7]), "small letters work, too")
+	var wrong := 0
+	for code in codes:
+		for i in OffAirCode.LENGTH:
+			var typo: String = code
+			typo[i] = "C" if code[i] != "C" else "9"
+			wrong += 0 if OffAirCode.decode(typo).is_empty() else 1
+	_check.call(wrong < codes.size() * OffAirCode.LENGTH / 100, "typos are refused: %d got through" % wrong)
+	for bad in ["", "CDF", "AAAAAA", "CDFGHJK"]:
+		_check.call(OffAirCode.decode(bad).is_empty(), "'%s' is no code" % bad)
+	for letter in OffAirCode.LETTERS:
+		_check.call(OffAirBoard.GLYPHS.has(letter), "%s can be written on a wall" % letter)
+	for level in GameLevels.all(def):
+		_check.call(level["decor"].any(func(piece): return piece["sprite"].begins_with("oa-code-") and piece["x"] < 300), "a board hangs where %s starts" % level["segments"][0]["id"])
+
 
 func _sim(def: Dictionary, id: String, variables: Dictionary, items: Dictionary) -> BrawlerSim:
 	var level := GameLevels.level_definition(def, id)

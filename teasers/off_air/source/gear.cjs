@@ -14,7 +14,20 @@ function quests(){
  animate('badge','Choir badge',16,17,2,({box:b,oval:o,ring},f)=>{o(8,8,7,8,ink);o(8,8,6,7,'25a393');ring(8,8,4,f?paper:lime);b(7,5,3,7,ink);b(8,4,1,9,paper);b(5,7,1,3,paper);b(11,7,1,3,paper)});
  animate('lullaby',"Mum's tape",20,16,4,({box:b,oval:o,px:p},f)=>{b(1,2,18,13,ink);b(2,3,16,11,'c77dff');b(3,4,14,7,ink);for(let x of [6,13]){o(x,7,2,2,paper);b(x,7,1,1,ink);p(x+[1,0,-1,0][f],7+[0,1,0,-1][f],pink)}b(5,12,10,2,paper);b(6,12,2,1,pink);b(9,12,2,1,pink)});
 }
+// Empty boards for the level codes, one for each world. The game writes on them
+// (teasers/off_air/code_board.gd): two rows of three characters from 7, 14.
+function boards(){
+ const looks=[['1a2c4c','58fce9','274a70'],['3a2a1c','ffcc6d','6b4a2a'],['0e3440','baff68','1f5a63'],['1d3a36','fff3d3','8f6a3c'],['33242c','ffd24a','8f4326'],['3a1636','ff6f86','7c2f5c']];
+ looks.forEach(([back,light,edge],k)=>animate('code-'+k,'Level code board '+(k+1),50,52,2,({box:b,ln:l,label:t},f)=>{
+  l(12,0,18,4,ink,2);l(37,0,31,4,ink,2);
+  b(0,3,50,49,ink);b(1,4,48,47,edge);b(3,12,44,37,ink);b(4,13,42,35,back);b(1,4,48,1,light,150);
+  t(8,5,'CODE',ink);t(7,4,'CODE',paper);b(37,6,6,4,ink);b(38,7,4,2,f?light:edge);
+  for(const [x,y] of [[2,49],[47,49]])b(x,y,1,1,light);
+  if(k===3)b(29,50,12,2,paper);
+ },2))
+}
 function build(){
+ boards();
  [pink,gold,lime,mint].forEach((col,k)=>{
   animate('reel'+k,['Rent','Cargo','Choir','Master'][k]+' tape',20,16,4,({box:b,oval:o,px:p},f)=>{
    b(1,2,18,13,ink);b(2,3,16,11,col);b(3,4,14,7,ink);

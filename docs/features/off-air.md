@@ -25,6 +25,14 @@ The doors are there from the first visit, and say what they need.
 
 A player who walks past a door on the way back finds stairs down, in that level and the next one. The variables `under`, `works` and `train` say that Kit has been to 4-1, 5-1 and 4-2; levels use them to skip their opening and send different guards.
 
+## Level codes
+
+A board on the wall where each level starts shows its code: six characters that hold the level, the quests, the tapes and the bag. The title screen takes one under "Enter level code", also from another computer. "Continue" uses the last one, which the browser keeps until the game is won. The code is on the pause screen, too. Starting from a code gives four new lives, and the score begins at 0.
+
+- `level_code.gd` turns the player's state into a code and back. It knows this game's items and variables: a new level, quest or item needs a place in it, and that changes all codes. The room for more is small, because six characters only hold so much.
+- `code_board.gd` writes the code on the six empty boards that `gear.cjs` draws. The editor shows them empty.
+- `ShooterRuntime.level_opening` and `ShooterRuntime.start_with` are what a host needs for this. Games made in the editor do not have codes yet.
+
 ## Changing it
 
 The game is made by scripts in `teasers/off_air/source` (Node, no packages): `pixels.cjs` draws, `cast.cjs`, `city.cjs`, `under.cjs` and `gear.cjs` are the art, `audio.cjs` the sounds and the arrangement of Megacity Theme, `build.cjs` the first version's levels and `quests.cjs` everything after it.
@@ -35,4 +43,4 @@ godot --headless --path . --script res://tools/build_off_air.gd -- /tmp/off-air.
 godot --headless --path . --script res://tools/off_air_walk.gd -- full
 ```
 
-The last line plays the whole game with a simple fighter. `fast` skips what can be skipped, and `miss` walks past the quest doors first. Building overwrites changes made in the editor.
+The last line plays the whole game with a simple fighter. `fast` skips what can be skipped, and `miss` walks past the quest doors first. `codes` starts every level anew from its code. Building overwrites changes made in the editor.

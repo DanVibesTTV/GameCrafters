@@ -5,7 +5,8 @@ extends SceneTree
 ##   godot --headless --path . --script res://tools/off_air_walk.gd -- [route] [runs]
 ## Routes: "full" (default) finds everything, "fast" takes every short way and
 ## leaves the optional quest, "miss" walks past the quest doors the first time
-## and never looks for tapes.
+## and never looks for tapes, "codes" is "full", but starts every level anew from
+## its level code, as if the player had typed it in.
 
 const GAME := "res://teasers/off_air/off-air.gwgame"
 const TAPES := {"oa0": "reel0", "oa3": "reel1", "oa6": "reel2", "oa9": "reel3"}
@@ -21,12 +22,17 @@ var seen := {}
 var way := []
 var passed := {}
 var failed := false
+## In the route "codes": the code of the level that was just opened.
+var code := ""
 
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() > 0:
 		route = args[0]
+	var use_codes := route == "codes"
+	if use_codes:
+		route = "full"
 	var runs := int(args[1]) if args.size() > 1 else 1
 	var doc: Dictionary = ArcadeFormat.prepare(GamePackage.read_file(GAME, PackedStringArray())).document
 	doc["definition"]["music"] = ArcadeFormat.no_music()  # rendering the song takes longer than playing
@@ -50,6 +56,8 @@ func _initialize() -> void:
 			return
 		rt.rule_error.connect(func(m): print("RULE ERROR ", m); failed = true)
 		rt.game_event.connect(func(e): if e.type == &"story": seen[e.data["story"]] = true)
+		if use_codes:
+			rt.level_opening.connect(func(id, carried): code = OffAirCode.encode(id, carried))
 		rt.start()
 		var won := _play(run)
 		wins += 1 if won else 0
@@ -74,6 +82,19 @@ func _play(run: int) -> bool:
 		count += 1
 		var sim: BrawlerSim = rt.sim
 		if not is_same(sim, level):
+			if code != "":
+				var before := [rt.level_id, _kept(sim.items)]
+				rt.start_with = OffAirCode.decode(code)
+				if rt.start_with.is_empty():
+					print("BAD CODE ", code, " in ", rt.level_id)
+					failed = true
+					return false
+				rt.restart()
+				rt.start()
+				sim = rt.sim
+				if [rt.level_id, _kept(sim.items)] != before:
+					print("CODE %s starts %s with %s, not %s with %s" % [code, rt.level_id, sim.items, before[0], before[1]])
+					failed = true
 			level = sim
 			ticks = 0
 			lives = sim.player_lives
@@ -92,6 +113,15 @@ func _play(run: int) -> bool:
 			return false
 		rt.step_once(_controls(sim))
 	return rt.sim.outcome == "win"
+
+
+## The items the player still has: used ones stay in the list with 0.
+func _kept(items: Dictionary) -> Dictionary:
+	var kept := {}
+	for id in items:
+		if items[id] > 0:
+			kept[id] = items[id]
+	return kept
 
 
 func _walk(from: Vector2, to: Vector2) -> Dictionary:
