@@ -100,6 +100,7 @@ var _first_add: Button
 var _exits: ExitPanel
 var _items: ItemPanel
 var _story: StoryPanel
+var _npcs: NpcPanel
 var _story_dialog: StoryDialog
 ## How many of the shown rules are the whole game's.
 var _shared_shown := 0
@@ -354,6 +355,7 @@ func _show_items() -> void:
 	_stage.art = _canvas.art
 	_items.show_items(document["definition"], _canvas.art)
 	_story.show_texts(document["definition"])
+	_npcs.show_npcs(document["definition"], _canvas.art)
 
 
 func _add_level() -> void:
@@ -813,7 +815,7 @@ func _process(_delta: float) -> void:
 func _on_playtest_event(event: GameEvent) -> void:
 	match event.type:
 		&"player_fired", &"enemy_damaged", &"explosion", &"score_changed", &"every_second", &"enemy_second", &"enemy_fired", &"block_hit", \
-				&"player_swings", &"player_jumps", &"player_lands", &"enemy_hurt", &"enemy_attacks", &"enemy_lands", &"slam", &"bottle_breaks", &"prop_hit", &"move_hits":
+				&"player_swings", &"player_jumps", &"player_lands", &"enemy_hurt", &"enemy_attacks", &"enemy_lands", &"slam", &"bottle_breaks", &"prop_hit", &"move_hits", &"npc_hurt":
 			return
 	var data := event.data.duplicate()
 	if data.has("enemy_type"):
@@ -837,7 +839,7 @@ func _log(text: String) -> void:
 static func _short(data: Dictionary) -> String:
 	var parts := PackedStringArray()
 	for k in data:
-		if k in ["pos", "enemy_id", "z", "dir"]:
+		if k in ["pos", "enemy_id", "z", "dir", "radius"]:
 			continue
 		parts.append("%s=%s" % [k, data[k]])
 	return " ".join(parts)
@@ -1122,6 +1124,7 @@ func _rebuild_rules() -> void:
 			row.choices["segment"] = document["definition"]["segments"].map(func(s): return {"id": s["id"], "label": s["name"]})
 		row.choices["exit"] = def.get("exits", []).map(func(e): return {"id": e["id"], "label": e["name"]})
 		row.choices["item"] = GameItems.of(def).map(func(i): return {"id": i["id"], "label": i["name"]})
+		row.choices["npc"] = GameNpcs.of(def).map(func(n): return {"id": n["id"], "label": n["name"]})
 		row.choices["story"] = GameStory.of(def).map(func(s): return {"id": s["id"], "label": s["name"]})
 		row.setup(rules[i], ShooterBlocks.library_for(document["definition"]), i, document["definition"]["waves"])
 		_place_rule(row, i)
@@ -1467,7 +1470,31 @@ func _build_left_panel() -> Control:
 		if _canvas.tool == "story" and _canvas.story == id:
 			_use_select_tool())
 	panel.add_child(_story)
+	_npcs = NpcPanel.new()
+	_npcs.tool_group = group
+	_npcs.changed.connect(_on_changed)
+	_npcs.npcs_changed.connect(func():
+		_sprite_panel.drop_unused()
+		_on_types_changed())
+	_npcs.texts_changed.connect(_on_story_changed)
+	_npcs.edit_requested.connect(func(id): _story_dialog.open(document, id))
+	_npcs.rule_added.connect(func():
+		_rebuild_rules()
+		_on_changed()
+		_set_status("Added the rule \"NPC is lost: Lose the game\"."))
+	_npcs.picked.connect(func(id):
+		_canvas.tool = "npc"
+		_canvas.npc = id
+		_sprite_panel.clear_tool()
+		_set_status("Click on the map to place them, and drag to move them. Delete or right click takes them away."))
+	_npcs.removed.connect(func(id):
+		_canvas.select_npc(-1)
+		if _canvas.tool == "npc" and _canvas.npc == id:
+			_use_select_tool())
+	panel.add_child(_npcs)
 	_sprite_panel = SpritePanel.new()
+	_npcs.sprites_provider = _sprite_panel.small_sprites
+	_npcs.store_sprite = _sprite_panel.store
 	_items.sprites_provider = _sprite_panel.small_sprites
 	_items.store_sprite = _sprite_panel.store
 	_sprite_panel.tool_group = group

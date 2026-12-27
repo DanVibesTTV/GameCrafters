@@ -68,7 +68,8 @@ const VALUE_LABELS := {
 	"default": "Type default", "brawl": "Close in", "rush": "Rush in", "keep_away": "Keep away", "ambush": "Wait, then attack",
 	"right": "From the right", "left": "From the left", "both": "From both sides",
 	"snack": "Snack", "meal": "Full meal", "life": "Extra life", "power": "Double damage", "pipe": "Pipe",
-	"none": "None",
+	"none": "None", "enemies": "Enemies", "player": "The player", "on": "On", "off": "Off", "stop": "Stop at friends", "through": "Pass through friends",
+	"stay": "Stays in place", "pace": "Goes up and down", "follow": "Follows the player",
 }
 
 const SOUND_MOMENTS := {
@@ -146,7 +147,8 @@ static func library() -> BlockLibrary:
 	lib.add_event(EVENT_LIFE_LOST, "Player loses a life")
 	take.call("events", ShooterBlocks.EVENT_POWERUP_COLLECTED, "Item picked up")
 	lib.add_event(EVENT_PROP_BROKEN, "Crate or barrel breaks", ["prop"])
-	for id in [ShooterBlocks.EVENT_EXIT_TAKEN, ShooterBlocks.EVENT_ITEM_TAKEN, ShooterBlocks.EVENT_ITEM_USED, ShooterBlocks.EVENT_STORY_ENDED]:
+	for id in [ShooterBlocks.EVENT_EXIT_TAKEN, ShooterBlocks.EVENT_ITEM_TAKEN, ShooterBlocks.EVENT_ITEM_USED, ShooterBlocks.EVENT_STORY_ENDED,
+			ShooterBlocks.EVENT_NPC_MET, ShooterBlocks.EVENT_NPC_HELPED, ShooterBlocks.EVENT_NPC_HIT, ShooterBlocks.EVENT_NPC_LOST]:
 		take.call("events", id)
 	take.call("events", ShooterBlocks.EVENT_EVERY_SECOND)
 	take.call("events", ShooterBlocks.EVENT_ENEMY_SECOND)
@@ -166,7 +168,7 @@ static func library() -> BlockLibrary:
 	take.call("conditions", "powerup_is", "Item is")
 	lib.conditions["powerup_is"]["params"]["kind"]["values"] = ITEMS
 	lib.add_condition("prop_is", "It was a", {"prop": {"type": "enum", "values": PROPS.keys()}}, "prop")
-	for id in ["exit_is", "own_item_is", "has_own_item", "story_is"]:
+	for id in ["exit_is", "own_item_is", "has_own_item", "story_is", "npc_is", "hit_by_is", "npc_is_there", "npc_was_helped"]:
 		take.call("conditions", id)
 	take.call("conditions", "boss_phase_is")
 	take.call("conditions", "boss_on_screen")
@@ -189,9 +191,10 @@ static func library() -> BlockLibrary:
 	for id in ["drop_powerup", "give_powerup"]:
 		take.call("actions", id, "Drop item" if id == "drop_powerup" else "Give item")
 		lib.actions[id]["params"]["kind"]["values"] = ITEMS
-	for id in ["set_boss_speed", "show_message", "show_story", "win_game", "lose_game", "play_music_section", "stop_music", "set_music_speed",
+	for id in ["set_boss_speed", "show_message", "show_story", "set_friendly_fire", "set_friend_shots", "set_npc_move", "heal_npc", "win_game", "lose_game", "play_music_section", "stop_music", "set_music_speed",
 			"play_sound", "set_background_sound", "stop_background_sound"]:
 		take.call("actions", id)
+	lib.actions["set_friend_shots"]["label"] = "Set attacks on friends"
 	lib.conditions["enemy_type_is"]["params"]["type"]["default"] = "thug"
 	_library = lib
 	return lib
@@ -208,7 +211,9 @@ static func moment_of(event: GameEvent) -> String:
 		&"enemy_attacks": return "enemy_attack"
 		&"enemy_lands": return "enemy_down"
 		&"enemy_destroyed": return "boss_destroyed" if event.data["boss"] else "enemy_destroyed"
-		&"powerup_collected", &"item_taken", &"item_used": return "powerup"
+		&"powerup_collected", &"item_taken", &"item_used", &"npc_helped": return "powerup"
+		&"npc_hurt": return "heavy_hit" if event.data["lost"] else "hit"
+		&"npc_healed": return "enemy_healed"
 		&"segment_cleared", &"exit_opened", &"exit_taken": return "go"
 		&"game_over": return event.data["outcome"]
 		&"prop_hit", &"prop_broken", &"player_hit", &"life_lost", &"enemy_healed": return event.type

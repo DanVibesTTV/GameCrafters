@@ -41,6 +41,12 @@ func on_event(event: GameEvent) -> void:
 			if event.data["boss"]:
 				_flash = 10
 				_shake = 20
+		&"npc_hurt":
+			_mark("ouch", event.data["pos"] + CHEST, 8, false)
+		&"npc_lost":
+			_beaten.append({"type": event.data["npc"], "pos": event.data["pos"], "z": 0.0, "vz": 2.6, "push": float(event.data["dir"]) * 1.5, "facing": -float(event.data["dir"]) if event.data["dir"] != 0.0 else 1.0, "age": 0})
+		&"npc_healed":
+			_floaters.append({"pos": frame.to_screen(event.data["pos"]) + Vector2(4, -50), "text": "+%d" % event.data["amount"], "life": 30, "color": HEAL_COLOR})
 		&"prop_hit":
 			_mark("hit", event.data["pos"] + Vector2(0, -14), 6, false)
 		&"prop_broken":
@@ -105,6 +111,9 @@ func _watch_motion() -> void:
 	for e in s.enemies:
 		if not art.enemy_states(e["type"]).is_empty():
 			_motion.watch(e["id"], e["pos"], Vector2(e["facing"], 0), Vector2(0, e["facing"]), 0.0, art.enemy_states(e["type"]))
+	for n in s.npcs.list:
+		if not art.npc_states(n["npc"]).is_empty():
+			_motion.watch(n["id"], n["pos"], Vector2(n["facing"], 0), Vector2(0, n["facing"]), 0.0, art.npc_states(n["npc"]))
 	_motion.next_tick()
 
 
@@ -200,6 +209,9 @@ func _draw_everyone(s: BrawlerSim) -> void:
 			all.append([piece["y"] - 4.0, _draw_item.bind({"kind": piece["item"], "pos": s.item_pos(piece)})])
 	for b in _beaten:
 		all.append([b["pos"].y - 1.0, _draw_beaten.bind(b)])
+	for n in s.npcs.list:
+		if _visible(n["pos"]):
+			all.append([n["pos"].y, _draw_npc.bind(n)])
 	for e in s.enemies:
 		all.append([e["pos"].y, _draw_one_enemy.bind(e)])
 	for b in s.enemy_bullets:
@@ -240,6 +252,9 @@ func _bodies(s: BrawlerSim) -> Array[Rect2]:
 	for e in s.enemies:
 		if _visible(e["pos"]):
 			out.append(_body_at(e["pos"], e["z"], maxf(10.0, s.enemy_types[e["type"]]["radius"])))
+	for n in s.npcs.list:
+		if _visible(n["pos"]):
+			out.append(_body_at(n["pos"], 0.0, 10.0))
 	return out
 
 
@@ -308,6 +323,18 @@ func _draw_one_enemy(e: Dictionary) -> void:
 		tint = Color(1.5, 1.15, 1.0)  # a warning
 	var feet := frame.to_screen(e["pos"]) - Vector2(0, e["z"])
 	art.draw_fighter(self, e["type"], pose[0], pose[1], feet, e["facing"], tint, 1.0, "", sim.tick, _motion.state_of(e["id"]), enemy_part(e))
+
+
+func _draw_npc(n: Dictionary) -> void:
+	_shadow(n["pos"], 9)
+	var pose := "stroll" if n["moving"] else "stand"
+	var shown: int = sim.tick / 6 % 6 if n["moving"] else sim.tick / 26 % 2
+	if sim.tick - n["hit"] < 20:
+		pose = "hurt"
+		shown = 0 if sim.tick - n["hit"] < 6 else 1
+	var feet := frame.to_screen(n["pos"])
+	art.draw_fighter(self, n["npc"], pose, shown, feet, n["facing"], npc_tint(n), 1.0, "", sim.tick, _motion.state_of(n["id"]))
+	_draw_npc_marks(n, feet.floor() - Vector2(0, art.npc_size(n["npc"]).y))
 
 
 ## How much of a jump or fall is over, from its speed upwards.
@@ -494,7 +521,7 @@ func speaker_rect(who: String) -> Rect2:
 
 
 func _speaker_box(type: String, pos: Vector2) -> Rect2:
-	var high := maxf(24.0, float(sim.enemy_types.get(type, {}).get("height", 50)))
+	var high := maxf(24.0, art.npc_size(type).y if art.npc_types.has(type) else float(sim.enemy_types.get(type, {}).get("height", 50)))
 	return Rect2(frame.to_screen(pos) - Vector2(12, high), Vector2(24, high))
 
 

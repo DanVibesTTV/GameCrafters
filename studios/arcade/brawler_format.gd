@@ -90,7 +90,7 @@ static func segment_at(definition: Dictionary, x: float) -> int:
 
 ## Everything that stands on the stage: crates, barrels and decorations.
 static func _things(definition: Dictionary) -> Array:
-	return definition["props"] + definition.get("decor", []) + definition.get("exits", []) + definition.get("placed_items", []) + definition.get("story_spots", [])
+	return definition["props"] + definition.get("decor", []) + definition.get("exits", []) + definition.get("placed_items", []) + definition.get("story_spots", []) + definition.get("placed_npcs", [])
 
 
 ## Changes a segment's length. What stands behind it moves along, and what
@@ -112,7 +112,7 @@ static func remove_segment(definition: Dictionary, index: int) -> void:
 	var start := segment_start(definition, index)
 	var gone: Dictionary = definition["segments"][index]
 	var end := start + int(gone["length"])
-	for things: Array in [definition["props"], definition.get("decor", []), definition.get("exits", []), definition.get("placed_items", []), definition.get("story_spots", [])]:
+	for things: Array in [definition["props"], definition.get("decor", []), definition.get("exits", []), definition.get("placed_items", []), definition.get("story_spots", []), definition.get("placed_npcs", [])]:
 		things.assign(things.filter(func(p): return p["x"] < start or p["x"] >= end))
 	for p in _things(definition):
 		if p["x"] >= end:
@@ -232,6 +232,7 @@ static func check(definition: Dictionary, enemy_types: Dictionary) -> PackedStri
 			errors.append("A %s stands outside the stage's floor." % p["type"])
 	errors.append_array(GameItems.check_placed(definition))
 	errors.append_array(GameStory.check_spots(definition))
+	errors.append_array(GameNpcs.check_placed(definition))
 	var broken_exits := LevelExits.check(definition)
 	errors.append_array(broken_exits)
 	if not broken_exits.is_empty():
@@ -241,8 +242,8 @@ static func check(definition: Dictionary, enemy_types: Dictionary) -> PackedStri
 	errors.append_array(compiled.errors)
 	if compiled.ok():
 		errors.append_array(AssetChecks.check_names(definition["rules"], lib,
-			{"wave": wave_names, "segment": segment_names, "enemy_type": enemy_types, "exit": LevelExits.names(definition), "item": GameItems.names(definition), "story": GameStory.names(definition)},
-			{"wave": "a wave", "segment": "a segment", "enemy_type": "an enemy", "exit": "an exit", "item": "an item", "story": "a story text"}))
+			{"wave": wave_names, "segment": segment_names, "enemy_type": enemy_types, "exit": LevelExits.names(definition), "item": GameItems.names(definition), "story": GameStory.names(definition), "npc": GameNpcs.names(definition)},
+			{"wave": "a wave", "segment": "a segment", "enemy_type": "an enemy", "exit": "an exit", "item": "an item", "story": "a story text", "npc": "an NPC"}))
 	return errors
 
 

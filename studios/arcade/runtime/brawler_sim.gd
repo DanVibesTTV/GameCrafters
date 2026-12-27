@@ -171,6 +171,7 @@ func step(controls: Dictionary) -> void:
 	_move_pickups()
 	_look_for_items()
 	_look_for_spots()
+	npcs.step(self)
 	_count_streak()
 	_look_for_exits(controls)
 	_count_enemy_seconds()
@@ -273,6 +274,7 @@ func _enter_next_part() -> void:
 	_open_part()
 	distance = _part_start
 	player_pos.x = distance - OUTSIDE
+	npcs.gather(self)
 	enemy_bullets.clear()
 	player_bullets.clear()
 	pickups.clear()
@@ -373,7 +375,7 @@ func exit_pos(exit: Dictionary) -> Vector2:
 ## the exit, or to the right.
 func _finish() -> void:
 	if finish_ticks < 0:
-		finish_ticks = 1 if sees_open_exit() or _sees_items() else 0
+		finish_ticks = 1 if sees_open_exit() or _sees_items() or npcs.is_anyone_waiting(self) else 0
 		if finish_ticks > 0:
 			_event(&"way_choice", {})
 	if finish_ticks == 0 or player_moving and player_facing > 0.0 and player_pos.x >= distance + SCREEN.x - 17.0:
@@ -679,17 +681,32 @@ func _is_safe() -> bool:
 func _strike(id: String) -> void:
 	var move := BrawlerBlocks.move(id)
 	for e in enemies.duplicate():
-		if not _already_hit.has(e["id"]) and _can_be_hit(e) and absf(e["z"] - player_z) < 36.0 and _in_reach(move, e["pos"], e["radius"]):
+		if not _already_hit.has(e["id"]) and _can_be_hit(e) and absf(e["z"] - player_z) < 36.0 and _in_reach(move, e["pos"], e["radius"]) and not _is_covered(e["pos"]):
 			_already_hit[e["id"]] = true
 			_hit_with(e, id, signf(e["pos"].x - player_pos.x) if move.get("around", false) else player_facing)
 			if id in BrawlerBlocks.SPECIALS and not _connected:
 				player_health = maxi(1, player_health - BrawlerBlocks.SPECIAL_COST)
 			_connected = true
+	if npcs.friendly_fire:
+		for n in npcs.list.duplicate():
+			if not _already_hit.has(n["id"]) and player_z < 36.0 and _in_reach(move, n["pos"], 7.0):
+				_already_hit[n["id"]] = true
+				npcs.hurt(self, n, int(move["damage"]) * (2 if power > 0 else 1), "player", signf(n["pos"].x - player_pos.x))
 	for prop in props.duplicate():
 		if not _already_hit.has(prop["id"]) and _in_reach(move, prop["pos"], 9.0) and player_z < 26.0:
 			_already_hit[prop["id"]] = true
 			_hit_prop(prop, 1 if move["effect"] == "stagger" else 2)
 			_connected = true
+
+
+## True if a friend stands between the player and this place, and attacks stop there.
+func _is_covered(pos: Vector2) -> bool:
+	if not npcs.stops_shots or npcs.friendly_fire:
+		return false
+	var to := pos.x - player_pos.x
+	return npcs.list.any(func(n):
+		var away: Vector2 = n["pos"] - player_pos
+		return absf(away.y) <= DEPTH and away.x * signf(to) > 0.0 and absf(away.x) < absf(to))
 
 
 func _in_reach(move: Dictionary, pos: Vector2, radius: float) -> bool:
@@ -912,7 +929,8 @@ func _enemy_falls(e: Dictionary) -> void:
 ## Returns how far it walks in this tick.
 func _think(e: Dictionary, attackers: int) -> Vector2:
 	var spec: Dictionary = enemy_types[e["type"]]
-	var to: Vector2 = player_pos - e["pos"]
+	var goal := _goal(e)
+	var to: Vector2 = goal - e["pos"]
 	if e["arrived"] or absf(to.x) > 8.0:
 		e["facing"] = signf(to.x) if to.x != 0.0 else e["facing"]
 	if not e["arrived"]:
@@ -924,7 +942,7 @@ func _think(e: Dictionary, attackers: int) -> Vector2:
 	var attacks: Array = spec["attacks"]
 	var attack: String = attacks[e["next"] % attacks.size()]
 	var from: float = ATTACK_RANGE.get(attack, spec["reach"])
-	var its_turn: bool = e["rest"] == 0 and (e["boss"] or attackers < MAX_ATTACKERS) and not player_state in ["fall", "lie", "rise"]
+	var its_turn: bool = e["rest"] == 0 and (e["boss"] or attackers < MAX_ATTACKERS) and (not player_state in ["fall", "lie", "rise"] or goal != player_pos)
 	if its_turn and absf(to.x) <= from and absf(to.y) <= 6.0:
 		e["attack"] = attack
 		e["next"] += 1
@@ -942,13 +960,13 @@ func _think(e: Dictionary, attackers: int) -> Vector2:
 		depth = ((e["id"] * 2) % 5 - 2) * 15.0
 		hurry = 0.6
 	# No running off the screen, and no hiding behind its edge.
-	var x := player_pos.x + side * stand
+	var x := goal.x + side * stand
 	if x < distance + 12 or x > distance + SCREEN.x - 12:
-		x = player_pos.x - side * stand if e["path"] == "keep_away" else clampf(x, distance + 12, distance + SCREEN.x - 12)
-	var target := Vector2(x, clampf(player_pos.y + depth, BrawlerFormat.FLOOR_TOP + 2, BrawlerFormat.FLOOR_BOTTOM - 2))
+		x = goal.x - side * stand if e["path"] == "keep_away" else clampf(x, distance + 12, distance + SCREEN.x - 12)
+	var target := Vector2(x, clampf(goal.y + depth, BrawlerFormat.FLOOR_TOP + 2, BrawlerFormat.FLOOR_BOTTOM - 2))
 	# Around the player, not through.
-	if signf(target.x - player_pos.x) != signf(e["pos"].x - player_pos.x) and absf(to.y) < 16.0 and absf(to.x) < 40.0:
-		target.y = player_pos.y + (24.0 if player_pos.y < (BrawlerFormat.FLOOR_TOP + BrawlerFormat.FLOOR_BOTTOM) / 2.0 else -24.0)
+	if signf(target.x - goal.x) != signf(e["pos"].x - goal.x) and absf(to.y) < 16.0 and absf(to.x) < 40.0:
+		target.y = goal.y + (24.0 if goal.y < (BrawlerFormat.FLOOR_TOP + BrawlerFormat.FLOOR_BOTTOM) / 2.0 else -24.0)
 	var way: Vector2 = target - e["pos"]
 	var motion := way.limit_length(e["speed"] * hurry * DT) if way.length() > 1.5 else Vector2.ZERO
 	motion.y *= 0.8
@@ -978,11 +996,15 @@ func _enemy_strikes(e: Dictionary) -> float:
 		"punch":
 			if e["st"] == 3 and absf(away.y) <= DEPTH and away.x >= -6.0 and away.x <= float(spec["reach"]) + 6.0 and player_z < 22.0:
 				_hurt_player(amount, e["facing"], heavy)
+			if e["st"] == 3:
+				_hurt_npcs(amount, e["facing"], func(to): return absf(to.y) <= DEPTH and to.x >= -6.0 and to.x <= float(spec["reach"]) + 6.0, e)
 		"lunge":
 			if e["st"] <= 18:
 				motion = e["facing"] * 3.6
 				if not e["struck"] and absf(away.y) <= DEPTH and absf(away.x) <= 15.0 and player_z < 18.0:
 					e["struck"] = _hurt_player(amount, e["facing"], heavy)
+				if not e["struck"]:
+					e["struck"] = _hurt_npcs(amount, e["facing"], func(to): return absf(to.y) <= DEPTH and absf(to.x) <= 15.0, e)
 		"throw":
 			if e["st"] == 2:
 				enemy_bullets.append({"pos": e["pos"] + Vector2(e["facing"] * 10, 0), "z": BOTTLE_HEIGHT, "vel": Vector2(e["facing"] * BOTTLE_SPEED, 0), "damage": amount})
@@ -992,11 +1014,58 @@ func _enemy_strikes(e: Dictionary) -> float:
 				# A jump gets the player over it.
 				if absf(away.x - 12.0) <= SLAM_RADIUS and absf(away.y) <= 22.0 and player_z < 5.0:
 					_hurt_player(amount, signf(player_pos.x - e["pos"].x), heavy)
+				_hurt_npcs(amount, e["facing"], func(to): return absf(to.x - 12.0) <= SLAM_RADIUS and absf(to.y) <= 22.0, e)
 	if e["st"] >= STRIKE_TICKS[e["attack"]]:
 		_set_enemy(e, "walk")
 		var rest: float = float(spec["rest"]) * rng.randf_range(0.7, 1.3) / (1.0 + 0.4 * (e["phase"] - 1))
 		e["rest"] = int(rest * (0.7 if e["path"] == "rush" else 1.0))
 	return motion
+
+
+## An enemy hits every NPC that [param reached] says yes to. It gets where they
+## are, seen from the enemy. True if it hurt one.
+func _hurt_npcs(amount: int, dir: float, reached: Callable, e: Dictionary) -> bool:
+	var any := false
+	for n in npcs.list.duplicate():
+		if passage == "" and sees_npc(n) and reached.call((n["pos"] - e["pos"]) * Vector2(e["facing"], 1)):
+			any = npcs.hurt(self, n, amount, "enemies", dir) or any
+	return any
+
+
+# --- NPCs -----------------------------------------------------------------------------------
+
+func is_beside(n: Dictionary) -> bool:
+	return player_state == "free" and absf(n["pos"].x - player_pos.x) <= 30.0 and absf(n["pos"].y - player_pos.y) <= 14.0
+
+
+## Nobody chats in the middle of a fight.
+func can_talk() -> bool:
+	return passage == "" and enemies.is_empty() and _to_come.is_empty()
+
+
+## Those who follow walk behind the player.
+func npc_place(index: int) -> Vector2:
+	return player_pos + Vector2(-player_facing * (28.0 + index * 18.0), 0)
+
+
+func npc_follows(n: Dictionary, index: int) -> void:
+	var far := 28.0 + index * 18.0
+	var side := signf(n["pos"].x - player_pos.x) if n["pos"].x != player_pos.x else -player_facing
+	if passage == "" and not _in_sight(Vector2(player_pos.x + side * far, 0)):
+		side = -side
+	var to := player_pos + Vector2(side * far, 5.0 if index % 2 == 0 else -5.0)
+	to.y = clampf(to.y, BrawlerFormat.FLOOR_TOP, BrawlerFormat.FLOOR_BOTTOM)
+	# Only when the player has gone a little way, so it does not twitch along.
+	if n["pos"].distance_to(to) > (2.0 if n["moving"] else 14.0):
+		n["pos"] = n["pos"].move_toward(to, maxf(player_speed, 85.0) * 1.1 * DT)
+
+
+func npc_paces(n: Dictionary, by: float) -> Vector2:
+	return item_pos(n["piece"]) + Vector2(by, 0)
+
+
+func npc_piece(pos: Vector2) -> Dictionary:
+	return {"x": pos.x, "y": pos.y}
 
 
 # --- Bottles, shockwaves and items ---------------------------------------------------------
@@ -1007,6 +1076,9 @@ func _move_bullets() -> void:
 		b["pos"] += b["vel"]
 		var hits: bool = absf(b["pos"].y - player_pos.y) <= DEPTH - 2.0 and absf(b["pos"].x - player_pos.x) < 9.0 and player_z < b["z"]
 		if hits and _hurt_player(b["damage"], signf(b["vel"].x), false):
+			_event(&"bottle_breaks", {"pos": b["pos"], "z": b["z"]})
+			enemy_bullets.remove_at(i)
+		elif _bottle_hits_npc(b):
 			_event(&"bottle_breaks", {"pos": b["pos"], "z": b["z"]})
 			enemy_bullets.remove_at(i)
 		elif b["pos"].x < distance - 12 or b["pos"].x > distance + SCREEN.x + 12:
@@ -1021,8 +1093,28 @@ func _move_bullets() -> void:
 					player_health = maxi(1, player_health - BrawlerBlocks.SPECIAL_COST)
 				w["already"][e["id"]] = true
 				_hit_with(e, "shockwave", signf(w["vel"].x))
-		if w["life"] <= 0:
+		if w["life"] <= 0 or _wave_stops(w):
 			player_bullets.remove_at(i)
+
+
+func _bottle_hits_npc(b: Dictionary) -> bool:
+	for n in npcs.list:
+		if absf(b["pos"].y - n["pos"].y) <= DEPTH - 2.0 and absf(b["pos"].x - n["pos"].x) < 9.0 and npcs.hurt(self, n, b["damage"], "enemies", signf(b["vel"].x)):
+			return true
+	return false
+
+
+## The shockwave ends at a friend that it hurts, or that attacks stop at.
+func _wave_stops(w: Dictionary) -> bool:
+	if not npcs.friendly_fire and not npcs.stops_shots:
+		return false
+	for n in npcs.list:
+		if absf(n["pos"].x - w["pos"].x) < 12.0 and absf(n["pos"].y - w["pos"].y) <= DEPTH + 3.0:
+			if npcs.friendly_fire:
+				npcs.hurt(self, n, int(BrawlerBlocks.move("shockwave")["damage"]), "player", signf(w["vel"].x))
+				return n["max_health"] > 0
+			return true
+	return false
 
 
 func _move_pickups() -> void:

@@ -65,6 +65,10 @@ var _walked := []
 ## placed items that were taken, and of exits that were opened.
 var _taken := {}
 var _unlocked := {}
+## The same for NPCs (see SimNpcs.memory), and the ids of those who got what they
+## wanted in any level.
+var _npcs := {}
+var _helped := []
 ## Ticks played in the levels before.
 var _ticks_before := 0
 
@@ -172,6 +176,8 @@ func _on_initialize() -> PackedStringArray:
 	_bag_at = ""
 	_taken.clear()
 	_unlocked.clear()
+	_npcs.clear()
+	_helped.clear()
 	_heard.clear()
 	_ticks_before = 0
 	_done.clear()
@@ -204,6 +210,8 @@ func _begin_level(carried: Dictionary) -> void:
 	sim.taken = _taken.get_or_add(level_id, [])
 	sim.unlocked = _unlocked.get_or_add(level_id, [])
 	sim.heard = _heard.get_or_add(level_id, [])
+	sim.npcs.memory = _npcs.get_or_add(level_id, {})
+	sim.npcs.helped = _helped
 	sim.last_level = GameLevels.next_of(definition, level_id) == ""
 	sim.setup(level, program)
 	sim.interpreter.rule_fired.connect(func(e, i): rule_fired.emit(e, i))

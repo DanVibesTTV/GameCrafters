@@ -6,11 +6,11 @@ extends RefCounted
 ## optional in arcade format 16:
 ##   "story": [{"id", "name" (for the editor), "show" (SHOWS), "speed" (SPEEDS, of a
 ##     ticker), "lines": [{"who", "name" (shown to players, or ""), "text"}]}]
-## "who" speaks: "" (nobody, a narrator), "player", an enemy type, or the id of a
-## sprite. A bubble points at the speaker if that is on the screen, and shows its
+## "who" speaks: "" (nobody, a narrator), "player", an enemy type, an NPC ([GameNpcs]),
+## or the id of a sprite. A bubble points at the speaker if that is on the screen, and shows its
 ## picture otherwise.
 ##
-## The rule block "Show story text" shows one, and so do places in each level:
+## The rule block "Show story text" shows one, so do NPCs, and places in each level:
 ##   "story_spots": [{"id", "story", "x", and "y" (beat 'em up) or "at" (shooters),
 ##     "again" (true: each time the level is played, not once in a game)}]
 ## In a level that scrolls, a spot is a line the player reaches. In Wave Survival
@@ -55,9 +55,10 @@ static func is_ticker(story: Dictionary) -> bool:
 static func sprite_uses(definition: Dictionary) -> Array:
 	var out := []
 	var enemies := ShooterBlocks.enemy_catalog(definition)
+	var npcs := GameNpcs.names(definition)
 	for s in of(definition):
 		for line in s["lines"]:
-			if not line["who"] in ["", "player"] and not enemies.has(line["who"]):
+			if not line["who"] in ["", "player"] and not enemies.has(line["who"]) and not npcs.has(line["who"]):
 				out.append({"name": "The speaker in \"%s\"" % s["name"], "sprite": line["who"]})
 	return out
 
@@ -92,6 +93,7 @@ static func remove(definition: Dictionary, id: String) -> void:
 	for part in GameLevels.parts(definition):
 		if part.has("story_spots"):
 			part["story_spots"] = part["story_spots"].filter(func(p): return p["story"] != id)
+	GameNpcs.forget(definition, id, ["talk", "thanks"])
 
 
 ## Lets a text start at a point of the open level. Returns the index of the spot,
@@ -153,6 +155,11 @@ static func hints(levels: Array) -> PackedStringArray:
 	for level in levels:
 		for p in level.get("story_spots", []):
 			used[p["story"]] = true
+		for p in level.get("placed_npcs", []):
+			var npc: Dictionary = GameNpcs.catalog(level)[p["npc"]]
+			used[npc["talk"]] = true
+			if npc["wants"] != "":
+				used[npc["thanks"]] = true
 		for r in level["rules"]:
 			for a in r.get("actions", []):
 				if a.get("block", "") == "show_story":
@@ -160,5 +167,5 @@ static func hints(levels: Array) -> PackedStringArray:
 	var out := PackedStringArray()
 	for s in of(levels[0]):
 		if not used.has(s["id"]):
-			out.append("Nothing shows the story text \"%s\" yet. Place it in a level, or use the action \"Show story text\" in a rule." % s["name"])
+			out.append("Nothing shows the story text \"%s\" yet. Place it in a level, let an NPC say it, or use the action \"Show story text\" in a rule." % s["name"])
 	return out

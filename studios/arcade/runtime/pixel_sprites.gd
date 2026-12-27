@@ -71,8 +71,62 @@ const BOSS := [
 	".........#.....#.......",
 ]
 
-const SPRITES := {"player": PLAYER, "player_diagonal": PLAYER_DIAGONAL, "grunt": GRUNT, "zigzag": ZIGZAG, "diver": DIVER, "tank": TANK, "boss": BOSS}
+## Friendly ships (see [GameNpcs]).
+const FREIGHTER := [
+	"......#......",
+	".....###.....",
+	"....#####....",
+	"....##.##....",
+	"#############",
+	"###.##.##.###",
+	"#############",
+	"###.##.##.###",
+	"#############",
+	"....#####....",
+	"....#.#.#....",
+]
+const SCOUT := [
+	"....#....",
+	"...###...",
+	"...#.#...",
+	"#..###..#",
+	"#.#####.#",
+	"#########",
+	"#..#.#..#",
+]
+const POD := [
+	"...###...",
+	"..#####..",
+	".##...##.",
+	".##...##.",
+	".#######.",
+	".#.###.#.",
+	"##..#..##",
+]
+const STATION := [
+	"........###........",
+	".......#####.......",
+	"........###........",
+	"...####..#..####...",
+	"..##..#######..##..",
+	".##..##.###.##..##.",
+	"##..###.###.###..##",
+	"##.####.###.####.##",
+	"##..###.###.###..##",
+	".##..##.###.##..##.",
+	"..##..#######..##..",
+	"...####..#..####...",
+	"........###........",
+	".......#####.......",
+	"........###........",
+]
+
+const SPRITES := {"freighter": FREIGHTER, "scout": SCOUT, "pod": POD, "station": STATION, "player": PLAYER, "player_diagonal": PLAYER_DIAGONAL, "grunt": GRUNT, "zigzag": ZIGZAG, "diver": DIVER, "tank": TANK, "boss": BOSS}
 const COLORS := {
+	"freighter": Color("d9c7a0"),
+	"scout": Color("8fe3b0"),
+	"pod": Color("ffb27a"),
+	"station": Color("a9b8e0"),
 	"player": Color("5fd3f3"),
 	"player_diagonal": Color("5fd3f3"),
 	"grunt": Color("ff5a5a"),
@@ -85,6 +139,10 @@ const COLORS := {
 
 ## Highlight and shadow pairs. COLORS stays the base for game effects.
 const TONES := {
+	"freighter": [Color("fff4d2"), Color("9a8260")],
+	"scout": [Color("e3ffe9"), Color("3f9a78")],
+	"pod": [Color("ffe9cf"), Color("cc6a4a")],
+	"station": [Color("f0f5ff"), Color("5f6fa8")],
 	"player": [Color("dbfbff"), Color("3480cf")],
 	"player_diagonal": [Color("dbfbff"), Color("3480cf")],
 	"grunt": [Color("ffcf90"), Color("cb305e")],

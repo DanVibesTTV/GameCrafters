@@ -26,9 +26,10 @@ studios/arcade/       the arcade studio (scrolling shooters, Wave Survival, beat
   level_exits.gd      exits of a level: looks, placing and checking them
   game_items.gd       own items and keys: the list, placing and checking them
   game_story.gd       story texts: conversations, tickers and the places that start them
+  game_npcs.gd        NPCs: the list, placing and checking them
   brawler_format.gd   what only beat 'em ups have in their definition
   blocks/             block sets (events, conditions, actions, enemy catalog): ShooterBlocks, BrawlerBlocks
-  runtime/            ShooterSim (logic), ArenaSim (its Wave Survival version), ShooterView (presentation), GameArt (built-in art
+  runtime/            ShooterSim (logic), ArenaSim (its Wave Survival version), SimNpcs (NPCs in all three simulations), ShooterView (presentation), GameArt (built-in art
                       or the game's sprites), GameBackground, SpriteMotion, ShooterSounds, ShooterRuntime,
                       LevelMapView (the map between levels), BagView
                       (the inventory), StoryView (speech bubbles), TickerView, ExitArt;
@@ -36,7 +37,7 @@ studios/arcade/       the arcade studio (scrolling shooters, Wave Survival, beat
   editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SoundPanel, SpritePanel,
                       LevelBar, LevelMapDialog and ExitPanel (games with several levels),
                       ItemPanel (own items and the inventory), StoryPanel and
-                      StoryDialog (story texts),
+                      StoryDialog (story texts), NpcPanel (NPCs),
                       ArenaWavesPanel and StarterArena (Wave Survival),
                       StageCanvas, StagePanel, FighterPanel and StarterStage (beat 'em ups),
                       WelcomeDialog, GuidedStart
@@ -230,6 +231,14 @@ A game with one level is stored as before. A game with more has two more keys in
 - The simulation only sends the event `story`, from the action `show_story` or from a spot the player reached. `ShooterRuntime` shows the text: it does not step the simulation while `StoryView` is open, and steps `TickerView` along with it. Afterwards it calls `story_ended`, which starts rules. So the simulation stays the same for recorded runs.
 - The end of a level or game waits until the last bubble is gone. `ShooterRuntime` remembers which spots were used, for the whole game.
 - `ShooterView.speaker_rect` says where a speaker is on the screen. Hosts set `pointer_provider`, so a click works as well as the fire button.
+
+**NPCs** are optional as well: `npcs: [{"id", "name", "look", "sprite", "radius", "move", "talk", "wants", "count", "thanks", "reward", "health", "hunted"}]` for the whole game, and `placed_npcs: [{"id", "npc", "x", "at" or "y"}]` in each level. `talk` and `thanks` are ids of story texts, `wants` is an own item, `reward` an own item or a power-up of the genre. `GameNpcs` is the only code that changes the lists.
+
+- `SimNpcs` (`sim.npcs`) holds what all genres share: meeting, talking, wishes, health, friendly fire. The simulations answer what differs: `sees_npc`, `is_beside`, `can_talk` (not during a fight in a beat 'em up), `npc_follows` and `npc_paces`. It uses no random numbers, and a game without NPCs runs exactly as before, so recorded runs still match.
+- `friendly_fire` and `stops_shots` begin as false. They are only changed by the actions `set_friendly_fire` and `set_friend_shots`, and go along in `carry_over()` with the NPCs that follow the player.
+- `target_of(e)` is the NPC an enemy goes after: every second enemy takes one with `hunted`, spread over all of them. In Wave Survival each target has its own step map, so enemies find their way around blocks to it.
+- `ShooterRuntime` keeps, for each level, who was met, helped or lost. An exit that a rule opened goes into the same memory as one opened with an item. So a quest from one level can be finished in another, and what it opened stays open until a new game.
+- The end of a level waits for an NPC in sight who was not met yet or can get what it wants (`is_anyone_waiting`), as it does for an open exit.
 
 The migration to v16 changes nothing in older designs.
 

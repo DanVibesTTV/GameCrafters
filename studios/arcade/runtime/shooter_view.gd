@@ -65,6 +65,12 @@ func on_event(event: GameEvent) -> void:
 				_floaters.append({"pos": frame.to_screen(event.data.get("pos", Vector2(120, 160))), "text": "%+d" % event.data["amount"], "life": 40})
 		&"enemy_healed":
 			_floaters.append({"pos": frame.to_screen(event.data["pos"]) + Vector2(4, -6), "text": "+%d" % event.data["amount"], "life": 30, "color": HEAL_COLOR})
+		&"npc_healed":
+			_floaters.append({"pos": frame.to_screen(event.data["pos"]) + Vector2(4, -6), "text": "+%d" % event.data["amount"], "life": 30, "color": HEAL_COLOR})
+		&"npc_hurt":
+			for i in 26 if event.data["lost"] else 8:
+				_particles.append({"pos": frame.to_screen(event.data["pos"]), "vel": Vector2.from_angle(randf() * TAU) * randf_range(20, 70),
+					"life": randi_range(10, 30), "color": [Color("ffd166"), Color("ff8fab"), Color.WHITE].pick_random()})
 		&"message":
 			_message = event.data.get("text", "")
 			_message_life = 90
@@ -109,6 +115,9 @@ func _watch_motion() -> void:
 		else:
 			# Enemies of a scrolling game face the ship.
 			_motion.watch(e["id"], e["pos"], Vector2.UP if frame.still else Vector2.DOWN, Vector2.RIGHT, e["heading"], states)
+	for n in sim.npcs.list:
+		if not art.npc_states(n["npc"]).is_empty():
+			_motion.watch(n["id"], n["pos"], Vector2.UP, Vector2.RIGHT, 0.0, art.npc_states(n["npc"]))
 	_motion.next_tick()
 
 
@@ -214,6 +223,11 @@ func _draw() -> void:
 		draw_rect(r, Color(c, 0.35 * blink))
 		draw_rect(r, Color(c, blink), false, 1.0)
 		draw_string(_font, r.position + Vector2(2, 8), PICKUP_LETTERS.get(pk["kind"], "?"), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, c)
+	for n in sim.npcs.list:
+		if sim.sees_npc(n):
+			var at := frame.to_screen(n["pos"])
+			art.draw_npc(self, n["npc"], at, 1.0, npc_tint(n), sim.tick, _motion.state_of(n["id"]))
+			_draw_npc_marks(n, at.floor() - Vector2(0, roundf(art.npc_size(n["npc"]).y / 2.0)))
 	for e in sim.enemies:
 		var tint := Color(3, 3, 3) if e.get("hit", 0) > 0 and (e.get("hit", 0) % 2 == 1) else Color.WHITE
 		art.draw_enemy(self, e["type"], frame.to_screen(e["pos"]), 1.0, tint, sim.tick, _motion.state_of(e["id"]), e["heading"])
@@ -240,6 +254,48 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, screen), Color(1, 1, 1, _flash / 20.0))
 	if _message_life > 0 and not _message.is_empty():
 		draw_string(_font, Vector2(0, screen.y / 2), _message, HORIZONTAL_ALIGNMENT_CENTER, screen.x, 16, Color.WHITE)
+
+
+## An NPC that was just hit flashes.
+func npc_tint(n: Dictionary) -> Color:
+	var since: int = sim.tick - n["hit"]
+	if since < 4:
+		return Color(2.5, 2.5, 2.5)
+	return Color(1.5, 0.8, 0.8) if n["safe"] > 0 and (sim.tick / 4) % 2 == 0 else Color.WHITE
+
+
+## Over an NPC: its health if it was hurt, and a bubble with "!" if it has
+## something to say, or with the item it wants. [param top]: just above its head.
+func _draw_npc_marks(n: Dictionary, top: Vector2) -> void:
+	if n["health"] < n["max_health"]:
+		var bar := Rect2(top - Vector2(8, 4), Vector2(16, 2))
+		draw_rect(bar.grow(1), Color(0, 0, 0, 0.7))
+		draw_rect(Rect2(bar.position, Vector2(maxf(1.0, roundf(16.0 * n["health"] / n["max_health"])), 2)), HEAL_COLOR)
+		top.y -= 6
+	var spec: Dictionary = sim.npcs.types[n["npc"]]
+	var wants: bool = n["met"] and sim.npcs.wants_something(n)
+	if not wants and (n["met"] or not sim.npcs.is_waiting(sim, n)):
+		return
+	# Not over the edge of the screen: then it hangs below.
+	var below := top.y < hud_height() + 18
+	var middle := top + Vector2(0, art.npc_size(n["npc"]).y + 11 if below else -11.0)
+	if not wants:
+		middle.y += roundf(sin(sim.tick / 10.0))
+	var wide := 9.0 if wants and spec["count"] > 1 else 7.0
+	var box := Rect2(middle - Vector2(wide, 7), Vector2(wide * 2, 14))
+	draw_rect(box.grow(1), Color("15172b"))
+	draw_rect(box, Color("f4f7ff"))
+	var tip := middle + Vector2(0, -10 if below else 10)
+	draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(3, 4 if below else -4), tip + Vector2(-3, 4 if below else -4)]), Color("f4f7ff"))
+	if not wants:
+		draw_rect(Rect2(middle + Vector2(-1, -5), Vector2(3, 6)), Color("e5484d"))
+		draw_rect(Rect2(middle + Vector2(-1, 3), Vector2(3, 2)), Color("e5484d"))
+		return
+	art.draw_item(self, spec["wants"], middle, 1.0, 11.0)
+	if spec["count"] > 1:
+		var text := "%d/%d" % [mini(sim.items.get(spec["wants"], 0), spec["count"]), spec["count"]]
+		draw_string_outline(_font, middle + Vector2(-20, 9), text, HORIZONTAL_ALIGNMENT_CENTER, 40, 8, 4, Color("15172b"))
+		draw_string(_font, middle + Vector2(-20, 9), text, HORIZONTAL_ALIGNMENT_CENTER, 40, 8, Color.WHITE)
 
 
 ## An own item that lies around.
@@ -308,13 +364,18 @@ func hud_height() -> float:
 
 
 ## Where a speaker is on the screen, or an empty rectangle if it is not there.
-## Of several enemies of a type, the one nearest to the player speaks.
+## Of several enemies or NPCs of a kind, the one nearest to the player speaks.
 func speaker_rect(who: String) -> Rect2:
 	var r := Rect2()
 	if who == "player":
 		r = _speaker_box("", sim.player_pos) if sim.player_lives > 0 else r
 	else:
 		var near := INF
+		for n in sim.npcs.list:
+			var box := _speaker_box(who, n["pos"])
+			if n["npc"] == who and n["pos"].distance_to(sim.player_pos) < near and _is_on_screen(box):
+				near = n["pos"].distance_to(sim.player_pos)
+				r = box
 		for e in sim.enemies:
 			var box := _speaker_box(who, e["pos"])
 			if e["type"] == who and e["pos"].distance_to(sim.player_pos) < near and _is_on_screen(box):
@@ -354,7 +415,7 @@ func _draw_hud(screen: Vector2) -> void:
 			bar_y += 7
 	_draw_items(Vector2(screen.x - 8, low - 12), 6, true)
 	if sim.finish_ticks > 0 and not sim.is_over():
-		draw_string(_font, Vector2(screen.x / 2 - 100, screen.y / 2), ("EXIT OPEN %d" if sim.sees_open_exit() else "PICK IT UP %d") % (sim.finish_ticks / ShooterSim.TICK_RATE + 1), HORIZONTAL_ALIGNMENT_CENTER, 200, 16, Color("5fd3f3"))
+		draw_string(_font, Vector2(screen.x / 2 - 100, screen.y / 2), ("EXIT OPEN %d" if sim.sees_open_exit() else ("PICK IT UP %d" if sim._sees_items() else "SOMEONE WAITS %d")) % (sim.finish_ticks / ShooterSim.TICK_RATE + 1), HORIZONTAL_ALIGNMENT_CENTER, 200, 16, Color("5fd3f3"))
 	if sim is ArenaSim:
 		var arena: ArenaSim = sim
 		var wait := arena.seconds_to_wave()
