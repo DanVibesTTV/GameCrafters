@@ -1,0 +1,540 @@
+{
+ "bpm": 170,
+ "sections": [
+  {
+   "name": "intro",
+   "next": "street",
+   "slices": [
+    {
+     "p": 0,
+     "mute": [
+      0,
+      1
+     ]
+    },
+    {
+     "p": 1
+    }
+   ],
+   "trigger": "Start on title or opening cutscene. Runs once into street. If skipped, go to street on next bar."
+  },
+  {
+   "name": "street",
+   "next": "street",
+   "slices": [
+    {
+     "p": 2,
+     "mute": [
+      0
+     ]
+    },
+    {
+     "p": 3
+    },
+    {
+     "p": 4
+    },
+    {
+     "p": 10
+    },
+    {
+     "p": 5
+    },
+    {
+     "p": 11,
+     "mute": [
+      1
+     ]
+    }
+   ],
+   "trigger": "Neon Row gameplay. Enter from intro automatically. Return here after ambush on next bar."
+  },
+  {
+   "name": "docks",
+   "next": "docks",
+   "slices": [
+    {
+     "p": 10,
+     "mute": [
+      0,
+      2
+     ],
+     "octave": {
+      "1": -1
+     }
+    },
+    {
+     "p": 11,
+     "octave": {
+      "0": -1,
+      "1": -1
+     }
+    },
+    {
+     "p": 2,
+     "mute": [
+      0,
+      7
+     ],
+     "octave": {
+      "1": -1
+     }
+    },
+    {
+     "p": 12,
+     "mute": [
+      2
+     ],
+     "octave": {
+      "0": -1
+     }
+    },
+    {
+     "p": 3,
+     "mute": [
+      1
+     ],
+     "octave": {
+      "0": -1
+     }
+    }
+   ],
+   "trigger": "Shipbreaking docks gameplay. Enter on next pattern as the level fades in. Return after ambush on next bar."
+  },
+  {
+   "name": "vault",
+   "next": "vault",
+   "slices": [
+    {
+     "p": 9,
+     "mute": [
+      1,
+      5
+     ],
+     "octave": {
+      "2": 1
+     }
+    },
+    {
+     "p": 0,
+     "mute": [
+      1,
+      4
+     ],
+     "octave": {
+      "0": 1
+     }
+    },
+    {
+     "p": 9,
+     "mute": [
+      0,
+      1,
+      6
+     ]
+    },
+    {
+     "p": 1,
+     "mute": [
+      1,
+      3
+     ],
+     "octave": {
+      "2": 1
+     }
+    },
+    {
+     "p": 2,
+     "mute": [
+      0,
+      1,
+      5,
+      6
+     ],
+     "octave": {
+      "2": 1
+     }
+    }
+   ],
+   "trigger": "Glass voice vault gameplay. Enter on next pattern. Return after ambush on next bar so the drums drop away cleanly."
+  },
+  {
+   "name": "undertow",
+   "next": "undertow",
+   "slices": [
+    {
+     "p": 9,
+     "mute": [
+      0
+     ],
+     "octave": {
+      "1": -1
+     }
+    },
+    {
+     "p": 3,
+     "mute": [
+      0,
+      2
+     ],
+     "octave": {
+      "1": -1
+     }
+    },
+    {
+     "p": 11,
+     "mute": [
+      0,
+      1
+     ]
+    },
+    {
+     "p": 6,
+     "mute": [
+      1
+     ],
+     "octave": {
+      "0": -1
+     }
+    },
+    {
+     "p": 10,
+     "mute": [
+      1,
+      7
+     ]
+    }
+   ],
+   "trigger": "The Underline: dark and sparse. Return after ambush on next bar."
+  },
+  {
+   "name": "furnace",
+   "next": "furnace",
+   "slices": [
+    {
+     "p": 14,
+     "mute": [
+      2
+     ],
+     "octave": {
+      "0": -1
+     }
+    },
+    {
+     "p": 8,
+     "mute": [
+      0
+     ]
+    },
+    {
+     "p": 4,
+     "octave": {
+      "1": -1
+     }
+    },
+    {
+     "p": 13,
+     "mute": [
+      0
+     ]
+    },
+    {
+     "p": 7,
+     "octave": {
+      "0": -1
+     }
+    }
+   ],
+   "trigger": "The Heatworks: full drums, low brass. Return after ambush on next bar."
+  },
+  {
+   "name": "spire",
+   "next": "spire",
+   "slices": [
+    {
+     "p": 6,
+     "mute": [
+      0
+     ]
+    },
+    {
+     "p": 7
+    },
+    {
+     "p": 12
+    },
+    {
+     "p": 8
+    },
+    {
+     "p": 5,
+     "octave": {
+      "2": 1
+     }
+    },
+    {
+     "p": 13,
+     "mute": [
+      1
+     ]
+    }
+   ],
+   "trigger": "Broadcast Spire gameplay. Enter on next pattern as the lift doors open. Return after ambush on next bar."
+  },
+  {
+   "name": "ambush",
+   "next": "ambush",
+   "slices": [
+    {
+     "p": 4,
+     "rows": 32,
+     "mute": [
+      0,
+      2
+     ]
+    },
+    {
+     "p": 12,
+     "from": 32,
+     "rows": 32,
+     "mute": [
+      2
+     ]
+    },
+    {
+     "p": 10,
+     "rows": 32,
+     "mute": [
+      0
+     ],
+     "octave": {
+      "1": 1
+     }
+    },
+    {
+     "p": 5,
+     "from": 32,
+     "rows": 32
+    }
+   ],
+   "trigger": "Screen lock or enemy wave in any world. Enter on next beat. When the wave is cleared, return to the current world on next bar."
+  },
+  {
+   "name": "boss",
+   "next": "boss",
+   "slices": [
+    {
+     "p": 12,
+     "mute": [
+      0
+     ],
+     "octave": {
+      "1": -1
+     }
+    },
+    {
+     "p": 6,
+     "octave": {
+      "0": -1
+     }
+    },
+    {
+     "p": 11,
+     "rows": 32,
+     "mute": [
+      0,
+      2
+     ]
+    },
+    {
+     "p": 4,
+     "from": 32,
+     "rows": 32
+    },
+    {
+     "p": 7,
+     "octave": {
+      "1": -1
+     }
+    },
+    {
+     "p": 8,
+     "mute": [
+      2
+     ]
+    }
+   ],
+   "trigger": "World bosses on all routes. Enter on next bar when the health bar appears. Leave on next bar after the knockout."
+  },
+  {
+   "name": "truth",
+   "next": "truth",
+   "slices": [
+    {
+     "p": 1,
+     "mute": [
+      1,
+      3,
+      4
+     ],
+     "octave": {
+      "0": -1
+     }
+    },
+    {
+     "p": 9,
+     "mute": [
+      0,
+      1,
+      5,
+      6,
+      7
+     ]
+    },
+    {
+     "p": 0,
+     "mute": [
+      0,
+      1
+     ],
+     "octave": {
+      "2": 1
+     }
+    }
+   ],
+   "trigger": "Nell reveal before the last boss. Enter immediately when the copied voice cuts out. Hold through dialogue, then go to duel on next bar."
+  },
+  {
+   "name": "duel",
+   "next": "duel",
+   "slices": [
+    {
+     "p": 13,
+     "mute": [
+      1
+     ]
+    },
+    {
+     "p": 6,
+     "octave": {
+      "0": 1
+     }
+    },
+    {
+     "p": 12
+    },
+    {
+     "p": 9,
+     "rows": 32,
+     "mute": [
+      1
+     ]
+    },
+    {
+     "p": 5,
+     "from": 32,
+     "rows": 32
+    },
+    {
+     "p": 7,
+     "octave": {
+      "1": -1
+     }
+    },
+    {
+     "p": 14
+    }
+   ],
+   "trigger": "Final fight with the real Nell. Enter from truth on next bar as control returns. Go to overload when the transmitter is exposed."
+  },
+  {
+   "name": "overload",
+   "next": "overload",
+   "slices": [
+    {
+     "p": 8,
+     "rows": 32,
+     "octave": {
+      "0": 1
+     }
+    },
+    {
+     "p": 14,
+     "from": 32,
+     "rows": 32,
+     "mute": [
+      2
+     ]
+    },
+    {
+     "p": 13,
+     "rows": 32,
+     "octave": {
+      "1": 1
+     }
+    },
+    {
+     "p": 12,
+     "from": 32,
+     "rows": 32,
+     "octave": {
+      "0": 1
+     }
+    }
+   ],
+   "trigger": "Transmitter-breaking finale. Enter on next beat when it is exposed. Go to free immediately on the destroying hit."
+  },
+  {
+   "name": "free",
+   "next": "",
+   "slices": [
+    {
+     "p": 13
+    },
+    {
+     "p": 14,
+     "octave": {
+      "2": 1
+     }
+    },
+    {
+     "p": 1,
+     "mute": [
+      1
+     ]
+    }
+   ],
+   "trigger": "Transmitter destroyed and voices return. Enter immediately under the blast sound. Plays once through the ending, then stops."
+  },
+  {
+   "name": "defeat",
+   "next": "",
+   "slices": [
+    {
+     "p": 9,
+     "rows": 32,
+     "mute": [
+      1,
+      2,
+      5,
+      6,
+      7
+     ],
+     "octave": {
+      "0": -1
+     }
+    },
+    {
+     "p": 0,
+     "from": 32,
+     "rows": 32,
+     "mute": [
+      0,
+      1
+     ]
+    }
+   ],
+   "trigger": "Kit is knocked out with no continues. Enter immediately. Plays once and stops. On retry, restart the current world immediately."
+  }
+ ]
+}

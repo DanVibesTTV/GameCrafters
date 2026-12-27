@@ -71,11 +71,11 @@ func resume() -> bool:
 	return true
 
 
-## Puts a finished game back to READY so it can be played again.
+## Puts a game back to READY so it can be played (again).
 func restart() -> bool:
 	if lifecycle.is_in(GameLifecycle.State.RUNNING) or lifecycle.is_in(GameLifecycle.State.PAUSED):
 		lifecycle.transition(GameLifecycle.State.FINISHED)
-	if not lifecycle.transition(GameLifecycle.State.READY):
+	if not lifecycle.is_in(GameLifecycle.State.READY) and not lifecycle.transition(GameLifecycle.State.READY):
 		return false
 	_on_initialize()
 	return true

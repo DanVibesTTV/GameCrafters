@@ -196,6 +196,24 @@ func test_a_quest_without_texts() -> void:
 
 ## The fetch quest across two levels: an NPC in level 1 wants the key from level 2,
 ## and then the way to level 3 opens.
+## Hosts with saved games or level codes start in the middle (ShooterRuntime.start_with).
+func test_starting_in_the_middle() -> void:
+	for scroll in SCROLLS:
+		var rt := _runtime(_game(scroll, {"wants": "item-1"}, 2))
+		check.call(rt.restart() and not rt.sim.npcs.list[0]["met"], "a normal start knows nothing of the NPC (%s)" % scroll)
+		rt.start_with = {"level": "level-1", "carried": {"items": {"item-1": 1}}, "npcs": {"level-1": {"npc-at-1": {"met": true, "helped": true}}}, "helped": ["npc-1"]}
+		check.call(rt.restart(), "a game can start with what only older hosts bring (%s)" % scroll)
+		rt.set_physics_process(false)
+		check.call(rt.sim.npcs.list[0]["helped"] and rt.sim.npcs.helped == ["npc-1"], "the quest is done (%s)" % scroll)
+		check.call(not rt.sim.npcs.friendly_fire and not rt.sim.npcs.stops_shots, "and friendly fire is as at the start (%s)" % scroll)
+		_visit(rt)
+		check.call(rt.sim.items.get("item-1", 0) == 1, "the NPC does not take the item again (%s)" % scroll)
+		rt.start_with = {}
+		rt.restart()
+		check.call(not rt.sim.npcs.list[0]["met"] and rt.sim.npcs.helped.is_empty(), "a new game forgets it (%s)" % scroll)
+		rt.free()
+
+
 func test_coming_back_to_a_level() -> void:
 	for scroll in SCROLLS:
 		var doc := _game(scroll, {"wants": "item-1"}, 3)

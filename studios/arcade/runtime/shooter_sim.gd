@@ -79,7 +79,7 @@ var multiplier := 1.0
 var outcome := ""
 var level_complete_sent := false
 ## What the player brings from the level before (see [method carry_over]). Set
-## before [method setup]; empty in the first level.
+## before [method setup]; empty in the first level. What is missing in it is as at the start.
 var carried := {}
 ## The game's own items (GameItems.catalog), and how many the player has: id -> count.
 var item_types := {}
@@ -219,15 +219,15 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 	if carried.is_empty():
 		_dispatch(ShooterBlocks.EVENT_GAME_START, {})
 	else:
-		score = carried["score"]
-		multiplier = carried["multiplier"]
-		player_lives = carried["lives"]
-		weapon = carried["weapon"]
-		shield = carried["shield"]
-		interpreter.variables = carried["variables"].duplicate()
-		items = carried["items"].duplicate()
-		npcs.friendly_fire = carried["friendly_fire"]
-		npcs.stops_shots = carried["stops_shots"]
+		score = carried.get("score", 0)
+		multiplier = carried.get("multiplier", multiplier)
+		player_lives = carried.get("lives", player_lives)
+		weapon = carried.get("weapon", weapon)
+		shield = carried.get("shield", shield)
+		interpreter.variables = carried.get("variables", {}).duplicate()
+		items = carried.get("items", {}).duplicate()
+		npcs.friendly_fire = carried.get("friendly_fire", false)
+		npcs.stops_shots = carried.get("stops_shots", false)
 	_dispatch(ShooterBlocks.EVENT_LEVEL_START, {})
 
 
