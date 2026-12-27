@@ -4,8 +4,8 @@ extends SceneTree
 ## published game. Reports the way it took, time, health and lives.
 ##   godot --headless --path . --script res://tools/off_air_walk.gd -- [route] [runs]
 ## Routes: "full" (default) finds everything, "fast" takes every short way and
-## leaves the optional quest, "miss" walks past the quest doors the first time
-## and never looks for tapes, "codes" is "full", but starts every level anew from
+## leaves the optional quest, "miss" walks past the quest doors and the people the
+## first time and never looks for tapes, "codes" is "full", but starts every level anew from
 ## its level code, as if the player had typed it in.
 
 const GAME := "res://teasers/off_air/off-air.gwgame"
@@ -55,6 +55,7 @@ func _initialize() -> void:
 			quit(1)
 			return
 		rt.rule_error.connect(func(m): print("RULE ERROR ", m); failed = true)
+		rt.game_event.connect(func(e): if e.type == &"npc_hurt": print("  ", e.data["npc"], " hurt", " and LOST" if e.data["lost"] else ""))
 		rt.game_event.connect(func(e): if e.type == &"story": seen[e.data["story"]] = true)
 		if use_codes:
 			rt.level_opening.connect(func(id, carried): code = OffAirCode.encode(id, carried))
@@ -158,6 +159,9 @@ func _controls(sim: BrawlerSim) -> Dictionary:
 					if absf(p["pos"].x - me.x) < 28 and absf(p["pos"].y - me.y) < 8:
 						return {"x": signf(p["pos"].x - me.x), "fire": sim.tick % 6 < 3}
 					return _walk(me, p["pos"] - Vector2(20, 0))
+		for n in sim.npcs.list:
+			if sim.npcs.is_waiting(sim, n) and sim.sees_npc(n) and (route != "miss" or n["npc"] == "dial"):
+				return _walk(me, n["pos"] - Vector2(16, 0)) if not sim.is_beside(n) else {}
 		var out := {}
 		var door: Array = DOORS.get(id, ["", ""])
 		if sim.items.get(door[1], 0) > 0 and (route != "miss" or passed.has(id)):

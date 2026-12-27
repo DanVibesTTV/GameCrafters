@@ -19,11 +19,11 @@ This page gives the story away.
 
 The doors are there from the first visit, and say what they need.
 
-- **Train fuse:** the train in 4-1 has none. The announcer there gives Kit a shop key, and the way out leads up to 1-1. Dial's shop is the door under the FM sign. Its fuse starts the train.
-- **Fuel cell:** the lift in 5-1 needs one. Wren gives Kit a dock pass, and the way out leads to 2-1. The cell is in Yard 9.
+- **Train fuse:** the train in 4-1 has none. Odile, the announcer, gives Kit a shop key, and the way out leads up to 1-1. Dial's shop is the door under the FM sign. The Mutes go after Dial, so Kit has to protect him. Then he swaps the key for the fuse and adds a life. If he is beaten, the fuse is still there, but no life. The train starts when Kit uses the fuse on it or brings it to Odile.
+- **Fuel cell:** the lift in 5-1 needs one. Wren gives Kit a dock pass, and the way out leads to 2-1. The cell is in Yard 9. It works on the lift, or Wren takes it.
 - **Mum's tape (optional):** a badge in a crate in 4-2 opens Lost Voices in 3-1. The tape adds a life, points and a scene to the ending.
 
-A player who walks past a door on the way back finds stairs down, in that level and the next one. The variables `under`, `works` and `train` say that Kit has been to 4-1, 5-1 and 4-2; levels use them to skip their opening and send different guards.
+Whoever runs past Odile or Wren finds their key at the start of the level it is for. A player who walks past a door on the way back finds stairs down, in that level and the next one. The variables `under`, `works` and `train` say that Kit has been to 4-1, 5-1 and 4-2; levels use them to skip their opening and send different guards.
 
 ## Level codes
 

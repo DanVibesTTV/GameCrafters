@@ -2,6 +2,8 @@
 // back to earlier worlds:
 //   Train fuse   4-1 gives the shop key -> 1-1 opens Dial's shop (1-4) -> its fuse starts the train in 4-1
 //   Fuel cell    5-1 gives the dock pass -> 2-1 opens Yard 9 (2-4) -> its fuel runs the lift in 5-1
+// Odile (4-1) and Wren (5-1) give the keys and want the thing for them. Dial (1-4)
+// wants the shop key for the fuse, and needs protection until the room is clear.
 //   Mum's tape   optional: a badge in 4-2 -> 3-1 opens Lost Voices (3-4)
 // Variables: under, train and works are 1 once 4-1, 4-2 and 5-1 were reached,
 // fused, fueled and sung once the thing of a quest was found.
@@ -11,6 +13,11 @@ module.exports=({definition,plan:{foe,cast,song},make})=>{
  const set=(v,value)=>block('set_var',{var:v,value}),take=item=>block('take_own_item',{item,count:1}),send=wave=>block('send_wave',{wave}),open=exit=>block('open_exit',{exit}),segment=segment=>block('segment_is',{segment}),lives=amount=>block('add_lives',{amount});
  const yes=v=>variable(v,'>=',1),not=v=>variable(v,'==',0);
  const level=id=>{let l=definition.levels.find(l=>l.id===id);return l.data||definition};
+ const met=npc=>block('npc_is',{npc}),helped=npc=>block('npc_was_helped',{npc});
+ definition.npcs=[];
+ // Someone to meet. What is not named here is as in a new NPC of the editor.
+ function npc(id,name,more){definition.npcs.push({id,name,look:'worker',sprite:'oa-'+id,radius:7,move:'stay',talk:'',wants:'',count:1,thanks:'',reward:'',health:0,hunted:false,...more})}
+ const stand=(D,id,x,y=160)=>(D.placed_npcs??=[]).push({id:'at-'+id,npc:id,x,y});
  function wave(D,id,seg,[letters,spawn,gap,path='default',next_left=0,pace=105,strength=97],cue=false){
   let groups=[];for(let ch of letters){let type=foe[ch];if(groups.at(-1)?.type===type)groups.at(-1).count++;else groups.push({type,count:1})}
   D.waves.push({id,name:cue?'Reinforcements':/[A-Z]/.test(letters)?cast[foe[letters]][0]:'Patrol '+(D.waves.length+1),segment:seg,groups,spawn,delay:0,next_left,path,speed:pace,strength,gap,on_cue:cue})
@@ -52,13 +59,14 @@ module.exports=({definition,plan:{foe,cast,song},make})=>{
   'O [chalk] EVERY STATION. EVERY DAY. I NEVER GOT A TICKET FOR IT.'
  ]);
  story('back-neon','Home again',['K Neon Row. I can see my own window from here.','N The repair shop is under the FM sign, one block on. The key is in your bag. Careful, the Mutes followed you up.']);
- story('dial-in','House call',['D Shop is shut. Unless that is Odile\'s key.','K She needs a fuse for the train.','D She always needs a fuse for the train. Get rid of your friends first, will you?']);
+ story('dial-in','House call',['D Shop is shut. Unless that is Odile\'s key.','K She needs a fuse for the train.','D She always needs a fuse for the train. Get rid of your friends first, will you? And keep them off me.']);
  story('dial-out','One good fuse',[
   'D Last one in the city. Tell her I kept her recording. The real one. From before.',
   'K You could tell her yourself.',
   'D Get that train running, and I will.',
   'D One more thing. That sister of yours, on the radio. She never breathes in before she talks. Did you notice?'
  ]);
+ story('dial-safe','Still standing',['D Thirty years of repairs, and the first customer who fixes something for me.']);
  story('train','All aboard',['O [chalk] FUSE BOX. FIRST DOOR. HOLD UP.','K Dial kept your voice. He says he will bring it down.','S Odile wipes the wall clean. She does not write anything for a while.']);
  story('badge','A borrowed face',['K A Choir badge. There was a door in Cold Storage that asked for one.','N Leave it. It is only lost property.','K You never told me to leave anything before.','N The stairs at the end of the platform go up to Cold Storage. If you must.']);
  story('letters','Lost property',['K Shelves and shelves. Every voice nobody paid for.','N Please hurry, Kit.']);
@@ -97,15 +105,17 @@ module.exports=({definition,plan:{foe,cast,song},make})=>{
  };
 
  // --- World 4: The Underline -------------------------------------------------------
- area('u0',27,'oa0','street','undertow',long([['um','right',.8],['uu','both',.5]],[['urm','both',.5],['hu','right',.8]]),({R,prop,exit,deco,total})=>{
+ area('u0',27,'oa0','street','undertow',long([['um','right',.8],['uu','both',.5]],[['urm','both',.5],['hu','right',.8]]),({D,R,prop,exit,total})=>{
   exit('train-a','Night train','door','u1',150,'fuse');exit('train-b','Night train, rear','door','u1',total-60,'fuse');
-  prop(262,216,'aid','barrel');prop(520,184,'meal');deco('odile',total-112,158,'between',true);
+  prop(262,216,'aid','barrel');prop(520,184,'meal');stand(D,'odile',total-112);
   R('level_start',not('under'),say('line-zero'),say(news.u0));
-  R('level_start',has('fuse'),say('train'));
+  R('level_start',all(has('fuse'),helped('dial')),say('train'));
+  R('level_start',all(has('fuse'),no(helped('dial'))),msg('FUSE IN HAND   UP AT THE TRAIN'));
   R('level_start',all(yes('under'),not('fused')),msg('CLEAR THE PLATFORM'));
   R('level_start',null,set('under',1));
-  R('level_complete',all(not('fused'),no(has('shopkey'))),gift('shopkey'),mark(500),sfx('signal'));
-  R('level_complete',not('fused'),say('odile'));
+  R('npc_met',all(met('odile'),not('fused'),no(has('shopkey'))),gift('shopkey'),mark(500),sfx('signal'));
+  R('npc_helped',met('odile'),open('train-a'),open('train-b'),sfx('signal'));
+  R('level_complete',all(not('fused'),no(has('shopkey'))),msg('TALK TO ODILE'));
   R('level_complete',yes('fused'),msg('UP AT THE TRAIN'));
   R('exit_taken',null,mark(400));
  });
@@ -134,14 +144,15 @@ module.exports=({definition,plan:{foe,cast,song},make})=>{
  }}));
 
  // --- World 5: The Heatworks -------------------------------------------------------
- area('h0',36,'oa3','arcade','furnace',long([['cm','right',.8],['cr','both',.5]],[['hcm','both',.7],['uc','both',.5]]),({R,prop,exit,deco,total})=>{
+ area('h0',36,'oa3','arcade','furnace',long([['cm','right',.8],['cr','both',.5]],[['hcm','both',.7],['uc','both',.5]]),({D,R,prop,exit,total})=>{
   exit('lift-a','Boiler lift','stairs','h1',150,'fuel');exit('lift-b','Boiler lift, back','stairs','h1',total-60,'fuel');
-  prop(230,216,'aid','barrel');prop(520,184,'meal');deco('wren',344,158,'between',true);
+  prop(230,216,'aid','barrel');prop(520,184,'meal');stand(D,'wren',total-112);
   R('level_start',not('works'),say('heat'),say(news.h0));
   R('level_start',has('fuel'),say('lift'));
   R('level_start',null,set('works',1));
-  R('segment_cleared',all(segment('h0-0'),not('fueled'),no(has('pass'))),gift('pass'),mark(500),sfx('signal'),say('wren'));
-  R('level_complete',not('fueled'),msg('BACK TO BREAKER QUAY'));
+  R('npc_met',all(met('wren'),not('fueled'),no(has('pass'))),gift('pass'),mark(500),sfx('signal'));
+  R('npc_helped',met('wren'),open('lift-a'),open('lift-b'),sfx('signal'));
+  R('level_complete',all(not('fueled'),no(has('pass'))),msg('TALK TO WREN'));
   R('level_complete',yes('fueled'),msg('UP AT THE LIFT'));
   R('exit_taken',null,mark(400));
  });
@@ -157,10 +168,14 @@ module.exports=({definition,plan:{foe,cast,song},make})=>{
  }}));
 
  // --- The rooms -------------------------------------------------------------------
- area('r0',3,'u0','street','street',room(['um','right',.7],['uur','both',.6]),({R,prop,deco})=>{
-  prop(330,166,'power');prop(96,212,'meal','barrel');deco('dial',262,158,'between',true);
+ area('r0',3,'u0','street','street',room(['um','right',.7],['uur','both',.6]),({D,R,prop})=>{
+  prop(330,166,'power');prop(96,212,'meal','barrel');stand(D,'dial',262);
   R('level_start',not('fused'),say('dial-in'));
-  R('wave_destroyed',all(iswave('r0-0-1'),not('fused')),gift('fuse'),take('shopkey'),set('fused',1),mark(1500),sfx('signal'),say('dial-out'));
+  R('segment_started',not('fused'),msg('PROTECT DIAL'));
+  R('level_complete',not('fused'),msg('TALK TO DIAL'));
+  R('npc_helped',met('dial'),set('fused',1),lives(1),mark(1500),sfx('signal'));
+  // Nobody gets stuck without him, but there is no extra life.
+  R('npc_lost',all(met('dial'),not('fused')),gift('fuse'),take('shopkey'),set('fused',1),msg('HE LEFT YOU THE FUSE'));
  });
  area('r1',12,'h0','harbor','docks',room(['hc','right',.9],['chc','both',.9]),({R,prop})=>{
   prop(330,166,'life');prop(96,212,'meal','barrel');
@@ -173,15 +188,21 @@ module.exports=({definition,plan:{foe,cast,song},make})=>{
   R('wave_destroyed',all(iswave('r2-0-1'),not('sung')),gift('lullaby'),take('badge'),set('sung',1),lives(1),mark(3000),sfx('signal'),say('mum'));
  });
 
+ npc('odile','Odile',{talk:'odile',wants:'fuse'});
+ npc('dial','Dial',{talk:'dial-safe',wants:'shopkey',thanks:'dial-out',reward:'fuse',health:70,hunted:true});
+ npc('wren','Wren',{talk:'wren',wants:'fuel'});
+
  // --- What changes in the first worlds ----------------------------------------------
  // Each has a locked door from the start, and stairs down that open once Kit has
  // come up them, so that nobody who walks past the door has to play a world again.
- function returns({main,detour,door,back,to,when,todo,words,hint,guards}){
+ function returns({main,detour,door,back,to,when,todo,words,hint,guards,skipped}){
   let D=level(main),total=D.segments.reduce((n,s)=>n+s.length,0);
   const R=(...r)=>rule(D.rules,...r);
   D.exits.push({look:'door',open:false,...door});
   D.exits.push({id:'down-a',name:back,look:'stairs_down',to,x:100,open:false},{id:'down-b',name:back,look:'stairs_down',to,x:total-112,open:false});
   R('level_start',when,open('down-a'),open('down-b'));
+  // Whoever ran past the person with the key finds it here.
+  if(skipped)R('level_start',all(when,not(skipped[0]),no(has(door.needs))),gift(door.needs),msg(skipped[1]));
   if(words)R('level_start',all(when,todo),say(words));
   if(guards){
    wave(D,'guards-'+main,D.segments[0].id,guards,true);
@@ -194,9 +215,9 @@ module.exports=({definition,plan:{foe,cast,song},make})=>{
   rule(D.rules,'level_start',when,open('down-a'),msg('WRONG WAY?  STAIRS DOWN'));
  }
  returns({main:'oa0',detour:'oa1',door:{id:'shop',name:'Dial Repairs',to:'r0',x:404,needs:'shopkey',keeps:true},back:'Down to Line 0',to:'u0',
-  when:yes('under'),todo:all(not('fused'),has('shopkey')),words:'back-neon',hint:news.shop,guards:['uu','both',.6]});
+  when:yes('under'),todo:all(not('fused'),has('shopkey')),words:'back-neon',hint:news.shop,guards:['uu','both',.6],skipped:['fused','ODILE LEFT A KEY FOR YOU']});
  returns({main:'oa3',detour:'oa4',door:{id:'yard',name:'Yard 9',look:'alley',to:'r1',x:668,needs:'pass',keeps:true},back:'Down to the Heatworks',to:'h0',
-  when:yes('works'),todo:all(not('fueled'),has('pass')),words:'back-quay',hint:news.yard,guards:['cu','both',.6]});
+  when:yes('works'),todo:all(not('fueled'),has('pass')),words:'back-quay',hint:news.yard,guards:['cu','both',.6],skipped:['fueled','WREN LEFT A PASS FOR YOU']});
  returns({main:'oa6',detour:'oa7',door:{id:'letters',name:'Lost Voices',to:'r2',x:481,needs:'badge',keeps:true},back:'Down to Line 0',to:'u1',
   when:yes('train'),todo:all(not('sung'),has('badge')),words:'',hint:news.lost,guards:null});
 };
