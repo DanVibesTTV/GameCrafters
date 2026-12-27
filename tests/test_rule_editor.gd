@@ -63,6 +63,18 @@ func test_comet_crown_rules_all_editable() -> void:
 	check.call(JSON.stringify(rules) == before, "showing rules leaves them unchanged")
 
 
+func test_numbers_show_two_decimals() -> void:
+	var rule := {"event": "game_start", "actions": [{"block": "add_multiplier", "params": {"value": 0.25}}]}
+	var row := _row(rule)
+	await _settle()
+	var spin: SpinBox = row.find_children("*", "SpinBox", true, false)[0]
+	check.call(spin.get_line_edit().text == "0.25", "0.25 shows as 0.25, not %s" % spin.get_line_edit().text)
+	spin.get_line_edit().text = "1.75"
+	spin.apply()
+	check.call(is_equal_approx(rule["actions"][0]["params"]["value"], 1.75), "a typed 1.75 is kept")
+	row.queue_free()
+
+
 func test_unknown_blocks_stay_read_only() -> void:
 	var lib := ShooterBlocks.library()
 	check.call(not RuleRow.can_show({"event": "game_start", "actions": [{"block": "launch_rocket"}]}, lib), "unknown action")
