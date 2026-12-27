@@ -38,7 +38,8 @@ static func _sim(def: Dictionary) -> BrawlerSim:
 ## A sim whose fight never ends by itself, with these enemies: [type, x, y].
 static func _arena(list: Array, changes := {}) -> BrawlerSim:
 	var sim := _sim(_definition(changes))
-	sim._segment_begun = true
+	sim._begun[0] = true
+	sim.fighting = true
 	sim._wave_tick = 1 << 40  # the stage waits
 	sim._order = ["none"]
 	for one in list:

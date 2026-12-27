@@ -42,11 +42,12 @@ var start_level := ""
 ## For hosts with saved games or level codes: where the next [method restart]
 ## begins instead, or {} for the start of the game.
 ##   level: the id of a level
-##   carried: what the player brings (ShooterSim.carried)
+##   carried: what the player brings (ShooterSim.carry_over)
 ##   unlocked: level id -> ids of exits that were opened there
 ##   npcs: level id -> what its NPCs remember (SimNpcs.memory)
 ##   helped: ids of the NPCs that got what they wanted
-##   done: ids of the levels the map shows as finished
+##   done: ids of the levels that were beaten, which the map shows as finished
+##   switches: ids of the story switches that are on -> true
 var start_with := {}
 ## The map between two levels while it shows, or null.
 var map: LevelMapView
@@ -74,6 +75,11 @@ var _end_tick := 0
 ## Levels the player has been through, and the ways between them ([from, to] ids).
 var _done := []
 var _walked := []
+## Levels that were beaten: id -> true. One that the player left by an exit is done, but not beaten.
+var _beaten := {}
+## In a playtest that starts in the middle: the levels that would have been played
+## before, as level id -> the one before it. So makers can try walking back.
+var _assumed := {}
 ## What items did in each level, which stays for the whole game: level id -> ids of
 ## placed items that were taken, and of exits that were opened.
 var _taken := {}
@@ -82,6 +88,8 @@ var _unlocked := {}
 ## wanted in any level.
 var _npcs := {}
 var _helped := []
+## Story switches that are on, for the whole game: id -> true.
+var _switches := {}
 ## Ticks played in the levels before.
 var _ticks_before := 0
 
@@ -198,9 +206,14 @@ func _on_initialize() -> PackedStringArray:
 	_unlocked = start_with.get("unlocked", {}).duplicate(true)
 	_npcs = start_with.get("npcs", {}).duplicate(true)
 	_helped = start_with.get("helped", []).duplicate()
+	_switches = start_with.get("switches", {}).duplicate()
 	_done = start_with.get("done", []).duplicate()
 	for i in range(1, _done.size()):
 		_walked.append([_done[i - 1], _done[i]])
+	_beaten.clear()
+	for id in _done:
+		_beaten[id] = true
+	_assume_way_to(first if _done.is_empty() else "")
 	if level_id != first or sim:
 		var errors := _load_level(first, carried)
 		if not errors.is_empty():
@@ -209,9 +222,28 @@ func _on_initialize() -> PackedStringArray:
 	return PackedStringArray()
 
 
+func _assume_way_to(id: String) -> void:
+	_assumed.clear()
+	var levels := GameLevels.list(definition)
+	while id != "" and id != levels[0]["id"] and not _assumed.has(id):
+		var at := levels.find_custom(func(l): return l["next"] == [id])
+		if at < 0:
+			return
+		_assumed[id] = levels[at]["id"]
+		id = levels[at]["id"]
+
+
+## The level that the player came from and can walk back to, or "".
+func _level_before() -> String:
+	for i in range(_walked.size() - 1, -1, -1):
+		if _walked[i][1] == level_id and GameLevels.next_of(definition, _walked[i][0]) == level_id:
+			return _walked[i][0]
+	return _assumed.get(level_id, "")
+
+
 ## Sets up the simulation of the loaded level. [param carried]: what the player
-## brings from the level before.
-func _begin_level(carried: Dictionary) -> void:
+## brings from the level before. [param from_end]: the player walks back into it.
+func _begin_level(carried: Dictionary, from_end := false) -> void:
 	_end_tick = 0
 	_drop_story()
 	if music:
@@ -230,6 +262,11 @@ func _begin_level(carried: Dictionary) -> void:
 	sim.heard = _heard.get_or_add(level_id, [])
 	sim.npcs.memory = _npcs.get_or_add(level_id, {})
 	sim.npcs.helped = _helped
+	sim.switches = _switches
+	sim.beaten = _beaten.has(level_id) or level_id in _assumed.values()
+	if sim is BrawlerSim:
+		sim.from_end = from_end
+		sim.level_before = _level_before() != ""
 	sim.last_level = GameLevels.next_of(definition, level_id) == ""
 	sim.setup(level, program)
 	sim.interpreter.rule_fired.connect(func(e, i): rule_fired.emit(e, i))
@@ -335,9 +372,9 @@ func step_once(controls: Dictionary) -> void:
 		return  # the end of the level waits, too
 	if not sim.is_over() or not lifecycle.is_in(GameLifecycle.State.RUNNING):
 		return
-	if sim.outcome == "win" and _next_level() != "":
+	if sim.outcome in ["win", "back"] and _next_level() != "":
 		_end_tick += 1
-		if _end_tick >= (EXIT_TICKS if sim.exit_to != "" else LEVEL_END_TICKS):
+		if sim.outcome == "back" or _end_tick >= (EXIT_TICKS if sim.exit_to != "" else LEVEL_END_TICKS):
 			_open_map()
 		return
 	var results := sim.results()
@@ -439,6 +476,8 @@ func _drop_story() -> void:
 
 ## Where the player goes from the level just finished, or "" if the game ends.
 func _next_level() -> String:
+	if sim.outcome == "back":
+		return _level_before()
 	return sim.exit_to if GameLevels.index_of(definition, sim.exit_to) >= 0 else GameLevels.next_of(definition, level_id)
 
 
@@ -447,9 +486,14 @@ func _open_map() -> void:
 		sounds.reset()
 	var from := GameLevels.index_of(definition, level_id)
 	var to := GameLevels.index_of(definition, _next_level())
-	for entry in [[_done, level_id], [_walked, [level_id, _next_level()]]]:
-		if not entry[1] in entry[0]:
-			entry[0].append(entry[1])
+	if sim.outcome == "win":
+		if not level_id in _done:
+			_done.append(level_id)
+		if sim.exit_to == "" or sim.level_complete_sent:
+			_beaten[level_id] = true
+		# The way used last comes last.
+		_walked.erase([level_id, _next_level()])
+		_walked.append([level_id, _next_level()])
 	map = LevelMapView.new()
 	_drop_story()
 	map.setup(definition, view.art, frame.screen_size(), from, to, {"score": sim.score, "lives": sim.player_lives}, _done, _walked)
@@ -467,6 +511,7 @@ func _close_map() -> void:
 
 func _go_to_next_level() -> void:
 	var carried := sim.carry_over()
+	var back := sim.outcome == "back"
 	_ticks_before += sim.tick
 	_close_map()
 	var errors := _load_level(_next_level(), carried)
@@ -474,7 +519,7 @@ func _go_to_next_level() -> void:
 		rule_error.emit(" ".join(errors))
 		_finish(sim.results())
 		return
-	_begin_level(carried)
+	_begin_level(carried, back)
 	_on_start()
 
 

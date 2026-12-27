@@ -103,8 +103,15 @@ var npcs := SimNpcs.new()
 var exits: Array[Dictionary] = []
 ## The level that the exit the player took leads to, or "".
 var exit_to := ""
+## Ids of the story switches that are on -> true. The runtime keeps them for the
+## whole game (see [GameSwitches]).
+var switches := {}
+## "Player moves on from the level" was sent.
+var _moved_on := false
 ## Ticks until the beaten level ends, or -1 before that.
 var finish_ticks := -1
+## True if the player beat this level before.
+var beaten := false
 ## False when another level follows, so winning this one does not end the game.
 var last_level := true
 
@@ -169,6 +176,7 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 	scroll_speed = float(f.get("scroll_speed", 30))
 	var p: Dictionary = definition["player"]
 	player_pos = Vector2(p.get("x", field.x / 2), p.get("y", field.y - 30))
+	_take_place()
 	player_speed = float(p.get("speed", 100))
 	player_drift = ShooterBlocks.INERTIA[p.get("inertia", "none")]
 	player_lives = int(p.get("lives", 3))
@@ -210,8 +218,8 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 		exits.append(e.merged({"top": LevelExits.is_top(e), "open": e["open"] or e["id"] in unlocked}, true))
 	item_types = GameItems.catalog(definition)
 	inventory = GameItems.has_inventory(definition)
-	placed.assign(definition.get("placed_items", []).filter(func(p): return not p["id"] in taken))
-	spots.assign(definition.get("story_spots", []).filter(func(s): return not s["id"] in heard))
+	placed.assign(definition.get("placed_items", []).filter(func(p): return not p["id"] in taken and GameSwitches.is_here(p, switches)))
+	spots.assign(definition.get("story_spots", []).filter(func(s): return not s["id"] in heard and GameSwitches.is_here(s, switches)))
 	for id in item_types:
 		if item_types[id]["start"] > 0:
 			items[id] = mini(int(item_types[id]["start"]), int(item_types[id]["max"]))
@@ -229,6 +237,11 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 		npcs.friendly_fire = carried.get("friendly_fire", false)
 		npcs.stops_shots = carried.get("stops_shots", false)
 	_dispatch(ShooterBlocks.EVENT_LEVEL_START, {})
+
+
+## For games where a level does not always begin at the player's start.
+func _take_place() -> void:
+	pass
 
 
 ## What goes along into the next level. Health is full again there.
@@ -308,8 +321,13 @@ func _finish() -> void:
 ## The rule "Level complete: Win the game" is in every new game. It leaves the
 ## end to [method _finish], so that an exit or an item can still be taken.
 func _win_by_rule() -> void:
-	if exits.is_empty() and not _sees_items() and not npcs.is_anyone_waiting(self) or not level_complete_sent:
+	if exits.is_empty() and not _sees_items() and not npcs.is_anyone_waiting(self) and not can_turn_back() or not level_complete_sent:
 		_end("win")
+
+
+## True if the player may walk back from here, so that a beaten level waits for them.
+func can_turn_back() -> bool:
+	return false
 
 
 func sees_open_exit() -> bool:
@@ -1207,6 +1225,11 @@ func _hit_player() -> void:
 func _end(result: String) -> void:
 	if is_over():
 		return
+	if result == "win" and not _moved_on:
+		_moved_on = true
+		_dispatch(ShooterBlocks.EVENT_MOVED_ON, {})
+		if is_over():
+			return  # a rule ended it
 	outcome = result
 	if result == "win" and (not last_level or exit_to != ""):
 		_event(&"level_over", {"score": score, "exit": exit_to != ""})
@@ -1248,6 +1271,9 @@ func _queries() -> Dictionary:
 		"hit_by_is": func(p, ctx): return ctx.get("hit_by", "") == p["by"],
 		"npc_is_there": func(p, _ctx): return npcs.is_there(p["npc"]),
 		"npc_was_helped": func(p, _ctx): return p["npc"] in npcs.helped,
+		"npc_was_met": func(p, _ctx): return npcs.was_met(p["npc"]),
+		"level_was_beaten": func(_p, _ctx): return beaten,
+		"switch_is": func(p, _ctx): return switches.has(p["switch"]) == (p["state"] == "on"),
 		"exit_is": func(p, ctx): return ctx.get("exit", "") == p["exit"],
 		"ship_passed": func(p, _ctx): return ship_reach >= float(p["distance"]),
 		"weapon_is": func(p, _ctx): return weapon == p["weapon"],
@@ -1295,6 +1321,11 @@ func _actions() -> Dictionary:
 		"send_wave": func(p, _ctx): _send_wave(String(p["wave"])),
 		"open_exit": func(p, _ctx): _open_exit(String(p["exit"])),
 		"show_story": func(p, _ctx): _event(&"story", {"story": String(p["story"])}),
+		"set_switch": func(p, _ctx):
+			if p["to"] == "on":
+				switches[String(p["switch"])] = true
+			else:
+				switches.erase(p["switch"]),
 		"set_friendly_fire": func(p, _ctx): npcs.friendly_fire = p["fire"] == "on",
 		"set_friend_shots": func(p, _ctx): npcs.stops_shots = p["shots"] == "stop",
 		"set_npc_move": func(p, _ctx): npcs.set_move(self, String(p["npc"]), String(p["move"])),

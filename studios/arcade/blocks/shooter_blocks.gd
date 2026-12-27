@@ -101,6 +101,7 @@ const DEFAULT_SOUNDS := {
 const EVENT_GAME_START := "game_start"
 const EVENT_LEVEL_START := "level_start"
 const EVENT_EXIT_TAKEN := "exit_taken"
+const EVENT_MOVED_ON := "moved_on"
 const EVENT_ITEM_TAKEN := "item_taken"
 const EVENT_ITEM_USED := "item_used"
 const EVENT_STORY_ENDED := "story_ended"
@@ -291,6 +292,9 @@ static func library() -> BlockLibrary:
 	lib.add_event(EVENT_BLOCK_DESTROYED, "Block destroyed")
 	lib.add_event(EVENT_SECTION_PASSED, "Section passed", ["section"])
 	lib.add_event(EVENT_EXIT_TAKEN, "Exit taken", ["exit"])
+	# Sent once at the very end of a level that was not lost, whether the player
+	# leaves it by an exit or the usual way. "Level complete" comes before that.
+	lib.add_event(EVENT_MOVED_ON, "Player moves on from the level")
 	lib.add_event(EVENT_ITEM_TAKEN, "Own item picked up", ["item"])
 	lib.add_event(EVENT_ITEM_USED, "Own item used", ["item"])
 	# A conversation was clicked away, or a ticker has gone by.
@@ -323,6 +327,10 @@ static func library() -> BlockLibrary:
 	lib.add_condition("hit_by_is", "Hit by", {"by": {"type": "enum", "values": HIT_BY}}, "hit_by")
 	lib.add_condition("npc_is_there", "NPC is in the level", {"npc": {"type": "npc"}})
 	lib.add_condition("npc_was_helped", "NPC has what it wanted", {"npc": {"type": "npc"}})
+	lib.add_condition("npc_was_met", "NPC was met in this level", {"npc": {"type": "npc"}})
+	# "switch" params name one of the game's story switches; ArcadeFormat checks that it exists.
+	lib.add_condition("switch_is", "Story switch is", {"switch": {"type": "switch"}, "state": {"type": "enum", "values": GameSwitches.STATES}})
+	lib.add_condition("level_was_beaten", "Level was beaten before")
 	lib.add_condition("ship_passed", "Ship has passed distance", {"distance": {"type": "int", "min": 0, "max": 20000, "default": 600}})
 	lib.add_condition("chance", "Random chance (%)", {"percent": {"type": "int", "min": 1, "max": 100, "default": 25}})
 	lib.add_condition("weapon_is", "Ship weapon is", {"weapon": {"type": "enum", "values": WEAPONS}})
@@ -364,6 +372,7 @@ static func library() -> BlockLibrary:
 	lib.add_action("set_scroll_speed", "Set scroll speed", {"speed": {"type": "int", "min": 5, "max": 200, "default": 30}})
 	lib.add_action("show_message", "Show message", {"text": {"type": "string"}})
 	lib.add_action("show_story", "Show story text", {"story": {"type": "story"}})
+	lib.add_action("set_switch", "Set story switch", {"switch": {"type": "switch"}, "to": {"type": "enum", "values": GameSwitches.STATES}})
 	# Both stay as they are until a rule changes them, in later levels as well.
 	lib.add_action("set_friendly_fire", "Set friendly fire", {"fire": {"type": "enum", "values": FRIENDLY_FIRE}})
 	lib.add_action("set_friend_shots", "Set shots at friends", {"shots": {"type": "enum", "values": FRIEND_SHOTS}})

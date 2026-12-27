@@ -157,7 +157,7 @@ static func hints(levels: Array) -> PackedStringArray:
 			used[p["story"]] = true
 		for p in level.get("placed_npcs", []):
 			var npc: Dictionary = GameNpcs.catalog(level)[p["npc"]]
-			used[npc["talk"]] = true
+			used[p.get("talk", npc["talk"])] = true
 			if npc["wants"] != "":
 				used[npc["thanks"]] = true
 		for r in level["rules"]:

@@ -558,7 +558,13 @@ func _draw_hud(screen: Vector2) -> void:
 		_bar(Rect2(164, 17, 48, 4), float(hit["hp"]) / maxf(1.0, hit["max_hp"]), BAR_COLOR)
 	if _go > 0 and (_go / 16) % 2 == 0 and not s.is_over() and s.passage == "" and (not s.leaving or s.way_is_open()):
 		_text(Vector2(screen.x - 62, 106), "GO", Color("ffd166"), HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
-		var tip := Vector2(screen.x - 14, 100)
-		draw_colored_polygon(PackedVector2Array([tip + Vector2(4, 0), tip + Vector2(-9, -10), tip + Vector2(-9, 10)]), Color("0c0a18"))
-		draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-7, -7), tip + Vector2(-7, 7)]), Color("ffd166"))
-		draw_rect(Rect2(tip + Vector2(-16, -3), Vector2(9, 6)), Color("ffd166"))
+		_draw_arrow(Vector2(screen.x - 14, 100), 1.0)
+	if s.way_back_is_open() and not s.is_over() and s.player_pos.x < s.distance + 90.0 and (s.tick / 16) % 2 == 0:
+		_text(Vector2(32, 106), "BACK", Color("ffd166"), HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
+		_draw_arrow(Vector2(14, 100), -1.0)
+
+
+func _draw_arrow(tip: Vector2, side: float) -> void:
+	draw_colored_polygon(PackedVector2Array([tip + Vector2(4 * side, 0), tip + Vector2(-9 * side, -10), tip + Vector2(-9 * side, 10)]), Color("0c0a18"))
+	draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-7 * side, -7), tip + Vector2(-7 * side, 7)]), Color("ffd166"))
+	draw_rect(Rect2(tip + Vector2(-16 if side > 0.0 else 7, -3), Vector2(9, 6)), Color("ffd166"))

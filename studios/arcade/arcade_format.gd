@@ -58,8 +58,10 @@ extends RefCounted
 ##      [LevelExits]) with "Exit taken", "Exit is" and "Open exit", and the map
 ##      can be a grid with branches. Games can have own items and an
 ##      inventory (see [GameItems]), story texts (see [GameStory]), and NPCs with
-##      "Set friendly fire" and "Set shots at friends" (see [GameNpcs]). All of
-##      that is optional, so games with one level are unchanged.
+##      "Set friendly fire" and "Set shots at friends" (see [GameNpcs]). Story
+##      switches decide what is in a level (see [GameSwitches]), and players of a
+##      beat 'em up can walk back ("walk_back", see [BrawlerFormat]). All of that
+##      is optional, so games with one level are unchanged.
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
@@ -391,6 +393,7 @@ static func validate_definition(definition) -> PackedStringArray:
 	errors.append_array(GameBackground.check(definition))
 	errors.append_array(GameItems.check(definition))
 	errors.append_array(GameStory.check(definition))
+	errors.append_array(GameSwitches.check(definition))
 	if not errors.is_empty():
 		return errors
 	errors.append_array(GameNpcs.check(definition))
@@ -465,6 +468,8 @@ static func validate_definition(definition) -> PackedStringArray:
 	errors.append_array(GameItems.check_placed(definition))
 	errors.append_array(GameStory.check_spots(definition))
 	errors.append_array(GameNpcs.check_placed(definition))
+	if errors.is_empty():
+		errors.append_array(GameSwitches.check_placed(definition))
 	var broken_exits := LevelExits.check(definition)
 	errors.append_array(broken_exits)
 	if not broken_exits.is_empty():
@@ -473,8 +478,8 @@ static func validate_definition(definition) -> PackedStringArray:
 	errors.append_array(compiled.errors)
 	if compiled.ok():
 		errors.append_array(AssetChecks.check_names(definition["rules"], ShooterBlocks.library_for(definition),
-			{"wave": wave_names, "block_section": section_names, "enemy_type": enemy_types, "exit": LevelExits.names(definition), "item": GameItems.names(definition), "story": GameStory.names(definition), "npc": GameNpcs.names(definition)},
-			{"wave": "a wave", "block_section": "a section", "enemy_type": "an enemy", "exit": "an exit", "item": "an item", "story": "a story text", "npc": "an NPC"}))
+			{"wave": wave_names, "block_section": section_names, "enemy_type": enemy_types, "exit": LevelExits.names(definition), "item": GameItems.names(definition), "story": GameStory.names(definition), "npc": GameNpcs.names(definition), "switch": GameSwitches.names(definition)},
+			{"wave": "a wave", "block_section": "a section", "enemy_type": "an enemy", "exit": "an exit", "item": "an item", "story": "a story text", "npc": "an NPC", "switch": "a story switch"}))
 	return errors
 
 
@@ -659,6 +664,7 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 		out = _level_hints(definition)
 	out.append_array(GameStory.hints(GameLevels.all(definition)))
 	out.append_array(GameNpcs.hints(GameLevels.all(definition)))
+	out.append_array(GameSwitches.hints(GameLevels.all(definition)))
 	return out
 
 

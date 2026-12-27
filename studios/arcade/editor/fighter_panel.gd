@@ -5,11 +5,14 @@ extends VBoxContainer
 
 signal changed
 
+var _definition: Dictionary = {}
 var _player: Dictionary = {}
 var _health := SpinBox.new()
 var _special := OptionButton.new()
 var _grab := CheckBox.new()
 var _moves := VBoxContainer.new()
+## The settings for walking back: key of "walk_back" -> its box.
+var _back := {}
 
 
 func _init() -> void:
@@ -35,6 +38,15 @@ func _init() -> void:
 		_player["grab"] = on
 		changed.emit())
 	add_child(_grab)
+	for one in [["start", "Can walk back", "On: players can walk back to the left, through a level and into the one before.\nOff: only once a rule allows it with \"Set walking back\", for example when a world is beaten."],
+			["enemies", "Enemies come back, too", "Off: while players can walk back, levels they have beaten are empty, so they can look for things in peace.\nOn: the enemies of a beaten level come again."]]:
+		var box := CheckBox.new()
+		box.text = one[1]
+		box.tooltip_text = one[2]
+		box.focus_mode = Control.FOCUS_NONE
+		box.toggled.connect(func(on): _set_back(one[0], on))
+		add_child(box)
+		_back[one[0]] = box
 	var title := Label.new()
 	title.text = "Combo (Space, again and again)"
 	title.tooltip_text = "Each move that hits leads into the next one. After a miss the combo starts again."
@@ -43,12 +55,27 @@ func _init() -> void:
 	add_child(_moves)
 
 
-func set_player(player: Dictionary) -> void:
+func set_definition(definition: Dictionary) -> void:
+	_definition = definition
+	var player: Dictionary = definition["player"]
 	_player = player
+	for key in _back:
+		_back[key].set_pressed_no_signal(definition.get("walk_back", {}).get(key, false))
 	_health.set_value_no_signal(player["health"])
 	_special.select(BrawlerBlocks.SPECIALS.find(player["special"]))
 	_grab.set_pressed_no_signal(player.get("grab", true))
 	_show_moves()
+
+
+## A game where nobody walks back keeps no settings for it.
+func _set_back(key: String, on: bool) -> void:
+	var back: Dictionary = {"start": false, "enemies": false}.merged(_definition.get("walk_back", {}), true)
+	back[key] = on
+	if back["start"] or back["enemies"]:
+		_definition["walk_back"] = back
+	else:
+		_definition.erase("walk_back")
+	changed.emit()
 
 
 func add_move() -> void:

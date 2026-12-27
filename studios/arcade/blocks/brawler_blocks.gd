@@ -150,6 +150,7 @@ static func library() -> BlockLibrary:
 	for id in [ShooterBlocks.EVENT_EXIT_TAKEN, ShooterBlocks.EVENT_ITEM_TAKEN, ShooterBlocks.EVENT_ITEM_USED, ShooterBlocks.EVENT_STORY_ENDED,
 			ShooterBlocks.EVENT_NPC_MET, ShooterBlocks.EVENT_NPC_HELPED, ShooterBlocks.EVENT_NPC_HIT, ShooterBlocks.EVENT_NPC_LOST]:
 		take.call("events", id)
+	take.call("events", ShooterBlocks.EVENT_MOVED_ON)
 	take.call("events", ShooterBlocks.EVENT_EVERY_SECOND)
 	take.call("events", ShooterBlocks.EVENT_ENEMY_SECOND)
 	take.call("events", ShooterBlocks.EVENT_BOSS_ARRIVES)
@@ -168,7 +169,7 @@ static func library() -> BlockLibrary:
 	take.call("conditions", "powerup_is", "Item is")
 	lib.conditions["powerup_is"]["params"]["kind"]["values"] = ITEMS
 	lib.add_condition("prop_is", "It was a", {"prop": {"type": "enum", "values": PROPS.keys()}}, "prop")
-	for id in ["exit_is", "own_item_is", "has_own_item", "story_is", "npc_is", "hit_by_is", "npc_is_there", "npc_was_helped"]:
+	for id in ["exit_is", "own_item_is", "has_own_item", "story_is", "npc_is", "hit_by_is", "npc_is_there", "npc_was_helped", "npc_was_met", "switch_is", "level_was_beaten"]:
 		take.call("conditions", id)
 	take.call("conditions", "boss_phase_is")
 	take.call("conditions", "boss_on_screen")
@@ -191,9 +192,11 @@ static func library() -> BlockLibrary:
 	for id in ["drop_powerup", "give_powerup"]:
 		take.call("actions", id, "Drop item" if id == "drop_powerup" else "Give item")
 		lib.actions[id]["params"]["kind"]["values"] = ITEMS
-	for id in ["set_boss_speed", "show_message", "show_story", "set_friendly_fire", "set_friend_shots", "set_npc_move", "heal_npc", "win_game", "lose_game", "play_music_section", "stop_music", "set_music_speed",
+	for id in ["set_boss_speed", "show_message", "show_story", "set_switch", "set_friendly_fire", "set_friend_shots", "set_npc_move", "heal_npc", "win_game", "lose_game", "play_music_section", "stop_music", "set_music_speed",
 			"play_sound", "set_background_sound", "stop_background_sound"]:
 		take.call("actions", id)
+	# Stays as it is until a rule changes it, in later levels as well.
+	lib.add_action("set_walk_back", "Set walking back", {"walk": {"type": "enum", "values": GameSwitches.STATES}})
 	lib.actions["set_friend_shots"]["label"] = "Set attacks on friends"
 	lib.conditions["enemy_type_is"]["params"]["type"]["default"] = "thug"
 	_library = lib

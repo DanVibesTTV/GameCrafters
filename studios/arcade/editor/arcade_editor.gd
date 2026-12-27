@@ -101,6 +101,7 @@ var _exits: ExitPanel
 var _items: ItemPanel
 var _story: StoryPanel
 var _npcs: NpcPanel
+var _switches: SwitchPanel
 var _story_dialog: StoryDialog
 ## How many of the shown rules are the whole game's.
 var _shared_shown := 0
@@ -205,7 +206,7 @@ func _load_into_ui(status: String) -> void:
 	_settings["lives"].set_value_no_signal(def["player"]["lives"])
 	_settings["speed"].set_value_no_signal(def["player"]["speed"])
 	if _walking():
-		_fighter.set_player(def["player"])
+		_fighter.set_definition(def)
 	else:
 		_settings["fire_cooldown"].set_value_no_signal(def["player"]["fire_cooldown"])
 	if _still():
@@ -356,6 +357,7 @@ func _show_items() -> void:
 	_items.show_items(document["definition"], _canvas.art)
 	_story.show_texts(document["definition"])
 	_npcs.show_npcs(document["definition"], _canvas.art)
+	_switches.show_switches(document["definition"])
 
 
 func _add_level() -> void:
@@ -736,6 +738,7 @@ func _start_playtest() -> void:
 		return
 	_runtime = ShooterRuntime.new()
 	_runtime.start_level = GameLevels.open_id(document["definition"])
+	_runtime.start_with = {"switches": _switches.test_on.duplicate()}
 	add_child(_runtime)
 	_runtime.game_event.connect(_on_playtest_event)
 	_runtime.rule_fired.connect(func(e, i): _log("Rule %d fired (%s)" % [i + 1, e]))
@@ -810,6 +813,10 @@ func _process(_delta: float) -> void:
 		_playtest_info.text = "State: %s\nScore: %d\nLives: %d\nMultiplier: x%s\n%s\nEnemies on screen: %d\nTime: %ds" % [
 			GameLifecycle.state_name(_runtime.lifecycle.state), sim.score, sim.player_lives, str(sim.multiplier),
 			progress, sim.enemies.size(), sim.tick / ShooterSim.TICK_RATE]
+		var names := GameSwitches.names(def)
+		if not names.is_empty():
+			var on := names.keys().filter(func(id): return sim.switches.has(id)).map(func(id): return names[id])
+			_playtest_info.text += "\nSwitches on: %s" % ("none" if on.is_empty() else ", ".join(on))
 
 
 func _on_playtest_event(event: GameEvent) -> void:
@@ -1125,6 +1132,7 @@ func _rebuild_rules() -> void:
 		row.choices["exit"] = def.get("exits", []).map(func(e): return {"id": e["id"], "label": e["name"]})
 		row.choices["item"] = GameItems.of(def).map(func(i): return {"id": i["id"], "label": i["name"]})
 		row.choices["npc"] = GameNpcs.of(def).map(func(n): return {"id": n["id"], "label": n["name"]})
+		row.choices["switch"] = GameSwitches.of(def).map(func(s): return {"id": s["id"], "label": s["name"]})
 		row.choices["story"] = GameStory.of(def).map(func(s): return {"id": s["id"], "label": s["name"]})
 		row.setup(rules[i], ShooterBlocks.library_for(document["definition"]), i, document["definition"]["waves"])
 		_place_rule(row, i)
@@ -1332,6 +1340,7 @@ func _build_ui() -> void:
 		canvas.gui_input.connect(func(_e): _sync_scroll())
 		canvas.changed_view.connect(_sync_scroll)
 		canvas.spot_selected.connect(func(i): _story.show_spot(document["definition"]["story_spots"][i] if i >= 0 else {}))
+		canvas.piece_selected.connect(func(piece): _switches.show_piece(piece))
 		canvas.exit_selected.connect(func(i):
 			if canvas == _canvas:
 				_exits.select(i))
@@ -1486,12 +1495,22 @@ func _build_left_panel() -> Control:
 		_canvas.tool = "npc"
 		_canvas.npc = id
 		_sprite_panel.clear_tool()
-		_set_status("Click on the map to place them, and drag to move them. Delete or right click takes them away."))
+		_set_status("Click on the map to place them, and drag to move them. Delete or right click takes them away. Under Story switches you choose when they are here."))
 	_npcs.removed.connect(func(id):
 		_canvas.select_npc(-1)
 		if _canvas.tool == "npc" and _canvas.npc == id:
 			_use_select_tool())
 	panel.add_child(_npcs)
+	_switches = SwitchPanel.new()
+	_switches.changed.connect(_on_changed)
+	_switches.switches_changed.connect(func():
+		_switches.show_switches(document["definition"])
+		_rebuild_rules()
+		_on_changed())
+	_switches.rule_added.connect(func(text): _set_status(text))
+	_switches.texts_changed.connect(_on_story_changed)
+	_switches.edit_requested.connect(func(id): _story_dialog.open(document, id))
+	panel.add_child(_switches)
 	_sprite_panel = SpritePanel.new()
 	_npcs.sprites_provider = _sprite_panel.small_sprites
 	_npcs.store_sprite = _sprite_panel.store

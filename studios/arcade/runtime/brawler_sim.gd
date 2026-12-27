@@ -14,6 +14,10 @@ extends ShooterSim
 ##
 ## Where the look of the stage changes, the screen stays until the player walks
 ## off to the right, and shows the next part when they come in from the left.
+##
+## Where walking back is allowed ([member walk_back]), all of this also works to
+## the left: the screen follows the player back, and from the start of the stage
+## they walk out into the level before, which they enter at its right end.
 
 const SCREEN := Vector2(BrawlerFormat.SCREEN)
 ## Two bodies are on the same line if their depth differs by no more than this.
@@ -101,16 +105,33 @@ var leaving := false
 ## off the screen), "dark" or "in" (walks in from the left).
 var passage := ""
 var passage_tick := 0
+## Where that way leads: 1.0 to the right, -1.0 back to the left.
+var passage_side := 1.0
+## True while the player can go back to the left. Goes along into other levels.
+var walk_back := false
+## True if the player comes back into this level, at its right end. Set before setup,
+## like [member level_before]: whether there is a level to go back to.
+var from_end := false
+var level_before := false
 
 var _segments: Array = []
 var _ends: Array[float] = []
 ## The part of the stage without a change of look that the player is in.
 var _part_start := 0.0
 var _part_end := 0.0
-## Crates and barrels of later parts.
+## Crates and barrels of the other parts.
 var _props_ahead: Array[Dictionary] = []
-var _segment_begun := false
+## The first and last segment of that part.
+var _part_first := 0
+var _part_last := 0
+## Segments that have begun, and those without a fight left: index -> true.
+var _begun := {}
+var _cleared := {}
 var _all_cleared := false
+## True in a beaten level that has no enemies any more, because players walk through it.
+var _calm := false
+## Where the player was a tick before.
+var _was_x := 0.0
 ## Waves of the current segment still to come.
 var _order: Array[String] = []
 var _wave_next := 0
@@ -147,11 +168,34 @@ func setup(p_definition: Dictionary, program: Dictionary) -> void:
 	combo = p["combo"]
 	special = p["special"]
 	grabs = p.get("grab", true)
+	var back: Dictionary = p_definition.get("walk_back", {})
+	walk_back = carried.get("walk_back", back.get("start", false))
+	_calm = beaten and walk_back and not back.get("enemies", false)
+	if _calm:
+		for i in _segments.size():
+			_cleared[i] = true
+		_all_cleared = true
 	for item in p_definition["props"]:
 		_props_ahead.append({"id": "prop-%d" % _props_ahead.size(), "type": item["type"], "pos": Vector2(item["x"], item["y"]), "hp": int(BrawlerBlocks.PROPS[item["type"]]["hp"]), "holds": item["holds"], "hit": 0})
 	super.setup(p_definition, program)
 	level_length = _ends.back()
 	_open_part()
+
+
+## A player who comes back walks in from the right, at the end of the stage.
+func _take_place() -> void:
+	if not from_end:
+		return
+	segment = _segments.size() - 1
+	distance = _ends.back() - SCREEN.x
+	passage_side = -1.0
+	player_facing = -1.0
+	player_pos.x = distance + SCREEN.x + OUTSIDE
+	_set_passage("in")
+
+
+func carry_over() -> Dictionary:
+	return super.carry_over().merged({"walk_back": walk_back})
 
 
 func step(controls: Dictionary) -> void:
@@ -162,6 +206,7 @@ func step(controls: Dictionary) -> void:
 		_freeze -= 1
 		return
 	tick += 1
+	_was_x = player_pos.x
 	_move_player(controls)
 	_move_camera()
 	_run_stage()
@@ -209,8 +254,26 @@ func _lock() -> float:
 
 
 func _move_camera() -> void:
-	var wish := clampf(player_pos.x - SCREEN.x * 0.42, distance, maxf(distance, _lock()))
+	var low := distance
+	var high := maxf(distance, _lock())
+	if can_turn_back() and not fighting:
+		# Up to the next fight on both sides, or to the ends of this part.
+		low = _part_start if walk_back else distance
+		high = _part_end - SCREEN.x
+		for i in range(_part_first, _part_last + 1):
+			if not _cleared.has(i):
+				var stop := _ends[i] - SCREEN.x
+				if stop <= distance + 0.5:
+					low = maxf(low, stop)
+				if stop >= distance - 0.5:
+					high = minf(high, stop)
+	var wish := clampf(player_pos.x - SCREEN.x * (0.42 if player_facing > 0.0 or not walk_back else 0.58), low, maxf(low, high))
 	distance = move_toward(distance, wish, 3.0)
+
+
+## Also true in a level that was entered at its end, if a rule forbids walking back there.
+func can_turn_back() -> bool:
+	return walk_back or from_end or _calm
 
 
 ## The first and last place of the stage that can be seen now.
@@ -218,47 +281,78 @@ func part_range() -> Vector2:
 	return Vector2(_part_start, _part_end)
 
 
-## Finds the ends of the part that begins with the current segment, and puts its
-## crates and barrels up.
+## Finds the ends of the part that the current segment is in, and puts its crates
+## and barrels up. Those of the part before are kept for when the player comes back.
 func _open_part() -> void:
-	var last := segment
-	while BrawlerFormat.joins_next(_segments, last):
-		last += 1
-	_part_start = _ends[segment - 1] if segment > 0 else 0.0
-	_part_end = _ends[last]
+	_part_first = segment
+	while _part_first > 0 and BrawlerFormat.joins_next(_segments, _part_first - 1):
+		_part_first -= 1
+	_part_last = segment
+	while BrawlerFormat.joins_next(_segments, _part_last):
+		_part_last += 1
+	_part_start = _ends[_part_first - 1] if _part_first > 0 else 0.0
+	_part_end = _ends[_part_last]
+	_props_ahead.append_array(props)
 	props.clear()
-	var later: Array[Dictionary] = []
+	var others: Array[Dictionary] = []
 	for p in _props_ahead:
 		# One at the very end of the stage belongs to the last part.
-		if p["pos"].x < _part_end or last == _segments.size() - 1:
+		if p["pos"].x >= _part_start and (p["pos"].x < _part_end or _part_last == _segments.size() - 1):
 			props.append(p)
 		else:
-			later.append(p)
-	_props_ahead = later
+			others.append(p)
+	_props_ahead = others
+	_find_next_fight()
+
+
+## Makes the next segment of this part with a fight the current one: ahead of the
+## player if there is one, or else behind. Without any, the last one is.
+func _find_next_fight() -> void:
+	leaving = _cleared.has(_part_last) and _part_last < _segments.size() - 1
+	if not _cleared.has(segment):
+		return
+	var ahead := range(segment + 1, _part_last + 1).filter(func(i): return not _cleared.has(i))
+	var behind := range(_part_first, segment).filter(func(i): return not _cleared.has(i))
+	if not ahead.is_empty():
+		segment = ahead[0]
+	else:
+		segment = _part_last if behind.is_empty() else behind.back()
 
 
 ## True when nothing keeps the player from walking out to the next part.
 func way_is_open() -> bool:
-	return leaving and enemies.is_empty() and _to_come.is_empty()
+	return leaving and distance >= _part_end - SCREEN.x - 0.5 and enemies.is_empty() and _to_come.is_empty()
 
 
-## One tick of the way to the next part of the stage, which the player walks by itself.
+## True when the player can walk out to the left: into the part before, or from the
+## start of the stage into the level before.
+func way_back_is_open() -> bool:
+	return walk_back and not fighting and passage == "" and distance <= _part_start + 0.5 and (_part_first > 0 or level_before) \
+		and enemies.is_empty() and _to_come.is_empty()
+
+
+## One tick of the way to another part of the stage, which the player walks by itself.
 func _walk_on() -> void:
 	passage_tick += 1
 	var pace := maxf(player_speed, 85.0) * DT
-	player_facing = 1.0
+	player_facing = passage_side
 	player_moving = true
+	# How far the player is past the middle of the screen, in the direction of the way.
+	var past := (player_pos.x - distance - SCREEN.x / 2.0) * passage_side
 	match passage:
 		"out":
-			player_pos.x += pace
-			if player_pos.x >= distance + SCREEN.x + OUTSIDE:
-				_set_passage("dark")
+			player_pos.x += pace * passage_side
+			if past + pace >= SCREEN.x / 2.0 + OUTSIDE:
+				if passage_side < 0.0 and _part_first == 0:
+					outcome = "back"
+				else:
+					_set_passage("dark")
 		"dark":
 			if passage_tick >= DARK_TICKS:
-				_enter_next_part()
+				_enter_part()
 		"in":
-			player_pos.x += pace
-			if player_pos.x >= distance + WALK_IN:
+			player_pos.x += pace * passage_side
+			if past + pace >= WALK_IN - SCREEN.x / 2.0:
 				_set_passage("")
 
 
@@ -267,13 +361,11 @@ func _set_passage(step: String) -> void:
 	passage_tick = 0
 
 
-func _enter_next_part() -> void:
-	leaving = false
-	segment += 1
-	_segment_begun = false
+func _enter_part() -> void:
+	segment = _part_last + 1 if passage_side > 0.0 else _part_first - 1
 	_open_part()
-	distance = _part_start
-	player_pos.x = distance - OUTSIDE
+	distance = _part_start if passage_side > 0.0 else _part_end - SCREEN.x
+	player_pos.x = distance + SCREEN.x / 2.0 - passage_side * (SCREEN.x / 2.0 + OUTSIDE)
 	npcs.gather(self)
 	enemy_bullets.clear()
 	player_bullets.clear()
@@ -283,23 +375,25 @@ func _enter_next_part() -> void:
 
 
 func _run_stage() -> void:
-	if _all_cleared:
+	if _cleared.has(_segments.size() - 1) and _part_last == _segments.size() - 1:
 		# A rule may have sent more enemies. The game ends after them.
-		if not is_over() and enemies.is_empty() and _to_come.is_empty():
+		if not is_over() and not fighting and enemies.is_empty() and _to_come.is_empty():
 			_finish()
+	if _cleared.has(segment):
 		return
-	if not _segment_begun:
-		_segment_begun = true
+	if not _begun.has(segment):
+		_begun[segment] = true
+		_dispatch(BrawlerBlocks.EVENT_SEGMENT_STARTED, {"segment": _segments[segment]["id"]})
+	if is_over() or passage != "" or absf(distance - _lock()) > 0.5:
+		return
+	if not fighting:
+		fighting = true
 		_wave_next = 0
 		_wave_tick = -1
 		_order.clear()
 		for w in definition["waves"]:
 			if not w["on_cue"] and w["segment"] == _segments[segment]["id"]:
 				_order.append(w["id"])
-		_dispatch(BrawlerBlocks.EVENT_SEGMENT_STARTED, {"segment": _segments[segment]["id"]})
-	if is_over() or leaving or passage != "" or distance < _lock() - 0.5:
-		return
-	fighting = true
 	if _wave_tick >= 0:
 		if tick >= _wave_tick:
 			_wave_tick = -1
@@ -318,13 +412,9 @@ func _run_stage() -> void:
 func _clear_segment() -> void:
 	var id: String = _segments[segment]["id"]
 	fighting = false
-	if segment + 1 < _segments.size() and not BrawlerFormat.joins_next(_segments, segment):
-		leaving = true
-	elif segment + 1 < _segments.size():
-		segment += 1
-		_segment_begun = false
-	else:
-		_all_cleared = true
+	_cleared[segment] = true
+	_all_cleared = _cleared.size() == _segments.size()
+	_find_next_fight()
 	_dispatch(BrawlerBlocks.EVENT_SEGMENT_CLEARED, {"segment": id, "last": _all_cleared})
 	if _all_cleared and not is_over():
 		level_complete_sent = true
@@ -375,10 +465,10 @@ func exit_pos(exit: Dictionary) -> Vector2:
 ## the exit, or to the right.
 func _finish() -> void:
 	if finish_ticks < 0:
-		finish_ticks = 1 if sees_open_exit() or _sees_items() or npcs.is_anyone_waiting(self) else 0
-		if finish_ticks > 0:
+		finish_ticks = 1 if sees_open_exit() or _sees_items() or npcs.is_anyone_waiting(self) or can_turn_back() else 0
+		if finish_ticks > 0 and level_complete_sent:
 			_event(&"way_choice", {})
-	if finish_ticks == 0 or player_moving and player_facing > 0.0 and player_pos.x >= distance + SCREEN.x - 17.0:
+	if finish_ticks == 0 or player_moving and player_facing > 0.0 and player_pos.x >= level_length - 17.0:
 		_end("win")
 
 
@@ -441,6 +531,10 @@ func _move_player(controls: Dictionary) -> void:
 	if power > 0:
 		power -= 1
 	if passage == "" and way_is_open() and player_state == "free" and dir.x > 0.1 and player_pos.x >= distance + SCREEN.x - 17.0:
+		passage_side = 1.0
+		_set_passage("out")
+	elif player_state == "free" and dir.x < -0.1 and player_pos.x <= distance + 17.0 and way_back_is_open():
+		passage_side = -1.0
 		_set_passage("out")
 	if passage != "" and player_state == "free":
 		_walk_on()
@@ -1118,7 +1212,8 @@ func _wave_stops(w: Dictionary) -> bool:
 
 
 func _move_pickups() -> void:
-	pickups = pickups.filter(func(item): return item["pos"].x > distance - 20.0)  # left behind for good
+	if not walk_back:
+		pickups = pickups.filter(func(item): return item["pos"].x > distance - 20.0)  # left behind for good
 	for i in range(pickups.size() - 1, -1, -1):
 		var item: Dictionary = pickups[i]
 		if _reaches(item["pos"]) and _can_take(item["kind"]):
@@ -1127,6 +1222,9 @@ func _move_pickups() -> void:
 
 
 func _has_reached(spot: Dictionary) -> bool:
+	if from_end:
+		# Only those the player passes, whichever way.
+		return (_was_x - spot["x"]) * (player_pos.x - spot["x"]) <= 0.0
 	return player_pos.x >= spot["x"]
 
 
@@ -1185,6 +1283,7 @@ func _queries() -> Dictionary:
 
 func _actions() -> Dictionary:
 	var out := super._actions()
+	out["set_walk_back"] = func(p, _ctx): walk_back = p["walk"] == "on"
 	out["add_health"] = func(p, _ctx): _add_health(int(p["amount"]))
 	out["spawn_enemy"] = func(p, _ctx):
 		for i in mini(int(p["count"]), MAX_ENEMIES - _to_come.size()):

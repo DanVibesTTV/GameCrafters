@@ -27,6 +27,7 @@ studios/arcade/       the arcade studio (scrolling shooters, Wave Survival, beat
   game_items.gd       own items and keys: the list, placing and checking them
   game_story.gd       story texts: conversations, tickers and the places that start them
   game_npcs.gd        NPCs: the list, placing and checking them
+  game_switches.gd    story switches: the list, and what placed pieces depend on
   brawler_format.gd   what only beat 'em ups have in their definition
   blocks/             block sets (events, conditions, actions, enemy catalog): ShooterBlocks, BrawlerBlocks
   runtime/            ShooterSim (logic), ArenaSim (its Wave Survival version), SimNpcs (NPCs in all three simulations), ShooterView (presentation), GameArt (built-in art
@@ -37,7 +38,7 @@ studios/arcade/       the arcade studio (scrolling shooters, Wave Survival, beat
   editor/             ArcadeEditor, LevelCanvas, RuleRow, MusicPanel, SoundPanel, SpritePanel,
                       LevelBar, LevelMapDialog and ExitPanel (games with several levels),
                       ItemPanel (own items and the inventory), StoryPanel and
-                      StoryDialog (story texts), NpcPanel (NPCs),
+                      StoryDialog (story texts), NpcPanel (NPCs), SwitchPanel (story switches),
                       ArenaWavesPanel and StarterArena (Wave Survival),
                       StageCanvas, StagePanel, FighterPanel and StarterStage (beat 'em ups),
                       WelcomeDialog, GuidedStart
@@ -239,6 +240,18 @@ A game with one level is stored as before. A game with more has two more keys in
 - `target_of(e)` is the NPC an enemy goes after: every second enemy takes one with `hunted`, spread over all of them. In Wave Survival each target has its own step map, so enemies find their way around blocks to it.
 - `ShooterRuntime` keeps, for each level, who was met, helped or lost. An exit that a rule opened goes into the same memory as one opened with an item. So a quest from one level can be finished in another, and what it opened stays open until a new game.
 - The end of a level waits for an NPC in sight who was not met yet or can get what it wants (`is_anyone_waiting`), as it does for an open exit.
+
+**Story switches** are optional as well: `switches: [{"id", "name"}]` for the whole game, and `when: [{"switch", "on"}]` on entries of `placed_npcs`, `placed_items` and `story_spots`. `GameSwitches` is the only code that changes them. A placed NPC can also have `talk`, which replaces the usual text in that place.
+
+- `GameSwitches.is_here` is asked once, in the setup of a simulation. A switch that changes later shows its effect when a level begins the next time.
+- `ShooterRuntime` keeps the switches that are on and the beaten levels until a new game. Hosts that start in the middle pass `start_with.switches`.
+- The event `moved_on` comes once, just before a level is won or left through an exit. It does not come when the player loses or walks back.
+
+**Walking back** is an optional setting of beat 'em ups, for the whole game: `walk_back: {"start", "enemies"}`. The action `set_walk_back` changes it during a game, and it goes along in `carry_over()`.
+
+- `BrawlerSim` ends with the outcome `back` when the player walks out at the start of the stage. The runtime then opens the level that they came from the normal way, with `from_end` set, so they enter at the right end. Exits do not count as a way back.
+- In a beaten level without enemies, all segments count as cleared from the start, so "Segment begins" and "Segment cleared" do not run.
+- A playtest that starts in a later level counts the levels on the way to it as beaten, so walking back can be tried there.
 
 The migration to v16 changes nothing in older designs.
 
