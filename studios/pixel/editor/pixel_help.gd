@@ -10,6 +10,19 @@ func _init() -> void:
 		_add_pinball_topics()
 	else:
 		_add_arcade_topics()
+	add_topic("Reference image", [
+		"\"Reference image…\" on the left loads a PNG or JPEG from your computer, for example a photo or a sketch, so you can trace it%s. It is only for you: it is never part of the sprite or the game, and it is gone when you close the editor." % ("" if Edition.pinball else ". That helps most with buildings and stages"),
+		table([
+			["Adjust", "The image is on top. Drag it to move it, and drag its corners or edges to scale it. Arrow keys move it by one pixel."],
+			["Draw", "The image is locked behind your pixels. Picking a tool switches to this as well."],
+			["Opacity", "how strongly the image shows"],
+			["Keep proportions", "Turn it off to stretch the image."],
+			["Stay in front", "keeps the image over your pixels while you draw"],
+			["Fit image", "puts the whole image back into the canvas"],
+			["Close", "takes the image away. Your drawing stays."],
+		]),
+		"The color picker also takes colors from the image. The image stays in place when you go to another frame%s, so you can trace a whole animation over it." % ("" if Edition.pinball else ", frame type or layer"),
+	])
 	add_topic("Frames and keys", [
 		"Up to %d frames make a small animation%s. \"Frames per second\" sets how fast %s. \"Show previous frame\" shows the frame before faintly, which helps to keep movements small." % ([SpriteFormat.MAX_FRAMES]
 			+ (["", "it plays"] if Edition.pinball else [", and every frame type has its own", "all of them play"])),

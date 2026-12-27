@@ -5,6 +5,9 @@ extends Control
 ##
 ## The wheel zooms at the mouse, and the middle button (or Space and the left
 ## one) moves the picture around. Until then the whole frame fits.
+##
+## A [member reference] picture can lie under or over the frame. While it is being
+## adjusted, the mouse moves and scales it instead of drawing.
 
 ## The first pixel of a stroke is about to change.
 signal stroke_started
@@ -19,6 +22,10 @@ const MARGIN := 12.0
 const ZOOMS := [1, 2, 3, 4, 6, 8, 12, 16, 24, 32]
 ## At least this much of the picture stays in view.
 const KEEP := 40.0
+## How close to a handle of the reference picture a click has to be.
+const GRAB := 9.0
+const NUDGES := {KEY_LEFT: Vector2.LEFT, KEY_RIGHT: Vector2.RIGHT, KEY_UP: Vector2.UP, KEY_DOWN: Vector2.DOWN}
+const HANDLE_COLOR := Color("5fd3f3")
 
 ## "pencil", "eraser", "box", "fill" or "pick".
 var tool := "pencil"
@@ -39,6 +46,13 @@ var repeats := false
 var layers: Array = []
 ## Lines to go by: {y: text}.
 var guides := {}
+## A picture to draw from, or null.
+var reference: ReferenceImage:
+	set(value):
+		reference = value
+		_moving = false
+		mouse_default_cursor_shape = CURSOR_ARROW
+		queue_redraw()
 
 var _texture: ImageTexture
 var _ghost_texture: ImageTexture
@@ -55,6 +69,11 @@ var _panning := false
 var _corner := Vector2i.ZERO
 var _layer_textures: Array[ImageTexture] = []
 var _checker: ImageTexture
+## The reference picture is being dragged: by what, from where, and how it lay.
+var _moving := false
+var _handle := ReferenceImage.MOVE
+var _grabbed_at := Vector2.ZERO
+var _rect_before := Rect2()
 
 
 func _ready() -> void:
@@ -150,11 +169,19 @@ func _wrapped(p: Vector2i) -> Vector2i:
 func _gui_input(event: InputEvent) -> void:
 	if image == null:
 		return
-	if event is InputEventMouseButton:
+	if event is InputEventKey and event.pressed and adjusting() and NUDGES.has(event.keycode):
+		reference.rect.position += NUDGES[event.keycode]
+		queue_redraw()
+		accept_event()
+	elif event is InputEventMouseButton:
 		_on_button(event)
 	elif event is InputEventMouseMotion:
 		if _panning:
 			pan_by(event.relative)
+			accept_event()
+			return
+		if adjusting():
+			_adjust(event.position)
 			accept_event()
 			return
 		var p := pixel_at(event.position)
@@ -175,6 +202,17 @@ func _on_button(event: InputEventMouseButton) -> void:
 		zoom_by(1, event.position)
 	elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 		zoom_by(-1, event.position)
+	elif adjusting() and event.button_index == MOUSE_BUTTON_LEFT:
+		var grabbed = _handle_at(event.position)
+		_moving = event.pressed and grabbed != null
+		if _moving:
+			_handle = grabbed
+			_grabbed_at = event.position
+			_rect_before = reference.rect
+	elif adjusting():
+		return
+	elif paints and event.pressed and not _drawing and tool == "pick" and event.button_index == MOUSE_BUTTON_LEFT:
+		_pick(event.position)
 	elif paints and event.pressed and not _drawing:
 		_press(pixel_at(event.position), event.button_index == MOUSE_BUTTON_RIGHT)
 	elif paints and not event.pressed and _drawing:
@@ -187,12 +225,62 @@ func _on_button(event: InputEventMouseButton) -> void:
 	accept_event()
 
 
+## Takes the color of whatever is on top there: the drawing or the reference picture.
+func _pick(at: Vector2) -> void:
+	var p := _wrapped(pixel_at(at))
+	var drawn := image.get_pixelv(p) if _inside(p) else CLEAR
+	var seen := CLEAR
+	if reference and _inside(pixel_at(at)):
+		seen = reference.color_at(Rect2((at - origin()) / zoom(), Vector2.ONE / zoom()))
+	var both := [seen, drawn] if reference and reference.in_front else [drawn, seen]
+	for c: Color in both:
+		if c.a > 0.0:
+			color_picked.emit(c)
+			return
+
+
+## The reference picture is being moved and scaled, so nothing is drawn.
+func adjusting() -> bool:
+	return reference != null and reference.adjusting
+
+
+func _adjust(at: Vector2) -> void:
+	if _moving:
+		reference.rect = ReferenceImage.dragged(_rect_before, _handle, (at - _grabbed_at) / zoom(), reference.keep_shape)
+		queue_redraw()
+	var over = _handle if _moving else _handle_at(at)
+	mouse_default_cursor_shape = CURSOR_ARROW if over == null \
+		else CURSOR_MOVE if over == ReferenceImage.MOVE \
+		else CURSOR_HSIZE if over.y == 0 \
+		else CURSOR_VSIZE if over.x == 0 \
+		else CURSOR_FDIAGSIZE if over.x == over.y else CURSOR_BDIAGSIZE
+
+
+func _reference_on_screen() -> Rect2:
+	return Rect2(origin() + reference.rect.position * zoom(), reference.rect.size * zoom())
+
+
+## The handles that have room, and where they are on the screen.
+func _handles() -> Dictionary:
+	var area := _reference_on_screen()
+	var out := {}
+	for h in ReferenceImage.HANDLES:
+		var room := area.size.x if h.y != 0 else area.size.y
+		if (h.x != 0 and h.y != 0) or room >= GRAB * 5.0:
+			out[h] = area.get_center() + area.size / 2.0 * Vector2(h)
+	return out
+
+
+## What the mouse would drag at a place: a handle, the picture (MOVE) or null.
+func _handle_at(at: Vector2) -> Variant:
+	var handles := _handles()
+	for h in handles:
+		if Rect2(handles[h], Vector2.ZERO).grow(GRAB).has_point(at):
+			return h
+	return ReferenceImage.MOVE if _reference_on_screen().has_point(at) else null
+
+
 func _press(p: Vector2i, right: bool) -> void:
-	if tool == "pick" and not right:
-		var at := _wrapped(p)
-		if _inside(at) and image.get_pixelv(at).a > 0.0:
-			color_picked.emit(image.get_pixelv(at))
-		return
 	_drawing = true
 	_erasing = right or tool == "eraser"
 	_stroke_changed = false
@@ -332,10 +420,14 @@ func _draw() -> void:
 		var first := -ceili(o.x / wide)
 		for i in range(first, ceili((size.x - o.x) / wide)):
 			if i != 0:
-				_draw_picture(Rect2(o + Vector2(i * wide, 0), area.size))
+				_draw_picture(Rect2(o + Vector2(i * wide, 0), area.size), false)
 		draw_rect(Rect2(0, o.y, maxf(0.0, o.x), area.size.y), Color("15172b", 0.45))
 		draw_rect(Rect2(area.end.x, o.y, maxf(0.0, size.x - area.end.x), area.size.y), Color("15172b", 0.45))
 	_draw_picture(area)
+	if adjusting():
+		reference.draw(self, o, z)
+	elif reference and reference.in_front:
+		reference.draw(self, o, z, Rect2(Vector2.ZERO, dims))
 	if show_grid and z >= 6:
 		# Only what shows: a big picture has many lines.
 		var from := Vector2i(((-o) / z).floor()).max(Vector2i.ONE)
@@ -353,6 +445,14 @@ func _draw() -> void:
 		var font := get_theme_default_font()
 		draw_string_outline(font, at + Vector2(4, -3), guides[y], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, 4, Color(0, 0, 0, 0.7))
 		draw_string(font, at + Vector2(4, -3), guides[y], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("ffd166"))
+	if adjusting():
+		draw_rect(_reference_on_screen(), HANDLE_COLOR, false, 1.0)
+		var handles := _handles()
+		for h in handles:
+			var box := Rect2(handles[h] - Vector2(4, 4), Vector2(8, 8))
+			draw_rect(box, Color("15172b"))
+			draw_rect(box, HANDLE_COLOR, false, 2.0)
+		return
 	if _hover == Vector2i(-1, -1):
 		return
 	if _drawing and tool == "box":
@@ -364,8 +464,9 @@ func _draw() -> void:
 		draw_rect(Rect2(o + Vector2(spot.position * z), Vector2(spot.size * z)), Color.WHITE, false, 1.0)
 
 
-## The frame with everything behind and in front of it.
-func _draw_picture(area: Rect2) -> void:
+## The frame with everything behind and in front of it. The reference picture
+## belongs to the frame itself, not to its repeats.
+func _draw_picture(area: Rect2, with_reference := true) -> void:
 	# A checkerboard shows where the sprite is see-through.
 	draw_set_transform(area.position, 0.0, Vector2.ONE * zoom())
 	draw_texture_rect(_checker, Rect2(Vector2.ZERO, image.get_size()), true)
@@ -373,6 +474,8 @@ func _draw_picture(area: Rect2) -> void:
 	for i in layers.size():
 		if not layers[i][2]:
 			draw_texture_rect(_layer_textures[i], area, false, Color(1, 1, 1, layers[i][1]))
+	if with_reference and reference and not reference.adjusting and not reference.in_front:
+		reference.draw(self, area.position, zoom(), Rect2(Vector2.ZERO, image.get_size()))
 	if _ghost_texture:
 		draw_texture_rect(_ghost_texture, area, false, Color(1, 1, 1, 0.25))
 	draw_texture_rect(_texture, area, false)

@@ -163,7 +163,7 @@ func test_the_pinball_edition() -> void:
 	await _frames(2)
 	check.call(pixel._problems.get_global_rect().end.x <= 1280, "a sprite with four frames leaves room for the right panel")
 	pixel._help.open()
-	check.call(pixel._help._topics.item_count == 2, "its help is about tables")
+	check.call(pixel._help._topics.item_count == 3, "its help is about tables")
 	view.free()
 	var intro: Control = load("res://app/intro/intro.tscn").instantiate()
 	root.add_child(intro)
