@@ -31,6 +31,10 @@ const PRESETS := {
 	"Alien": {"height": 0.7, "build": 0.1, "weight": -1.0, "muscle": -0.7, "arm_length": 1.0, "arm_size": -0.7, "leg_length": 0.5, "leg_size": -0.6, "head": 0.7, "face": -0.2, "jaw": -1.0, "nose": -1.0, "eyes": 1.0, "mouth": -0.8,
 		"hairstyle": "bald", "outfit": "jacket", "skin": "8fbf7a", "hair": "3f6a44", "top": "d8deea", "trim": "5ce0e6", "pants": "7480a0", "shoes": "3a4260"},
 }
+## Frames of one walk (two steps) -> where they are in the six walking poses of
+## [FighterArt]. Between poses 2 and 3, and 5 and 0, the legs swing twice as far
+## as between the others, so that is where eight frames have one more.
+const WALKS := {4: [0.0, 1.0, 3.0, 4.0], 6: [0.0, 1.0, 2.0, 3.0, 4.0, 5.0], 8: [0.0, 1.0, 2.0, 2.5, 3.0, 4.0, 5.0, 5.5]}
 ## Colors of the shapes, by number.
 enum Mat { NONE, SKIN, HAIR, TOP, TRIM, PANTS, SHOES, EYE, WHITE, LIP }
 ## Parts that get a dark line where one covers another.
@@ -59,6 +63,18 @@ static func random_character() -> Dictionary:
 	return out
 
 
+## The angles of [constant FighterArt.POSES], also between two frames. After the last
+## frame comes the first one again.
+static func joints(pose: String, frame: float) -> Array:
+	var all: Array = FighterArt.POSES[pose]
+	var at := floori(frame)
+	var part := frame - at
+	var out := []
+	for i in all[0].size():
+		out.append(cubic_interpolate(all[posmod(at, all.size())][i], all[posmod(at + 1, all.size())][i], all[posmod(at - 1, all.size())][i], all[posmod(at + 2, all.size())][i], part))
+	return out
+
+
 static func _way(degrees: float) -> Vector3:
 	return Vector3(sin(deg_to_rad(degrees)), -cos(deg_to_rad(degrees)), 0)
 
@@ -68,9 +84,10 @@ static func _part(a: Vector3, b: Vector3, ra: float, rb: float, mat: Mat, group:
 
 
 ## {"parts", "head": Transform3D of the head, "face": where eyes and mouth are}.
+## [param frame]: 2.5 is halfway between the pose's frames 2 and 3.
 ## [param face_3d] adds eyes, brows and a mouth as shapes.
-static func figure(c: Dictionary, pose: String, frame: int, face_3d := false) -> Dictionary:
-	var p: Array = FighterArt.POSES[pose][frame % FighterArt.POSES[pose].size()]
+static func figure(c: Dictionary, pose: String, frame: float, face_3d := false) -> Dictionary:
+	var p := joints(pose, frame)
 	var parts := []
 	var tall: float = 1.0 + 0.2 * c["height"]
 	var man: float = c["build"]

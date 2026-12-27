@@ -32,6 +32,24 @@ static func frame_count() -> int:
 	return n
 
 
+## A saved sprite can have four frames per move, so the longer walk only goes into
+## the running game. [param walks]: sprite id -> its images.
+static func add_walks(view: ShooterView, walks: Dictionary) -> void:
+	for id in walks:
+		var own: Dictionary = view.art.sprites._sprites[id]
+		var images: Array[Image] = []
+		images.assign(walks[id])
+		own["states"]["walk"] = SpriteSet._look(images)
+		own["fps"] = images.size() * 2  # half a second, like the built-in walk
+
+
+static func walk(maker: SpriteMakerTest, c: Dictionary, frames: int) -> Array:
+	var out := []
+	for f in CharacterTest.WALKS[frames]:
+		out.append(await maker.make(c, "walk", f))
+	return out
+
+
 ## A level with [param sprites]: the first one is the player, the others are enemies.
 static func level(sprites: Array) -> Dictionary:
 	var def := BrawlerFormat.default_definition()

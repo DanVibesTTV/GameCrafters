@@ -101,7 +101,7 @@ func _build(parts: Array, close: bool) -> void:
 
 
 ## One frame of a pose. [param yaw]: 0 is seen from the side, 90 from the front.
-func make(c: Dictionary, pose: String, frame := 0, drawn_face := true, yaw := 26.0, pitch := 6.0, size := 64, feet := FEET) -> Image:
+func make(c: Dictionary, pose: String, frame := 0.0, drawn_face := true, yaw := 26.0, pitch := 6.0, size := 64, feet := FEET) -> Image:
 	var figure := CharacterTest.figure(c, pose, frame, not drawn_face)
 	return await _shoot(c, figure, Vector2i(size, size), 1.0, Vector3.ZERO, feet / 64.0 * size, yaw, pitch, drawn_face)
 

@@ -8,6 +8,7 @@ var _c := CharacterTest.new_character()
 var _maker := SpriteMakerTest.new()
 var _move := "walk"
 var _drawn_face := true
+var _walk_frames := 8
 ## Goes up with every change, so that older pictures stop being made.
 var _change := 0
 var _working := false
@@ -22,6 +23,9 @@ var _colors := {}
 var _beard := Button.new()
 var _try := Button.new()
 var _game: Control
+## Walks for the level, and the picture of it that already has them.
+var _walks := {}
+var _dressed: ShooterView
 var _page: Control
 
 
@@ -87,6 +91,14 @@ func _build() -> void:
 		_drawn_face = not on
 		_refresh())
 	moves.add_child(plain)
+	var steps := OptionButton.new()
+	for n in CharacterTest.WALKS:
+		steps.add_item("Walk with %d frames" % n, n)
+	steps.select(steps.get_item_index(_walk_frames))
+	steps.item_selected.connect(func(i):
+		_walk_frames = steps.get_item_id(i)
+		_refresh())
+	moves.add_child(steps)
 	_try.text = "Play a level with this character"
 	_try.theme_type_variation = "StudioPlay"
 	_try.pressed.connect(_play)
@@ -228,13 +240,15 @@ func _draw_fighter() -> void:
 	var c := _c.duplicate()
 	var built_in: Array[Texture2D] = []
 	var frames: Array[Texture2D] = []
-	for f in FighterTemplate.FRAMES[_move]:
+	# The built-in fighter always walks with its six frames.
+	for f in FighterTemplate.FRAMES[_move] if _move != "walk" else range(6).map(func(i): return ["walk", i]):
 		built_in.append(ImageTexture.create_from_image(FighterArt.make_image("player", f[0], f[1]).get_region(FighterTemplate.CUT)))
+	for f in FighterTemplate.FRAMES[_move] if _move != "walk" else CharacterTest.WALKS[_walk_frames].map(func(at): return ["walk", at]):
 		frames.append(ImageTexture.create_from_image(await _maker.make(c, f[0], f[1], _drawn_face)))
 	_old.frames = built_in
 	_new.frames = frames
 	for s: CharacterPixelStage in [_old, _new]:
-		s.fps = 6.0 if _move == "walk" else 3.0
+		s.fps = s.frames.size() * 1.6 if _move == "walk" else 3.0
 	_face.frames = [ImageTexture.create_from_image(await _maker.portrait(c, _drawn_face))]
 
 
@@ -244,14 +258,14 @@ func _draw_rest() -> void:
 	_close.frames = [ImageTexture.create_from_image(await _maker.close_up(c, Vector2i(118, 128)))]
 	for way in CharacterCafeRoom.YAWS:
 		var frames := []
-		for i in FighterArt.frames("stroll"):
+		for i in CharacterTest.WALKS[_walk_frames]:
 			frames.append(ImageTexture.create_from_image(await _from_above(c, "stroll", i, CharacterCafeRoom.YAWS[way])))
 			if at != _change:
 				return
 		_room.frames[way] = frames
 
 
-func _from_above(c: Dictionary, pose: String, frame: int, yaw: float) -> Image:
+func _from_above(c: Dictionary, pose: String, frame: float, yaw: float) -> Image:
 	return await _maker.make(c, pose, frame, true, yaw, CharacterCafeRoom.PITCH, 64, Vector2(32, 48))
 
 
@@ -272,14 +286,18 @@ func _play() -> void:
 		made[0] += 1
 		_try.text = "Drawing sprites: %d of %d" % [made[0], total]
 	var sprites := []
+	var walks := {}
 	for i in CharacterTryOut.COUNT:
 		var who := _c.duplicate() if i == 0 else CharacterTest.random_character()
 		if i == 3:  # the strong one
 			who.merge({"height": 0.7, "muscle": 0.9, "weight": 0.5, "build": 0.8}, true)
 		sprites.append(await CharacterTryOut.sprite(_maker, who, "You" if i == 0 else "Stranger %d" % i, step))
+		walks[sprites[i]["sprite_id"]] = await CharacterTryOut.walk(_maker, who, _walk_frames)
 	_game = preload("res://app/teaser/teaser_player.gd").new()
 	_game.set("document", CharacterTryOut.level(sprites))
 	_game.set("tagline", "Everyone here was made with the sliders")
+	_walks = walks
+	_dressed = null
 	_page.visible = false
 	add_child(_game)
 	_game.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
@@ -294,3 +312,13 @@ func _play() -> void:
 	add_child(back)
 	_try.text = "Play a level with this character"
 	_try.disabled = false
+
+
+## Every start of the level makes a new picture of it.
+func _process(_delta: float) -> void:
+	if not is_instance_valid(_game) or _game.get("runtime") == null:
+		return
+	var view: ShooterView = _game.get("runtime").view
+	if view and view != _dressed:
+		_dressed = view
+		CharacterTryOut.add_walks(view, _walks)

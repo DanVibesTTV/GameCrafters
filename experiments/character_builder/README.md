@@ -14,3 +14,4 @@ This is a throwaway experiment, not product code and not part of any release (`e
 - Face sliders hardly show on a fighter, whose head is about 9 pixels wide. From one end to the other, "Eyes" changes 2 pixels of the standing sprite, "Mouth" 1 and "Nose" 7. In the 64 x 64 portrait it is 116, 9 and 30.
 - Big characters do not fit into 64 x 64 in every pose: "Knocked down" is cut off for the Bruiser and the Alien, and the tallest settings also cut "Throw" and "Win".
 - Colors written by an unshaded 3D shader do not come out exactly when they are dark, so the shader's numbers start at 64.
+- Walking looks jerky with the four frames a sprite can have per move today (`SpriteFormat.MAX_FRAMES`): a leg joint turns up to 76 degrees from one frame to the next. The built-in fighter's six frames need 58 and eight need 31, because the longest swing gets a frame in the middle. The test level puts the longer walk into the running game; saved sprites would need a higher limit.

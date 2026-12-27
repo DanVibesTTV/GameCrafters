@@ -38,7 +38,7 @@ func _draw() -> void:
 		if at <= length:
 			var shown: Array = frames.get(leg[0], [])
 			if not shown.is_empty():
-				all.append([leg[1].move_toward(leg[2], at), shown[int(_time * 8.0) % shown.size()]])
+				all.append([leg[1].move_toward(leg[2], at), shown[int(_time * 1.3 * shown.size()) % shown.size()]])
 			break
 		at -= length
 	all.append([Vector2(160, 88), null])
