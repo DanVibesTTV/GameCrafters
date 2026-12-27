@@ -14,7 +14,9 @@ extends RefCounted
 ##     same points as the player's health), "hunted" (about half of the enemies go
 ##     after them)}]
 ## Each level can have some:
-##   "placed_npcs": [{"id", "npc", "x", and "y" (beat 'em up) or "at" (shooters)}]
+##   "placed_npcs": [{"id", "npc", "x", and "y" (beat 'em up) or "at" (shooters),
+##     "talk" (optional: what they say in this place instead of their usual text),
+##     "when" (optional, see [GameSwitches])}]
 ##
 ## They can speak in story texts ("who" is their id, see [GameStory]). Whether the
 ## player's own shots hurt them, stop at them or pass through is set by rules, see
@@ -93,6 +95,10 @@ static func forget(definition: Dictionary, id: String, keys: Array) -> void:
 		for key in keys:
 			if npc[key] == id:
 				npc[key] = ""
+	for part in GameLevels.parts(definition):
+		for piece in part.get("placed_npcs", []):
+			if piece.get("talk", "") == id and "talk" in keys:
+				piece.erase("talk")
 
 
 ## Puts one into the open level, see [method GameItems.put_piece]. Returns its
@@ -160,9 +166,11 @@ static func check_placed(definition: Dictionary) -> PackedStringArray:
 	if typeof(placed) != TYPE_ARRAY or placed.size() > MAX_PLACED:
 		return broken
 	var known := names(definition)
+	var texts := GameStory.names(definition)
 	var seen := {}
 	for p in placed:
 		if typeof(p) != TYPE_DICTIONARY or typeof(p.get("id")) != TYPE_STRING or seen.has(p["id"]) or typeof(p.get("npc")) != TYPE_STRING or not known.has(p["npc"]) \
+				or typeof(p.get("talk", "")) != TYPE_STRING or p.get("talk", "") != "" and not texts.has(p["talk"]) \
 				or not GameItems.has_place(definition, p):
 			return broken
 		seen[p["id"]] = true

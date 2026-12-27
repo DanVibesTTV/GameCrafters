@@ -18,6 +18,8 @@ signal selection_changed(enemies: Array, blocks: Array)
 signal exit_selected(index: int)
 ## A place where a story text starts was selected, or none (-1).
 signal spot_selected(index: int)
+## An NPC, item or story text on the map was selected, or none ({}).
+signal piece_selected(piece: Dictionary)
 ## The visible part of the level moved (minimap jump).
 signal changed_view
 
@@ -54,6 +56,8 @@ var placed_npc := -1
 
 const SPOT := Color("ff9fd0")
 const NPC := Color("8fe3b0")
+## Something that a story switch brings or takes away.
+const WHEN := Color("5fd3f3")
 enum Drag { NONE, PLAYER, GROUP, BOX, BLOCKS, EXIT, ITEM, SPOT, NPC }
 var _drag := Drag.NONE
 var _drag_start := Vector2.ZERO          # level coords where a group drag started
@@ -177,6 +181,7 @@ func select_exit(index: int, scroll_to := false) -> void:
 	if spot >= 0:
 		spot = -1
 		spot_selected.emit(-1)
+	piece_selected.emit({})
 	exit_selected.emit(index)
 	if scroll_to and index >= 0:
 		_scroll_to_exit()
@@ -213,6 +218,8 @@ func _add_exit(p: Vector2) -> bool:
 func select_placed(index: int) -> void:
 	select_exit(-1)
 	placed = index
+	if index >= 0:
+		piece_selected.emit(definition["placed_items"][index])
 
 
 func remove_placed(index: int) -> void:
@@ -244,6 +251,7 @@ func select_spot(index: int) -> void:
 	spot = index
 	if index >= 0:
 		spot_selected.emit(index)
+		piece_selected.emit(definition["story_spots"][index])
 
 
 func remove_spot(index: int) -> void:
@@ -256,6 +264,8 @@ func remove_spot(index: int) -> void:
 func select_npc(index: int) -> void:
 	select_exit(-1)
 	placed_npc = index
+	if index >= 0:
+		piece_selected.emit(definition["placed_npcs"][index])
 
 
 func remove_npc(index: int) -> void:
@@ -862,6 +872,7 @@ func _draw_spot_mark(i: int, at: Vector2) -> void:
 	var text: String = GameStory.names(definition).get(definition["story_spots"][i]["story"], "?")
 	draw_string_outline(_font, at + Vector2(13, 5), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, 4, Color(0, 0, 0, 0.8))
 	draw_string(_font, at + Vector2(13, 5), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, SPOT)
+	_draw_when(definition["story_spots"][i], at - Vector2(18, 0))
 	if i == spot:
 		draw_rect(box.grow(4), Color.WHITE, false, 1.0)
 
@@ -872,6 +883,7 @@ func _draw_placed() -> void:
 		var at := level_to_screen(items[i]["x"], items[i]["at"])
 		if art.item_types.has(items[i]["item"]):
 			art.draw_item(self, items[i]["item"], at, pixel_scale())
+			_draw_when(items[i], at + Vector2(9, -7) * pixel_scale())
 		if i == placed:
 			draw_rect(Rect2(at, Vector2.ZERO).grow(10 * pixel_scale()), Color.WHITE, false, 1.0)
 
@@ -891,8 +903,20 @@ func _draw_npc(i: int, at: Vector2) -> void:
 	var under := at + Vector2(-60, half.y + 12)
 	draw_string_outline(_font, under, art.npc_types[id]["name"], HORIZONTAL_ALIGNMENT_CENTER, 120, 11, 4, Color(0, 0, 0, 0.8))
 	draw_string(_font, under, art.npc_types[id]["name"], HORIZONTAL_ALIGNMENT_CENTER, 120, 11, NPC)
+	_draw_when(definition["placed_npcs"][i], at + Vector2(half.x + 6, -half.y + 4))
 	if i == placed_npc:
 		draw_rect(Rect2(at - half, half * 2.0).grow(3), Color.WHITE, false, 1.0)
+
+
+## A little switch beside something that is not always there.
+func _draw_when(piece: Dictionary, at: Vector2) -> void:
+	if not piece.has("when"):
+		return
+	var on: bool = piece["when"][0]["on"]
+	var box := Rect2((at - Vector2(7, 4)).floor(), Vector2(14, 8))
+	draw_rect(box.grow(1), Color("15172b"))
+	draw_rect(box, WHEN if on else Color("6d7899"))
+	draw_rect(Rect2(box.position + Vector2(7 if on else 1, 1), Vector2(6, 6)), Color.WHITE)
 
 
 ## The name of an exit and where it leads, centered under a point.

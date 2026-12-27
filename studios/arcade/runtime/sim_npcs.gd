@@ -22,13 +22,15 @@ var types := {}
 ## Those in the level: {id, npc, piece (its place on the map), pos: Vector2, move,
 ## with_player (it was met and follows), met, helped, health, max_health, radius,
 ## safe (ticks until the next hit can land), hit (tick of the last one), facing,
-## moving, near, waited, fresh (may speak again), age, way}
+## moving, near, waited, fresh (may speak again), age, way, talk (the text it says here)}
 var list: Array[Dictionary] = []
 ## What happened to them in this level, which stays for the whole game: id of the
 ## placed one -> {met, helped, gone}. The runtime keeps it.
 var memory := {}
 ## Ids of the NPCs that got what they wanted, in any level. Kept by the runtime too.
 var helped := []
+## NPCs met in this level: id -> true.
+var _met := {}
 var friendly_fire := false
 ## True if the player's own shots stop at NPCs, instead of passing through.
 var stops_shots := false
@@ -42,13 +44,16 @@ func setup(sim: ShooterSim, friends: Array) -> void:
 	types = GameNpcs.catalog(sim.definition)
 	for piece in sim.definition.get("placed_npcs", []):
 		var known: Dictionary = memory.get(piece["id"], {})
-		if known.get("gone", false):
+		if known.get("met", false):
+			_met[piece["npc"]] = true
+		if known.get("gone", false) or not GameSwitches.is_here(piece, sim.switches):
 			continue
 		var n := _new(piece["id"], piece["npc"])
 		n["piece"] = piece
 		n["pos"] = sim.item_pos(piece)
 		n["met"] = known.get("met", false)
 		n["helped"] = known.get("helped", false)
+		n["talk"] = piece.get("talk", types[piece["npc"]]["talk"])
 		list.append(n)
 	for i in friends.size():
 		var f: Dictionary = friends[i]
@@ -61,7 +66,7 @@ func _new(id: String, npc: String) -> Dictionary:
 	var spec: Dictionary = types[npc]
 	return {"id": id, "npc": npc, "piece": {}, "pos": Vector2.ZERO, "move": spec["move"], "with_player": false, "met": false, "helped": false,
 		"health": int(spec["health"]), "max_health": int(spec["health"]), "radius": float(spec["radius"]), "safe": 0, "hit": -HURT_TICKS,
-		"facing": -1.0, "moving": false, "near": false, "waited": 0, "fresh": true, "age": 0, "way": []}
+		"facing": -1.0, "moving": false, "near": false, "waited": 0, "fresh": true, "age": 0, "way": [], "talk": spec["talk"]}
 
 
 ## Those who follow go along when the player leaves the level, and are not there
@@ -148,7 +153,7 @@ func _look_for_player(sim: ShooterSim, n: Dictionary) -> void:
 ## Says what there is to say now, or at least what is missing.
 func _speak(sim: ShooterSim, n: Dictionary) -> void:
 	var spec: Dictionary = types[n["npc"]]
-	var text: String = spec["thanks"] if n["helped"] else spec["talk"]
+	var text: String = spec["thanks"] if n["helped"] else n["talk"]
 	if text != "":
 		sim._event(&"story", {"story": text})
 	elif wants_something(n):
@@ -196,7 +201,7 @@ func _give_reward(sim: ShooterSim, n: Dictionary) -> void:
 ## what it wants now.
 func is_waiting(sim: ShooterSim, n: Dictionary) -> bool:
 	var spec: Dictionary = types[n["npc"]]
-	return can_help(sim, n) or not n["met"] and (spec["talk"] != "" or spec["wants"] != "" or spec["reward"] != "" or n["move"] == "follow")
+	return can_help(sim, n) or not n["met"] and (n["talk"] != "" or spec["wants"] != "" or spec["reward"] != "" or n["move"] == "follow")
 
 
 ## True if one of them in sight still has something for the player.
@@ -205,6 +210,8 @@ func is_anyone_waiting(sim: ShooterSim) -> bool:
 
 
 func _remember(n: Dictionary, what: String) -> void:
+	if what == "met":
+		_met[n["npc"]] = true
 	if not n["piece"].is_empty():
 		memory.get_or_add(n["id"], {})[what] = true
 
@@ -247,6 +254,11 @@ func target_of(e: Dictionary) -> Dictionary:
 
 func is_there(npc: String) -> bool:
 	return list.any(func(n): return n["npc"] == npc)
+
+
+## True if the player has met one of them in this level, now or on an earlier visit.
+func was_met(npc: String) -> bool:
+	return _met.has(npc)
 
 
 func set_move(sim: ShooterSim, npc: String, move: String) -> void:

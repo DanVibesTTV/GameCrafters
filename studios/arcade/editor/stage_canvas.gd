@@ -535,6 +535,7 @@ func _draw_one_placed(i: int) -> void:
 	var at := stage_to_screen(Vector2(piece["x"], piece["y"] - half))
 	draw_rect(Rect2(stage_to_screen(Vector2(piece["x"] - 7, piece["y"] - 1)), Vector2(14, 3) * pixel_scale()), Color(0, 0, 0, 0.3))
 	art.draw_item(self, piece["item"], at, pixel_scale())
+	_draw_when(piece, at + Vector2(9, -7) * pixel_scale())
 	if i == placed:
 		draw_rect(Rect2(at, Vector2.ZERO).grow(10 * pixel_scale()), Color.WHITE, false, 1.0)
 
