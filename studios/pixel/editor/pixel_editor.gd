@@ -14,6 +14,9 @@ extends Control
 ##
 ## A stage is a big picture for the background of a beat 'em up. Its frame types
 ## are layers, which are shown together.
+##
+## A reference image (see [ReferenceImage]) can be laid under or over the drawing.
+## It stays when the frame, the layer or the sprite changes, until it is closed.
 
 const STUDIO_NAME := "PixelStudio"
 const MAX_UNDO := 100
@@ -22,7 +25,7 @@ const TOOLS := [
 	["eraser", "Eraser (E)", "Make pixels see-through"],
 	["box", "Box (R)", "Drag a filled rectangle. Right button erases one."],
 	["fill", "Fill (G)", "Fill an area of one color. Right click clears it."],
-	["pick", "Color picker (I)", "Take a color from the drawing"],
+	["pick", "Color picker (I)", "Take a color from the drawing or the reference image"],
 ]
 const TOOL_KEYS := {KEY_B: "pencil", KEY_E: "eraser", KEY_R: "box", KEY_G: "fill", KEY_I: "pick"}
 const STATE_TIPS := {
@@ -104,6 +107,13 @@ var _open_list: ItemList
 var _help: PixelHelp
 var _confirm: ConfirmationDialog
 var _file_dialog: FileDialog
+var _reference_dialog: FileDialog
+## The settings of the reference image, shown while there is one.
+var _reference_bar: Control
+var _reference_mode := {}
+var _reference_opacity: HSlider
+var _reference_shape: CheckBox
+var _reference_front: CheckBox
 var _zoom_label: Label
 ## Shown for animated sprites only, and for stages only.
 var _sprite_only: Array[Control] = []
@@ -308,8 +318,10 @@ func _undo_step(from: Array, to: Array, what: String) -> void:
 		return
 	to.append(_state())
 	var back: Dictionary = from.pop_back()
+	var size_before := _canvas_size()
 	for key in ["use", "width", "height", "fps", "palette"]:
 		sprite[key] = back[key]
+	_move_reference_along(size_before)
 	states.clear()
 	for s in back["states"]:
 		var images: Array[Image] = []
@@ -336,6 +348,7 @@ func _on_stroke_finished(changed: bool) -> void:
 func _set_tool(tool: String) -> void:
 	_canvas.tool = tool
 	_tool_buttons[tool].button_pressed = true
+	_set_adjusting(false)
 
 
 ## Uses [param color] for drawing. With a palette on, its closest color is used.
@@ -464,13 +477,26 @@ func resize_canvas(width: int, height: int) -> void:
 			else:
 				img.blit_rect(old, Rect2i(Vector2i.ZERO, old.get_size()), (Vector2i(width, height) - old.get_size()) / 2)
 			states[s][i] = img
+	var size_before := _canvas_size()
 	sprite["width"] = width
 	sprite["height"] = height
+	_move_reference_along(size_before)
 	_canvas.fit()
 	_load_into_ui()
 	_changed()
 	var cut := art.has_area() and (SpriteFormat.art_rect(_all_frames()).size.x < art.size.x or SpriteFormat.art_rect(_all_frames()).size.y < art.size.y)
 	_set_status("Canvas is now %d x %d.%s" % [width, height, " Part of the drawing was cut off; Ctrl+Z brings it back." if cut else ""])
+
+
+func _canvas_size() -> Vector2i:
+	return Vector2i(int(sprite["width"]), int(sprite["height"]))
+
+
+## Keeps the reference image at the same place of the drawing, which stays in the
+## middle when the canvas changes its size. A stage stays at the left.
+func _move_reference_along(size_before: Vector2i) -> void:
+	if _canvas.reference and not is_stage():
+		_canvas.reference.rect.position += Vector2((_canvas_size() - size_before) / 2)
 
 
 func _show_frame(i: int) -> void:
@@ -722,7 +748,8 @@ func _export() -> void:
 
 func _import() -> void:
 	if OS.has_feature("web"):
-		_web_pick_file()
+		_web_pick_file(".gwsprite,.json", func(bytes: PackedByteArray, name: String):
+			_ask_discard(func(): _import_text(bytes.get_string_from_utf8(), name)))
 		return
 	_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	_file_dialog.popup_centered_ratio(0.6)
@@ -753,27 +780,76 @@ func _import_text(text: String, name: String) -> void:
 
 
 ## Browser file picker (itch.io cannot store player files, so sprites travel as files).
-func _web_pick_file() -> void:
+## Calls [param done] with the file's bytes and name.
+func _web_pick_file(accept: String, done: Callable) -> void:
 	_js_import_callback = JavaScriptBridge.create_callback(func(args: Array):
-		var text := String(args[0])
-		var name := String(args[1]) if args.size() > 1 else "file"
-		_ask_discard(func(): _import_text(text, name)))
+		done.call(JavaScriptBridge.js_buffer_to_packed_byte_array(args[0]), String(args[1])))
 	JavaScriptBridge.get_interface("window").gcSpriteImportCallback = _js_import_callback
 	JavaScriptBridge.eval("""
 		(function () {
 			var input = document.createElement('input');
 			input.type = 'file';
-			input.accept = '.gwsprite,.json';
+			input.accept = %s;
 			input.onchange = function () {
 				var file = input.files[0];
 				if (!file) { return; }
 				var reader = new FileReader();
 				reader.onload = function () { window.gcSpriteImportCallback(reader.result, file.name); };
-				reader.readAsText(file);
+				reader.readAsArrayBuffer(file);
 			};
 			input.click();
 		})();
-	""", true)
+	""" % JSON.stringify(accept), true)
+
+
+# --- Reference image -------------------------------------------------------------------
+
+func _pick_reference() -> void:
+	if OS.has_feature("web"):
+		_web_pick_file(".png,.jpg,.jpeg,image/png,image/jpeg", _load_reference)
+		return
+	_reference_dialog.popup_centered_ratio(0.6)
+
+
+## Lays a PNG or JPEG over the drawing, ready to be moved. It takes the place of
+## the one before.
+func _load_reference(bytes: PackedByteArray, name: String) -> void:
+	var errors := PackedStringArray()
+	var reference := ReferenceImage.from_file(bytes, errors)
+	if reference == null:
+		_set_status("Could not load %s: %s" % [name, " ".join(errors)])
+		return
+	reference.fit(_canvas_size())
+	reference.opacity = _reference_opacity.value / 100.0
+	reference.keep_shape = _reference_shape.button_pressed
+	reference.in_front = _reference_front.button_pressed
+	_canvas.reference = reference
+	_reference_bar.show()
+	_reference_mode[true].button_pressed = true
+	_set_status("Drag the image to move it, and its corners or edges to scale it. Then press Draw.")
+
+
+## Adjusting has the image on top and lets the mouse move it. Otherwise it is
+## locked, and the mouse draws.
+func _set_adjusting(on: bool) -> void:
+	if _canvas.reference == null or _canvas.reference.adjusting == on:
+		return
+	_canvas.reference.adjusting = on
+	_canvas.reference = _canvas.reference  # lets go of the mouse
+	_reference_mode[on].button_pressed = true
+	_set_status("Drag the image to move it, and its corners or edges to scale it. Then press Draw." if on \
+		else "The reference image is locked. It is only for you and never part of the sprite.")
+
+
+func _fit_reference() -> void:
+	_canvas.reference.fit(_canvas_size())
+	_canvas.queue_redraw()
+
+
+func _close_reference() -> void:
+	_canvas.reference = null
+	_reference_bar.hide()
+	_set_status("Reference image closed. Your drawing stays as it is.")
 
 
 func _ask_discard(then: Callable) -> void:
@@ -818,6 +894,8 @@ func _build_ui() -> void:
 	body.add_child(_scrolled(_build_left_panel()))
 	var middle := VBoxContainer.new()
 	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_reference_bar = _build_reference_bar()
+	middle.add_child(_reference_bar)
 	middle.add_child(_canvas)
 	_canvas.add_child(_build_zoom_buttons())
 	var state_strip := _build_state_strip()
@@ -875,7 +953,7 @@ func _build_left_panel() -> Control:
 	panel.add_child(grid)
 	var group := ButtonGroup.new()
 	for t in TOOLS:
-		var b := _button(t[1], func(): _canvas.tool = t[0], t[2])
+		var b := _button(t[1], func(): _set_tool(t[0]), t[2])
 		b.toggle_mode = true
 		b.button_group = group
 		b.button_pressed = t[0] == "pencil"
@@ -894,6 +972,7 @@ func _build_left_panel() -> Control:
 		brush_pick.add_item("%d px" % b)
 	brush_pick.item_selected.connect(func(i): _canvas.brush = BRUSHES[i])
 	brush_row.add_child(brush_pick)
+	panel.add_child(_button("Reference image…", _pick_reference, "Lay a PNG or JPEG from your computer under your drawing, to trace it. It is never part of the sprite."))
 	panel.add_child(_heading("Color"))
 	_wheel = ColorPicker.new()
 	_wheel.picker_shape = ColorPicker.SHAPE_HSV_WHEEL
@@ -925,6 +1004,43 @@ func _build_left_panel() -> Control:
 	_fit_button = _button("Fit drawing to palette", _fit_to_palette, "This drawing has colors outside the palette. Repaint them with the closest palette colors.")
 	panel.add_child(_fit_button)
 	return panel
+
+
+## Above the canvas, while there is a reference image.
+func _build_reference_bar() -> Control:
+	var row := HFlowContainer.new()
+	var group := ButtonGroup.new()
+	for mode in [[true, "Adjust", "Image on top: drag it to move it, drag its corners or edges to scale it. Arrow keys move it by one pixel."],
+			[false, "Draw", "Image locked behind your pixels, so you can draw on it"]]:
+		var b := _button(mode[1], func(): _set_adjusting(mode[0]), mode[2])
+		b.toggle_mode = true
+		b.button_group = group
+		row.add_child(b)
+		_reference_mode[mode[0]] = b
+	var label := Label.new()
+	label.text = "Opacity"
+	row.add_child(label)
+	_reference_opacity = HSlider.new()
+	_reference_opacity.min_value = 5
+	_reference_opacity.value = 50
+	_reference_opacity.custom_minimum_size.x = 100
+	_reference_opacity.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_reference_opacity.focus_mode = Control.FOCUS_NONE
+	_reference_opacity.tooltip_text = "How strongly the reference image shows"
+	_reference_opacity.value_changed.connect(func(v):
+		_canvas.reference.opacity = v / 100.0
+		_canvas.queue_redraw())
+	row.add_child(_reference_opacity)
+	_reference_shape = _check(row, "Keep proportions", true, "Scaling keeps the image's shape. Without it, you can stretch the image.", func(on):
+		_canvas.reference.keep_shape = on)
+	_reference_front = _check(row, "Stay in front", false, "Keeps the image over your pixels while you draw, for tracing over what is already there", func(on):
+		_canvas.reference.in_front = on
+		_canvas.queue_redraw())
+	row.add_child(_button("Fit image", _fit_reference, "Put the whole image back into the canvas, with its own proportions"))
+	row.add_child(_button("Close", _close_reference, "Take the reference image away. Your drawing stays."))
+	var bar := _margin(row, 4)
+	bar.hide()
+	return bar
 
 
 ## Over the corner of the canvas: smaller, the zoom, bigger, and fit.
@@ -1118,6 +1234,13 @@ func _build_dialogs() -> void:
 	_file_dialog.filters = PackedStringArray(["*.gwsprite ; GameCrafters sprite"])
 	_file_dialog.file_selected.connect(_on_file_dialog_file)
 	add_child(_file_dialog)
+	_reference_dialog = FileDialog.new()
+	_reference_dialog.title = "Reference image"
+	_reference_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_reference_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_reference_dialog.filters = PackedStringArray(["*.png, *.jpg, *.jpeg ; Pictures"])
+	_reference_dialog.file_selected.connect(func(path): _load_reference(FileAccess.get_file_as_bytes(path), path.get_file()))
+	add_child(_reference_dialog)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:

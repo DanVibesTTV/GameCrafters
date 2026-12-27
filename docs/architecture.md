@@ -56,7 +56,7 @@ studios/tracker/      TrackerStudio
                       PianoRoll and NoteBar (the same pattern as notes, edited through PatternNotes),
                       SoundEditor, SoundView, SongHelp, SoundHelp, EffectDemo, EffectCurve
 studios/pixel/        PixelStudio
-  editor/             PixelEditor, PixelCanvas, PixelHelp, FacingGuide
+  editor/             PixelEditor, PixelCanvas, ReferenceImage (a picture to trace, never saved), PixelHelp, FacingGuide
 app/start.tscn        where the pinball build starts: an exported game's player, or else the editor
 app/main.tscn         browser app entry point (StudioHost: Game Builders and Shared Tools)
 tests/                headless test runner and fixtures
