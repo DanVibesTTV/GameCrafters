@@ -32,7 +32,7 @@ shared('life_lost',null,block('reset_multiplier'));
 shared('life_lost',block('lives_at_most',{amount:0}),section('defeat','now'));
 shared('move_hits',block('move_is',{move:'toss'}),mark(90));
 shared('item_taken',got('heart'),mark(1500),msg('BLANK TAPE  +1500'));
-const roles={K:['player','Kit'],N:['oa-rx','Nell / radio'],E:['oa-rx','Echo'],A:['nell','Auctioneer'],V:['','Vesper Public Radio'],S:['',''],M:['meter','Meter Man'],C:['clerk','Collector'],B:['keel','Keel'],Q:['choir','Choir'],D:['oa-dial','Dial'],O:['oa-odile','Odile'],W:['oa-wren','Wren'],L:['conductor','The Conductor'],T:['stoker','The Stoker']};
+const roles={K:['player','Kit'],N:['oa-rx','Nell / radio'],E:['oa-rx','Echo'],A:['nell','Auctioneer'],V:['','Vesper Public Radio'],S:['',''],M:['meter','Meter Man'],C:['clerk','Collector'],B:['keel','Keel'],Q:['choir','Choir'],D:['dial','Dial'],O:['odile','Odile'],W:['wren','Wren'],L:['conductor','The Conductor'],T:['stoker','The Stoker']};
 function story(id,name,lines,show='bubbles'){
  definition.story.push({id,name,show,speed:show==='bubbles'?'normal':'fast',lines:lines.map(v=>{let [who,n]=roles[v[0]];return {who,name:n,text:v.slice(2)}})});return id
 }
@@ -202,7 +202,7 @@ require('./quests.cjs')({definition,plan:{foe,cast,song},make:{rule,block,all,no
 // The board with the level code hangs where every level starts: x, and its lower edge.
 const boards={oa0:[176,128],oa1:[160,128],oa2:[215,128],oa3:[212,120],oa5:[150,124],oa9:[232,124],oa11:[94,128],u0:[270,122],u1:[284,122],u2:[120,118],h0:[290,124],h1:[186,130],h2:[240,124],r1:[222,124]};
 definition.levels.forEach(l=>{const [x,y]=boards[l.id]||[215,124];(l.data||definition).decor.unshift({sprite:'oa-code-'+Math.floor(l.place/9),x,y,place:'behind',flip:false})});
-const doc={format_version:16,manifest:{format:'gamecrafters.game',game_id:'off-air-vesper-2189',title:'OFF AIR',author:'GameCrafters',genre:'arcade.brawler',min_runtime_version:'0.2.0',game_version:'1.1.0',required_features:[],player_modes:['solo'],guide:'Recover four recordings before dawn. Smash marked containers and hold Up at open doors. A locked door says what it needs: some keys turn up worlds later, and then you go back.\nWASD / arrows move. J hit. K jump. L spin. I bag. P pause.'},definition,assets:{songs:{[song.song_id]:song},sounds,sprites}};
+const doc={format_version:16,manifest:{format:'gamecrafters.game',game_id:'off-air-vesper-2189',title:'OFF AIR',author:'GameCrafters',genre:'arcade.brawler',min_runtime_version:'0.2.0',game_version:'1.2.0',required_features:[],player_modes:['solo'],guide:'Recover four recordings before dawn. Smash marked containers and hold Up at open doors. A locked door says what it needs: some keys turn up worlds later, and then you go back.\nWASD / arrows move. J hit. K jump. L spin. I bag. P pause.'},definition,assets:{songs:{[song.song_id]:song},sounds,sprites}};
 const out=process.argv[2];
 if(!out)throw 'node build.cjs <design.json>';
 fs.writeFileSync(out,JSON.stringify(doc));

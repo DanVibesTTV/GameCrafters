@@ -79,6 +79,9 @@ static func _start(level: String, quest: int, tape: int, tapes: int, originals: 
 	var items := {}
 	var variables := {"originals": float(originals)}
 	var unlocked := {}
+	# Whom the player met (level -> placed NPC), and who got what they wanted.
+	var npcs := {}
+	var helped := []
 	for i in TAPES.size():
 		if tapes & (1 << i):
 			items[TAPES[i]] = 1
@@ -88,24 +91,32 @@ static func _start(level: String, quest: int, tape: int, tapes: int, originals: 
 			items[entry[0]] = entry[1]
 	if quest >= Quest.SHOPKEY:
 		variables["under"] = 1.0
+		npcs["u0"] = {"at-odile": {"met": true}}
 	if quest >= Quest.FUSE:
 		variables["fused"] = 1.0
 		unlocked["oa0"] = ["shop"]
+		npcs["r0"] = {"at-dial": {"met": true, "helped": true}}
+		helped.append("dial")
 	if quest >= Quest.TRAIN:
 		variables["train"] = 1.0
 		unlocked["u0"] = ["train-a", "train-b"]
+		npcs["u0"]["at-odile"]["helped"] = true
+		helped.append("odile")
 	if quest >= Quest.PASS:
 		variables["works"] = 1.0
+		npcs["h0"] = {"at-wren": {"met": true}}
 	if quest >= Quest.FUEL:
 		variables["fueled"] = 1.0
 		unlocked["oa3"] = ["yard"]
 	if quest >= Quest.LIFT:
 		unlocked["h0"] = ["lift-a", "lift-b"]
+		npcs["h0"]["at-wren"]["helped"] = true
+		helped.append("wren")
 	if tape == Tape.FOUND:
 		variables["sung"] = 1.0
 		unlocked["oa6"] = ["letters"]
 		unlocked["u1"] = ["up-cold"]
-	return {"level": level, "carried": {"items": items, "variables": variables}, "unlocked": unlocked, "done": _done(level, quest, tape)}
+	return {"level": level, "carried": {"items": items, "variables": variables}, "unlocked": unlocked, "npcs": npcs, "helped": helped, "done": _done(level, quest, tape)}
 
 
 ## The levels the map shows as finished. Which backup routes were used is not in the code.
@@ -126,11 +137,12 @@ static func _done(level: String, quest: int, tape: int) -> Array:
 static func _quest(items: Dictionary, variables: Dictionary) -> int:
 	if variables.get("fueled", 0):
 		return Quest.FUEL if _has(items, "fuel") else Quest.LIFT
-	if _has(items, "pass"):
+	# Whoever ran past Odile or Wren has no key yet, and finds it on the way back.
+	if _has(items, "pass") or variables.get("works", 0):
 		return Quest.PASS
 	if variables.get("fused", 0):
 		return Quest.FUSE if _has(items, "fuse") else Quest.TRAIN
-	return Quest.SHOPKEY if _has(items, "shopkey") else Quest.START
+	return Quest.SHOPKEY if _has(items, "shopkey") or variables.get("under", 0) else Quest.START
 
 
 static func _tape(items: Dictionary, variables: Dictionary) -> int:

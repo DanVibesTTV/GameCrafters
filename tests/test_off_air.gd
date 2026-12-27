@@ -39,6 +39,23 @@ func run(check: Callable, _root: Node, name: Callable) -> void:
 		var again := _sim(def, back[0], {back[1]: 1.0}, {})
 		_check.call(_exit(again, "down-a")["open"], "%s: a way down when coming back" % back[0])
 
+	name.call("off_air_people")
+	for giver in [["u0", "odile", "shopkey", "oa0", "under"], ["h0", "wren", "pass", "oa3", "works"]]:
+		var sim := _sim(def, giver[0], {}, {})
+		_meet(sim, giver[1])
+		_check.call(sim.items.get(giver[2], 0) == 1, "%s gives the %s" % [giver[1], giver[2]])
+		_check.call(_sim(def, giver[3], {giver[4]: 1.0}, {}).items.get(giver[2], 0) == 1, "%s: the %s is there for whoever ran past" % [giver[3], giver[2]])
+	var shop := _sim(def, "r0", {"under": 1.0}, {"shopkey": 1})
+	var lives := shop.player_lives
+	_meet(shop, "dial")
+	_check.call(shop.items.get("fuse", 0) == 1 and shop.items.get("shopkey", 0) == 0 and shop.player_lives == lives + 1, "Dial takes the key for the fuse and a life")
+	shop = _sim(def, "r0", {"under": 1.0}, {"shopkey": 1})
+	shop.npcs.hurt(shop, shop.npcs.list[0], 999, "enemies")
+	_check.call(shop.items.get("fuse", 0) == 1 and shop.player_lives == lives and shop.interpreter.variables.get("fused", 0) == 1, "without him there is still the fuse")
+	var back := _sim(def, "u0", {"under": 1.0, "fused": 1.0}, {"fuse": 1})
+	_meet(back, "odile")
+	_check.call(back.items.get("fuse", 0) == 0 and back.is_free(_exit(back, "train-a")), "Odile starts the train with the fuse")
+
 	name.call("off_air_codes")
 	var codes := {}
 	for level in GameLevels.list(def):
@@ -83,12 +100,21 @@ func _sim(def: Dictionary, id: String, variables: Dictionary, items: Dictionary)
 	return sim
 
 
+## Puts the player next to someone, with nobody left to fight.
+func _meet(sim: BrawlerSim, npc: String) -> void:
+	var them: Dictionary = sim.npcs.list.filter(func(n): return n["npc"] == npc)[0]
+	sim.enemies.clear()
+	sim._to_come.clear()
+	sim.player_pos = them["pos"]
+	sim.npcs._look_for_player(sim, them)
+
+
 func _exit(sim: BrawlerSim, id: String) -> Dictionary:
 	return sim.exits.filter(func(e): return e["id"] == id)[0]
 
 
 func _test_door(def: Dictionary, id: String, door: String, variables: Dictionary, item: String, to: String) -> void:
-	var locked := _sim(def, id, variables, {})
+	var locked := _sim(def, id, {}, {})
 	_check.call(not locked.is_free(_exit(locked, door)), "%s: %s is locked without %s" % [id, door, item])
 	var sim := _sim(def, id, variables, {item: 1})
 	_check.call(sim.can_leave(_exit(sim, door)), "%s: %s opens with %s" % [id, door, item])
