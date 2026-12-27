@@ -114,7 +114,7 @@ func _choose(id: String) -> void:
 		begin(OffAirCode.decode(saved))
 	else:
 		page = "code"
-		typed = saved if OffAirCode.decode(saved).size()>0 else OffAirCode.LETTERS[0].repeat(OffAirCode.LENGTH)
+		typed = saved if OffAirCode.decode(saved).size()>0 else "A".repeat(OffAirCode.LENGTH)
 		slot = 0
 		refused = ""
 
@@ -244,7 +244,7 @@ func _code_input(e: InputEvent) -> void:
 				_try_code()
 		elif e.keycode==KEY_BACKSPACE:
 			slot = maxi(slot-1,0)
-		elif e.unicode>0 and OffAirCode.LETTERS.contains(char(e.unicode).to_upper()):
+		elif e.unicode>0 and OffAirCode.WHEEL.contains(char(e.unicode).to_upper()):
 			typed[slot] = char(e.unicode).to_upper()
 			slot = mini(slot+1,OffAirCode.LENGTH-1)
 			refused = ""
@@ -261,7 +261,7 @@ func _code_input(e: InputEvent) -> void:
 
 func _turn(at: int, by: int) -> void:
 	slot = at
-	typed[at] = OffAirCode.LETTERS[posmod(OffAirCode.LETTERS.find(typed[at])+by,OffAirCode.LETTERS.length())]
+	typed[at] = OffAirCode.WHEEL[posmod(OffAirCode.WHEEL.find(typed[at])+by,OffAirCode.WHEEL.length())]
 	refused = ""
 
 func _try_code() -> void:

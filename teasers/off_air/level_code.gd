@@ -9,6 +9,10 @@ extends RefCounted
 ## No vowels, so no code is a word, and nothing that looks like something else.
 const LETTERS := "CDFGHJKMNPQRTVWXY23456789"
 const LENGTH := 6
+## What the code screen offers: everything, because that is what people look for.
+const WHEEL := "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+## Characters no code has, read as the ones they are mistaken for.
+const LOOKALIKES := {"B": "8", "S": "5", "Z": "2"}
 const LEVELS := ["oa0", "oa1", "oa2", "oa3", "oa4", "oa5", "oa6", "oa7", "oa8", "oa9", "oa10", "oa11",
 	"u0", "u1", "u2", "h0", "h1", "h2", "r0", "r1", "r2"]
 ## The way through the game without the backup routes and the rooms.
@@ -52,7 +56,8 @@ static func decode(code: String) -> Dictionary:
 		return {}
 	var n := 0
 	for i in range(LENGTH - 1, -1, -1):
-		var digit := LETTERS.find(code[i].to_upper())
+		var letter := code[i].to_upper()
+		var digit := LETTERS.find(LOOKALIKES.get(letter, letter))
 		if digit < 0:
 			return {}
 		n = n * LETTERS.length() + digit

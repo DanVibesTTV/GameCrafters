@@ -53,6 +53,12 @@ func run(check: Callable, _root: Node, name: Callable) -> void:
 					_check.call(false, "%s: the code brings back %s" % [code, from])
 	_check.call(codes.size() == OffAirCode.LEVELS.size() * OffAirCode.Quest.size() * OffAirCode.Tape.size(), "no two codes are the same")
 	_check.call(OffAirCode.decode(codes.keys()[7].to_lower()) == OffAirCode.decode(codes.keys()[7]), "small letters work, too")
+	for code in codes.keys().slice(0, 200):
+		var misread: String = code.replace("8", "B").replace("5", "S").replace("2", "Z")
+		if OffAirCode.decode(misread) != OffAirCode.decode(code):
+			_check.call(false, "%s is read as %s" % [misread, code])
+	for letter in OffAirCode.LETTERS:
+		_check.call(OffAirCode.WHEEL.contains(letter), "%s can be entered" % letter)
 	var wrong := 0
 	for code in codes:
 		for i in OffAirCode.LENGTH:

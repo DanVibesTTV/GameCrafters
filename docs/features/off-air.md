@@ -27,7 +27,7 @@ A player who walks past a door on the way back finds stairs down, in that level 
 
 ## Level codes
 
-A board on the wall where each level starts shows its code: six characters that hold the level, the quests, the tapes and the bag. The title screen takes one under "Enter level code", also from another computer. "Continue" uses the last one, which the browser keeps until the game is won. The code is on the pause screen, too. Starting from a code gives four new lives, and the score begins at 0.
+A board on the wall where each level starts shows its code: six characters that hold the level, the quests, the tapes and the bag. The title screen takes one under "Enter level code", also from another computer. "Continue" uses the last one, which the browser keeps until the game is won. The code is on the pause screen, too. The code screen offers all letters and digits, although codes leave out those that are easily mixed up; B, S and Z count as 8, 5 and 2. Starting from a code gives four new lives, and the score begins at 0.
 
 - `level_code.gd` turns the player's state into a code and back. It knows this game's items and variables: a new level, quest or item needs a place in it, and that changes all codes. The room for more is small, because six characters only hold so much.
 - `code_board.gd` writes the code on the six empty boards that `gear.cjs` draws. The editor shows them empty.
