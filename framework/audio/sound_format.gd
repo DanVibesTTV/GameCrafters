@@ -2,26 +2,34 @@ class_name SoundFormat
 extends RefCounted
 ## Versioned sound effect asset, made on TrackerStudio's Sounds page.
 ##
-## A sound is a handful of numbers, not a recording: [SoundRenderer] turns them
-## into audio. It travels inside .gwgame packages (assets/sounds/<sound_id>.json)
-## and carries its own format version, like songs and sprites.
+## A made sound is a handful of numbers: [SoundRenderer] turns them into audio.
+## A sound can also play a recording (see [SoundClip]). Both kinds travel inside .gwgame packages (assets/sounds/<sound_id>.json)
+## and carry their own format version, like songs and sprites.
 ##
 ## Version history:
 ##   1  First version.
+##   2  Recordings: the optional "recording", "start", "end" and "shift". Sounds
+##      without a recording are unchanged.
 ##
 ## Document:
-##   { "format": "gamecrafters.sound", "format_version": 1,
+##   { "format": "gamecrafters.sound", "format_version": 2,
 ##     "sound_id", "title", "author",
 ##     "loop": bool,   # false: plays once. true: background and movement sounds
 ##     "wave": one of WAVES,
-##     and one number for every entry in PARAMS }
+##     and one number for every entry in PARAMS,
+##     # Only in a sound that plays a recording:
+##     "recording": the audio as text, "start", "end": the seconds of it that
+##     play, "shift": semitones higher or lower }
+##
+## A recording uses the volume, fades and "vary" of PARAMS. The other numbers
+## are kept, but do nothing.
 ##
 ## A one-shot lasts attack + hold + fade. A loop lasts "hold" seconds and
 ## repeats without a seam; its attack and fade are how it comes in and goes out
 ## when a game starts and stops it.
 
 const FORMAT_ID := "gamecrafters.sound"
-const CURRENT_VERSION := 1
+const CURRENT_VERSION := 2
 const EXTENSION := "gwsound"
 
 const WAVES := ["square", "pulse25", "pulse12", "triangle", "saw", "sine"]
@@ -67,9 +75,17 @@ const PARAMS := {
 		"tip": "In a game, every play is up to this many semitones higher or lower, so repeated sounds feel less mechanical"},
 }
 
+## What a recording has on top: like PARAMS, and shown only for recordings.
+const RECORDING_PARAMS := {
+	"shift": {"label": "Pitch", "group": "Pitch", "min": -12.0, "max": 12.0, "step": 0.5, "default": 0.0,
+		"tip": "Semitones higher or lower. A higher recording is also shorter, like a tape that runs faster."},
+}
+## The PARAMS a recording uses.
+const USED_BY_RECORDINGS := ["volume", "attack", "fade", "vary"]
+
 
 static func migrations() -> Dictionary:
-	return {}
+	return {1: func(sound: Dictionary): return sound}
 
 
 static func new_sound(title: String = "Untitled sound") -> Dictionary:
@@ -83,6 +99,18 @@ static func new_sound(title: String = "Untitled sound") -> Dictionary:
 	return sound
 
 
+## A sound that plays [param clip], a file opened with [method SoundClip.import_file].
+static func new_recording(title: String, clip: Dictionary) -> Dictionary:
+	var sound := new_sound(title)
+	sound.merge({"volume": 0.6, "fade": 0.0, "recording": clip["recording"],
+		"start": clip["start"], "end": clip["end"], "shift": 0.0}, true)
+	return sound
+
+
+static func is_recording(sound: Dictionary) -> bool:
+	return sound.has("recording")
+
+
 static func new_id() -> String:
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
@@ -91,6 +119,8 @@ static func new_id() -> String:
 
 ## Seconds of audio a sound renders to.
 static func seconds(sound: Dictionary) -> float:
+	if is_recording(sound):
+		return (float(sound["end"]) - float(sound["start"])) / SoundClip.speed(sound)
 	if sound["loop"]:
 		return maxf(float(sound["hold"]), MIN_LOOP_SECONDS)
 	return float(sound["attack"]) + float(sound["hold"]) + float(sound["fade"])
@@ -118,13 +148,33 @@ static func validate(sound) -> PackedStringArray:
 		errors.append("The sound does not say whether it loops.")
 	if typeof(sound.get("wave")) != TYPE_STRING or not sound["wave"] in WAVES:
 		errors.append("The sound has an unknown wave.")
-	for key in PARAMS:
+	var params := PARAMS
+	if is_recording(sound):
+		params = PARAMS.merged(RECORDING_PARAMS)
+		errors.append_array(_check_recording(sound))
+	for key in params:
 		var value = sound.get(key)
-		var spec: Dictionary = PARAMS[key]
+		var spec: Dictionary = params[key]
 		# The range check also refuses NaN, which fails every comparison.
 		if not typeof(value) in [TYPE_INT, TYPE_FLOAT] or not (value >= spec["min"] and value <= spec["max"]):
 			errors.append("\"%s\" must be between %s and %s." % [spec["label"], spec["min"], spec["max"]])
 	return errors
+
+
+static func _check_recording(sound: Dictionary) -> PackedStringArray:
+	if typeof(sound["recording"]) != TYPE_STRING:
+		return ["The sound's recording is broken."]
+	var length := SoundClip.seconds(sound["recording"])
+	if length == 0.0:
+		return ["The sound's recording is broken."]
+	if length > SoundClip.MAX_SECONDS + 0.01:
+		return ["A recording can be up to %d seconds long." % SoundClip.MAX_SECONDS]
+	for key in ["start", "end"]:
+		if not typeof(sound.get(key)) in [TYPE_INT, TYPE_FLOAT] or not (sound[key] >= 0.0 and sound[key] <= length + 0.01):
+			return ["The recording's start and end must be inside it."]
+	if sound["end"] - sound["start"] < SoundClip.MIN_SECONDS - 0.001:
+		return ["The recording's end must come after its start."]
+	return []
 
 
 ## Sound ids become file names, so only letters, digits, "-" and "_" are allowed.

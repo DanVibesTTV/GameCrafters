@@ -72,6 +72,7 @@ static func check_sprites(document: Dictionary, uses: Array, fix: String) -> Pac
 static func check_sounds(document: Dictionary, uses: Array) -> PackedStringArray:
 	var errors := PackedStringArray()
 	var sounds = document.get("assets", {}).get("sounds", {})
+	var recorded := {}
 	for use in uses:
 		var sound = sounds.get(use["sound"]) if typeof(sounds) == TYPE_DICTIONARY else null
 		if typeof(sound) != TYPE_DICTIONARY:
@@ -84,6 +85,11 @@ static func check_sounds(document: Dictionary, uses: Array) -> PackedStringArray
 		sounds[use["sound"]] = prepared.document
 		if prepared.document["loop"] != use["loop"]:
 			errors.append("%s needs a sound that %s, and \"%s\" does not." % [use["name"], "loops" if use["loop"] else "plays once", prepared.document["title"]])
+		if SoundFormat.is_recording(prepared.document):
+			recorded[use["sound"]] = SoundClip.seconds(prepared.document["recording"])
+	var total: float = recorded.values().reduce(func(a, b): return a + b, 0.0)
+	if total > SoundClip.MAX_GAME_SECONDS:
+		errors.append("The recordings in this game are %d seconds long together. The limit is %d, so use fewer or shorter ones." % [ceili(total), SoundClip.MAX_GAME_SECONDS])
 	return errors
 
 

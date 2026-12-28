@@ -4,7 +4,8 @@ extends Control
 ## loops (wind, engines) made from the same kind of waves as the songs.
 ##
 ## Pick a pre-made sound as a starting point, move the sliders, and hear every
-## change. Saved sounds show up in the Arcade editor's Sounds panel.
+## change. A recording (WAV, MP3, OGG) works too: trim it on the waveform and
+## set its volume, pitch and fades. Saved sounds show up in the Arcade editor's Sounds panel.
 
 const STUDIO_NAME := "TrackerStudio"
 const MAX_UNDO := 100
@@ -27,6 +28,13 @@ var _play_button: Button
 var _list: Tree
 var _sliders := {}
 var _values := {}
+## PARAMS key or setting -> its controls, and group -> [heading, grid].
+var _rows := {}
+var _groups := {}
+var _change_button: Button
+## The recording whose samples are on the waveform, and those samples.
+var _shown_recording := ""
+var _shown_samples := PackedByteArray()
 var _help: SoundHelp
 var _confirm: ConfirmationDialog
 var _file_dialog: FileDialog
@@ -55,10 +63,14 @@ func _open_sound(p_sound: Dictionary, status: String, as_copy: bool) -> void:
 	if not result.ok():
 		_set_status("Could not open the sound: %s" % " ".join(result.errors))
 		return
-	sound = result.document
 	if as_copy:
-		sound["sound_id"] = SoundFormat.new_id()
-		sound["author"] = ""
+		result.document["sound_id"] = SoundFormat.new_id()
+		result.document["author"] = ""
+	_show_sound(result.document, status)
+
+
+func _show_sound(p_sound: Dictionary, status: String) -> void:
+	sound = p_sound
 	_undo.clear()
 	_redo.clear()
 	stop_audio()
@@ -72,21 +84,48 @@ func _load_into_ui() -> void:
 	_title_edit.text = sound["title"]
 	_wave_pick.select(SoundFormat.WAVES.find(sound["wave"]))
 	_loop_check.set_pressed_no_signal(sound["loop"])
-	for key in SoundFormat.PARAMS:
-		_sliders[key].set_value_no_signal(float(sound[key]))
+	var used := _used_params()
+	for key in _sliders:
+		if used.has(key):
+			_sliders[key].set_value_no_signal(float(sound[key]))
+		for control: Control in _rows[key]:
+			control.visible = used.has(key)
+	var recorded := SoundFormat.is_recording(sound)
+	for control: Control in _rows["wave"]:
+		control.visible = not recorded
+	for group in _groups:
+		for control: Control in _groups[group]:
+			control.visible = group == "Sound" or used.values().any(func(spec): return spec["group"] == group)
+	_change_button.visible = not recorded
 	_refresh()
+
+
+## The sliders this sound has: [constant SoundFormat.PARAMS], or fewer for a recording.
+func _used_params() -> Dictionary:
+	if not SoundFormat.is_recording(sound):
+		return SoundFormat.PARAMS
+	var used := SoundFormat.RECORDING_PARAMS.duplicate()
+	for key in SoundFormat.USED_BY_RECORDINGS:
+		used[key] = SoundFormat.PARAMS[key]
+	return used
 
 
 ## Shows the sound as it is now: numbers, waveform, title.
 func _refresh() -> void:
-	for key in SoundFormat.PARAMS:
-		_values[key].text = _value_text(key)
-	_view.show_samples(SoundRenderer.render_samples(sound))
+	var used := _used_params()
+	for key in used:
+		_values[key].text = _value_text(key, used[key])
+	if SoundFormat.is_recording(sound):
+		if sound["recording"] != _shown_recording:
+			_shown_recording = sound["recording"]
+			_shown_samples = SoundClip.samples(_shown_recording)
+		_view.show_recording(_shown_samples, sound["start"], sound["end"], SoundClip.speed(sound))
+	else:
+		_view.show_samples(SoundRenderer.render_samples(sound))
 	_refresh_title()
 
 
-func _value_text(key: String) -> String:
-	var spec: Dictionary = SoundFormat.PARAMS[key]
+func _value_text(key: String, spec: Dictionary) -> String:
 	var value := float(sound[key])
 	if key in ["pitch", "pitch_end"]:
 		return SongFormat.note_name(int(value))
@@ -112,6 +151,12 @@ func _set_value(key: String, value) -> void:
 		_snapshot()
 	sound[key] = value
 	_edited(not dragging)
+
+
+func _trim(start: float, end: float) -> void:
+	sound["start"] = start
+	sound["end"] = end
+	_edited(false)
 
 
 func _play() -> void:
@@ -165,7 +210,17 @@ func _undo_step(from: Array, to: Array, what: String) -> void:
 
 # --- Save, open, export, import --------------------------------------------------------
 
+## Cuts what was trimmed off a long recording, which would not fit in a game.
+func _fit_recording() -> void:
+	if not SoundFormat.is_recording(sound) or SoundClip.seconds(sound["recording"]) <= SoundClip.MAX_SECONDS:
+		return
+	_snapshot()
+	SoundClip.fit(sound)
+	_refresh()
+
+
 func _save() -> void:
+	_fit_recording()
 	var errors := SoundFormat.validate(sound)
 	if not errors.is_empty():
 		_set_status(" ".join(errors))
@@ -215,6 +270,7 @@ func _new_sound() -> void:
 
 
 func _export() -> void:
+	_fit_recording()
 	var bytes := SoundLibrary.to_text(sound).to_utf8_buffer()
 	_save_file(bytes, SoundFormat.EXTENSION, "application/json")
 
@@ -244,17 +300,25 @@ func _save_file(bytes: PackedByteArray, extension: String, mime: String) -> void
 
 
 func _import() -> void:
+	_pick_file([SoundFormat.EXTENSION], "GameCrafters sound")
+
+
+func _import_audio() -> void:
+	_pick_file(SoundClip.AUDIO_EXTENSIONS, "Recordings")
+
+
+func _pick_file(extensions: Array, what: String) -> void:
 	if OS.has_feature("web"):
-		_web_pick_file()
+		_web_pick_file(",".join(extensions.map(func(e): return "." + e)))
 		return
 	_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	_file_dialog.filters = PackedStringArray(["*.gwsound ; GameCrafters sound"])
+	_file_dialog.filters = PackedStringArray(["%s ; %s" % [", ".join(extensions.map(func(e): return "*." + e)), what]])
 	_file_dialog.popup_centered_ratio(0.6)
 
 
 func _on_file_dialog_file(path: String) -> void:
 	if _file_dialog.file_mode == FileDialog.FILE_MODE_OPEN_FILE:
-		_ask_discard(func(): _import_text(FileAccess.get_file_as_string(path), path.get_file()))
+		_ask_discard(func(): _import_bytes(FileAccess.get_file_as_bytes(path), path.get_file()))
 		return
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
@@ -263,6 +327,29 @@ func _on_file_dialog_file(path: String) -> void:
 	f.store_buffer(_file_dialog.get_meta("bytes"))
 	f.close()
 	_set_status("Exported to %s." % path)
+
+
+## Opens a file of either kind, whichever button was used.
+func _import_bytes(bytes: PackedByteArray, name: String) -> void:
+	if not SoundClip.is_audio(bytes) and not name.get_extension().to_lower() in SoundClip.AUDIO_EXTENSIONS:
+		_import_text(bytes.get_string_from_utf8(), name)
+		return
+	var errors := PackedStringArray()
+	var clip := SoundClip.import_file(bytes, errors)
+	if not errors.is_empty():
+		_set_status("Could not open %s: %s" % [name, " ".join(errors)])
+		return
+	var title := name.get_basename().strip_edges().left(40)
+	var status := "Opened %s. Drag the yellow handles to trim it, then save it to use it in a game." % name
+	if clip["cut"]:
+		status = "Opened the first %d seconds of %s. Drag the yellow handles to choose up to %d seconds." % [SoundClip.MAX_IMPORT_SECONDS, name, SoundClip.MAX_SECONDS]
+	elif SoundClip.seconds(clip["recording"]) > SoundClip.MAX_SECONDS:
+		status = "Opened %s. A sound can be up to %d seconds long: drag the yellow handles to choose the part." % [name, SoundClip.MAX_SECONDS]
+	_show_sound(SoundFormat.new_recording(title if title != "" else "Recording", clip), status)
+	dirty = true
+	_refresh_title()
+	if _auto_play.button_pressed:
+		_preview.play_sound(sound)
 
 
 func _import_text(text: String, name: String) -> void:
@@ -278,25 +365,25 @@ func _import_text(text: String, name: String) -> void:
 
 
 ## Browser file picker (itch.io cannot store player files, so sounds travel as files).
-func _web_pick_file() -> void:
+func _web_pick_file(accept: String) -> void:
 	_js_import_callback = JavaScriptBridge.create_callback(func(args: Array):
-		_ask_discard(func(): _import_text(String(args[0]), String(args[1]) if args.size() > 1 else "file")))
+		_ask_discard(func(): _import_bytes(JavaScriptBridge.js_buffer_to_packed_byte_array(args[0]), String(args[1]))))
 	JavaScriptBridge.get_interface("window").gcSoundImportCallback = _js_import_callback
 	JavaScriptBridge.eval("""
 		(function () {
 			var input = document.createElement('input');
 			input.type = 'file';
-			input.accept = '.gwsound,.json';
+			input.accept = %s;
 			input.onchange = function () {
 				var file = input.files[0];
 				if (!file) { return; }
 				var reader = new FileReader();
 				reader.onload = function () { window.gcSoundImportCallback(reader.result, file.name); };
-				reader.readAsText(file);
+				reader.readAsArrayBuffer(file);
 			};
 			input.click();
 		})();
-	""", true)
+	""" % JSON.stringify(accept), true)
 
 
 func _ask_discard(then: Callable) -> void:
@@ -363,6 +450,7 @@ func _build_top_bar() -> Control:
 	row.add_child(_button("Export file", _export, "Download this sound as a .gwsound file to share"))
 	row.add_child(_button("Export WAV", _export_wav, "Download it as an ordinary audio file"))
 	row.add_child(_button("Import file", _import, "Open a .gwsound file someone shared"))
+	row.add_child(_button("Import audio", _import_audio, "Use a recording as a sound: a WAV, MP3 or OGG file, up to %d seconds of it. Use only recordings you are allowed to use." % SoundClip.MAX_SECONDS))
 	row.add_child(VSeparator.new())
 	row.add_child(_button("Help", func(): _help.open(), "What every slider does, and how to make common sounds"))
 	return document_bar.finish()
@@ -372,13 +460,17 @@ func _build_main() -> Control:
 	var main := VBoxContainer.new()
 	main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_view = SoundView.new()
+	_view.trim_started.connect(_snapshot)
+	_view.trimmed.connect(_trim)
+	_view.trim_ended.connect(func(): _edited(true))
 	main.add_child(_view)
 	var row := HBoxContainer.new()
 	main.add_child(row)
 	_play_button = _button("Play", _play, "Hear it (Space). A loop plays until you press again.")
 	_play_button.custom_minimum_size.x = 100
 	row.add_child(_play_button)
-	row.add_child(_button("Change it a bit", func(): change_a_bit(), "Moves some sliders a little, for a similar sound"))
+	_change_button = _button("Change it a bit", func(): change_a_bit(), "Moves some sliders a little, for a similar sound")
+	row.add_child(_change_button)
 	row.add_child(_button("Undo", func(): _undo_step(_undo, _redo, "undo"), "Undo (Ctrl+Z)"))
 	row.add_child(_button("Redo", func(): _undo_step(_redo, _undo, "redo"), "Redo (Ctrl+Y)"))
 	_auto_play = CheckBox.new()
@@ -401,14 +493,17 @@ func _build_main() -> Control:
 		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		columns.add_child(column)
 		for name: String in names:
-			column.add_child(_heading(name))
+			var heading := _heading(name)
+			column.add_child(heading)
 			var grid := GridContainer.new()
 			grid.columns = 3
 			column.add_child(grid)
 			boxes[name] = grid
+			_groups[name] = [heading, grid]
 	_build_sound_settings(boxes["Sound"])
-	for key in SoundFormat.PARAMS:
-		_add_slider(boxes[SoundFormat.PARAMS[key]["group"]], key)
+	for params: Dictionary in [SoundFormat.PARAMS, SoundFormat.RECORDING_PARAMS]:
+		for key in params:
+			_add_slider(boxes[params[key]["group"]], key, params[key])
 	return main
 
 
@@ -434,13 +529,13 @@ func _build_sound_settings(grid: GridContainer) -> void:
 	for pair: Array in [["Name", _title_edit], ["Wave", _wave_pick], ["Loop", _loop_check]]:
 		var label := Label.new()
 		label.text = pair[0]
-		grid.add_child(label)
-		grid.add_child(pair[1])
-		grid.add_child(Control.new())
+		var filler := Control.new()
+		for control: Control in [label, pair[1], filler]:
+			grid.add_child(control)
+		_rows[pair[0].to_lower()] = [label, pair[1], filler]
 
 
-func _add_slider(grid: GridContainer, key: String) -> void:
-	var spec: Dictionary = SoundFormat.PARAMS[key]
+func _add_slider(grid: GridContainer, key: String, spec: Dictionary) -> void:
 	var label := Label.new()
 	label.text = spec["label"]
 	label.tooltip_text = spec["tip"]
@@ -474,6 +569,7 @@ func _add_slider(grid: GridContainer, key: String) -> void:
 	value.custom_minimum_size.x = 64
 	grid.add_child(value)
 	_values[key] = value
+	_rows[key] = [label, slider, value]
 
 
 func _process(_delta: float) -> void:
