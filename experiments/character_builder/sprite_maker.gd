@@ -138,11 +138,18 @@ func portrait(c: Dictionary, drawn_face := true, size := 64, yaw := 60.0) -> Ima
 func close_up(c: Dictionary, size: Vector2i, yaw := 72.0, high := 34.0) -> Image:
 	var figure := CharacterTest.figure(c, "stand", 0)
 	var head: Transform3D = figure["head"]
-	# Tall hair and hats push the figure down.
-	var scale := size.y / high
 	var room := CharacterFraming.bounds(figure["parts"], CharacterFraming.camera(yaw, 2.0))
-	var above := (room.position.y + head.origin.y * cos(deg_to_rad(2.0))) * scale
-	var middle := Vector2(0.5 * size.x, clampf(CharacterFraming.EDGE - above, 9.0 * scale if high < 40.0 else 0.0, 15.0 * scale)).round()
+	var edge := CharacterFraming.EDGE
+	var scale := size.y / high
+	var whole := high > 40.0
+	if whole:
+		scale = minf(scale, (size.y - edge * 2.0) / room.size.y)
+	# Tall hair and hats push the figure down, long legs push it up.
+	var eyes := head.origin.y * cos(deg_to_rad(2.0))
+	var middle := Vector2(0.5 * size.x, clampf(edge - (room.position.y + eyes) * scale, (10.0 if whole else 9.0) * scale, 15.0 * scale))
+	if whole:
+		middle.y = minf(middle.y, size.y - edge - (room.end.y + eyes) * scale)
+	middle = middle.round()
 	return await _shoot(c, figure, size, scale, head.origin, middle, yaw, 2.0, true)
 
 
