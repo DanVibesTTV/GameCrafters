@@ -4,7 +4,7 @@ extends Control
 
 const MOVES := {"Stand": "idle", "Walk": "walk", "Punch": "punch", "Kick": "kick", "Jump kick": "jump_kick", "Special": "special", "Throw": "throw", "Hurt": "hurt", "Down": "fall", "Win": "win"}
 
-var _c := CharacterTest.new_character()
+var _c := CharacterTest.new_character(CharacterTest.PRESETS["Hero"])
 var _maker := SpriteMakerTest.new()
 var _move := "walk"
 var _drawn_face := true
