@@ -135,8 +135,12 @@ static func _top(out: Array, item: Dictionary, c: Dictionary, body: Dictionary) 
 	var waist: Vector3 = body["hip"] + up * 2.6 + body["belly"]
 	var chest: Vector3 = neck - up * body["chest_r"] * 0.35
 	var wide := Vector3(0.88, 1, 1.18)
+	# From the belt to the waist the body gets narrower, or wider with a belly.
+	var belt: Vector3 = body["hip"] + up * BELT + body["belly"] * 0.6
+	var belt_r: float = lerpf(body["hip_r"], body["waist_r"], 0.6)
 	if base["hem"] > WAIST or base.has("open"):
-		out.append(CharacterTest._part(waist, chest, body["waist_r"], body["chest_r"], Mat.SKIN, Group.BODY, wide, front))
+		out.append(_straight(waist, chest, body["waist_r"], body["chest_r"], Mat.SKIN, wide, front))
+		out.append(_straight(belt, waist, belt_r, body["waist_r"], Mat.SKIN, wide, front))
 	if not base.get("shoulders", true) or base.has("open"):
 		out.append(CharacterTest._part(neck - across, neck + across, 1.9 * thick, 1.9 * thick, Mat.SKIN, Group.BODY))
 	for n in layers.size():
@@ -149,16 +153,13 @@ static func _top(out: Array, item: Dictionary, c: Dictionary, body: Dictionary) 
 		var hem: float = minf(layer["hem"], 0.5)
 		var over := Vector2(body["waist_r"] * (1.0 + loose.x), body["chest_r"] * (1.0 + loose.y))
 		var at := maxf(0.0, (hem - WAIST) / (_height_of_chest(body) - WAIST))
-		var torso := CharacterTest._part(waist.lerp(chest, at), chest, lerpf(over.x, over.y, at), over.y, mat, Group.BODY, wide, front)
-		torso["flat"] = Vector2(1 if at > 0.0 else 0, 0)
-		out.append(torso)
+		out.append(_straight(waist.lerp(chest, at), chest, lerpf(over.x, over.y, at), over.y, mat, wide, front))
 		if hem < TUCKED:
 			# Around the hips, then in to the waist.
 			var r: float = maxf(body["hip_r"], body["waist_r"]) * (1.05 + loose.x)
-			var belt: Vector3 = body["hip"] + up * BELT + body["belly"] * 0.6
-			var tail := CharacterTest._part(body["hip"] + up * hem * body["length"], belt, r, lerpf(body["hip_r"], body["waist_r"], 0.6) * (1.08 + loose.x), mat, Group.BODY, Vector3(0.93, 1, 1.16), front)
-			tail["flat"] = Vector2(1, 0)
-			out.append(tail)
+			out.append(_straight(body["hip"] + up * hem * body["length"], belt, r, belt_r * (1.08 + loose.x), mat, Vector3(0.93, 1, 1.16), front))
+		if hem <= WAIST:
+			out.append(_straight(belt, waist, belt_r * ((1.08 if hem < TUCKED else 1.0) + loose.x), over.x, mat, wide, front))
 		if layer.get("shoulders", true):
 			var r := 1.9 * thick * (1.0 + loose.y * 0.6)
 			out.append(CharacterTest._part(neck - across, neck + across, r, r, mat, Group.BODY))
@@ -178,6 +179,13 @@ static func _top(out: Array, item: Dictionary, c: Dictionary, body: Dictionary) 
 	if base.get("sleeve", 0.0) <= 0.0:
 		for limb in body["arms"]:
 			_sleeve(out, limb, 0.0, Vector2.ZERO, Mat.SKIN, true)
+
+
+## A piece of the torso that is cut off straight at its lower end.
+static func _straight(from: Vector3, to: Vector3, ra: float, rb: float, mat: Mat, wide: Vector3, front: Vector3) -> Dictionary:
+	var out := CharacterTest._part(from, to, ra, rb, mat, Group.BODY, wide, front)
+	out["flat"] = Vector2(1, 0)
+	return out
 
 
 static func _height_of_chest(body: Dictionary) -> float:
