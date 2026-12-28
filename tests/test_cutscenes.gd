@@ -271,6 +271,156 @@ func test_a_game_with_levels() -> void:
 	rt.queue_free()
 
 
+# --- Fights and what is behind the walls ----------------------------------------------
+
+## An NPC against five enemies who come in from the right, and the player beside them.
+static func _horde() -> Dictionary:
+	var doc := _game()
+	var def: Dictionary = doc["definition"]
+	var npc := GameNpcs.add(def)
+	var scene: Dictionary = def["cutscenes"][0]
+	scene["keys"][1]["boxes"] = []
+	scene["keys"][1]["at"] = 360
+	GameCutscenes.set_place(scene, 0, "actor-1", {"x": 40, "y": 190})
+	GameCutscenes.add_actor(scene, npc)
+	GameCutscenes.set_place(scene, 0, "actor-3", {"x": 130, "y": 190})
+	for i in 4:
+		GameCutscenes.add_actor(scene, ["thug", "slasher", "brute", "thrower"][i])
+		GameCutscenes.set_place(scene, 0, "actor-%d" % (i + 4), {"x": 230 + i * 20, "y": 170 + i * 15, "face": "left"})
+	GameCutscenes.set_fight(scene, 0, {"teams": [["actor-3"], ["actor-2", "actor-4", "actor-5", "actor-6", "actor-7"]], "winner": "first", "losers": "lie"})
+	return doc
+
+
+func test_a_fight_ends_as_wanted() -> void:
+	for teams in [[["actor-3"], ["actor-2", "actor-4", "actor-5", "actor-6", "actor-7"]], [["actor-1", "actor-3"], ["actor-4", "actor-5", "actor-6"]], [["actor-1", "actor-2", "actor-3"], ["actor-4"]]]:
+		for winner in CutsceneFight.WINNERS:
+			for how in CutsceneFight.LOSERS:
+				for long in [360, 60, 6]:
+					_check_fight(teams, winner, how, long)
+
+
+func _check_fight(teams: Array, winner: String, how: String, long: int) -> void:
+	var name := "%s, %s, %s, %d ticks" % [teams, winner, how, long]
+	var doc := _horde()
+	var scene: Dictionary = doc["definition"]["cutscenes"][0]
+	scene["keys"][1]["at"] = long
+	GameCutscenes.set_fight(scene, 0, {"teams": teams.duplicate(true), "winner": winner, "losers": how})
+	check.call(GameCutscenes.check_shape(doc["definition"]).is_empty(), "the outcome is in order: " + name)
+	var lost := CutsceneFight.losers(scene["keys"][0]["fight"])
+	var hits: Array = CutsceneFight.plan(scene, 0)["hits"]
+	check.call(hits.filter(func(h): return h["heavy"]).size() == lost.size(), "one hit decides it for each loser: " + name)
+	var smooth := true
+	var early := false
+	for id in teams[0] + teams[1]:
+		var before := GameCutscenes.spot(scene["keys"][0]["places"][id])
+		for t in range(0, long):
+			var now := GameCutscenes.state(scene, id, t)
+			if long == 360 and now["pos"].distance_to(before) > 13.0:
+				smooth = false
+			before = now["pos"]
+			early = early or (now["pose"] in ["fall", "lie"] and not id in lost)
+		var end: Dictionary = scene["keys"][1]["places"][id]
+		var last := GameCutscenes.state(scene, id, long - 0.01)
+		if long >= 60:
+			check.call(id in lost and how == "run" or last["pos"].distance_to(GameCutscenes.spot(end)) < 14.0 or long == 60, "%s ends where the next keyframe says: %s, %s" % [id, last["pos"], name])
+		if id in lost:
+			check.call(end["pose"] == "lie" if how == "lie" else end["x"] in [GameCutscenes.OFF_LEFT, GameCutscenes.OFF_RIGHT], "losers lie or are gone: " + name)
+	check.call(smooth, "nobody jumps about: " + name)
+	check.call(not early, "only losers go down: " + name)
+
+
+func test_a_fight_follows_changes() -> void:
+	var doc := _horde()
+	var scene: Dictionary = doc["definition"]["cutscenes"][0]
+	var keys: Array = scene["keys"]
+	var ready := _prepared(doc)
+	check.call(CutsceneFight.plan(ready["definition"]["cutscenes"][0], 0)["hits"].size() == CutsceneFight.plan(scene, 0)["hits"].size(), "a saved game shows the same fight")
+	var before: Dictionary = keys[1]["places"]["actor-4"].duplicate()
+	GameCutscenes.set_place(scene, 0, "actor-3", {"x": 100})
+	check.call(keys[1]["places"]["actor-4"]["x"] == before["x"] - 30, "losers fall where the fight is")
+	check.call(["actor-2", "actor-4", "actor-5", "actor-6", "actor-7"].all(func(id): return keys[1]["places"][id]["x"] > 100), "and not on somebody who is protected")
+	GameCutscenes.set_place(scene, 1, "actor-4", {"x": 300})
+	GameCutscenes.set_place(scene, 0, "actor-3", {"x": 130})
+	check.call(keys[1]["places"]["actor-4"]["x"] == 300, "unless the maker moved them")
+	check.call(GameCutscenes.add_key(scene, 180) == 1 and keys[0]["fight"]["winner"] == "none" and keys[1]["fight"]["winner"] == "first", "a keyframe in the middle is a break in the fight")
+	check.call(keys[1]["places"]["actor-5"]["pose"] == "idle" and GameCutscenes.check_shape(doc["definition"]).is_empty(), "everyone still stands there")
+	GameCutscenes.remove_key(scene, 1)
+	check.call(keys.size() == 2 and keys[0]["fight"]["winner"] == "first", "without it, the fight is whole again")
+	var copied := GameCutscenes.copy_key(scene, 0)
+	GameCutscenes.set_fight(scene, 0, {})
+	check.call(not keys[0].has("fight") and keys[1]["places"]["actor-5"]["pose"] == "stand" and keys[1]["places"]["actor-4"]["x"] == 300, "no fight, no losers")
+	GameCutscenes.paste_key(scene, 0, copied)
+	check.call(keys[0]["fight"]["teams"][1].size() == 5 and keys[1]["places"]["actor-5"]["pose"] == "lie", "a fight can be copied")
+	for id in ["actor-2", "actor-4", "actor-5", "actor-6"]:
+		GameCutscenes.remove_actor(scene, id)
+	check.call(keys[0]["fight"]["teams"][1] == ["actor-7"], "whoever leaves the cast leaves the fight")
+	GameCutscenes.set_layer(scene, "actor-7", "sky")
+	check.call(not keys[0].has("fight") and keys[1]["places"]["actor-7"]["pose"] == "stand", "nobody fights behind the walls")
+	check.call(GameCutscenes.check_shape(doc["definition"]).is_empty(), "nothing broke")
+
+
+func test_broken_fights() -> void:
+	var good := _horde()
+	check.call(ArcadeFormat.prepare(good).ok(), "a fight is part of the format")
+	for change in [{"winner": "x"}, {"losers": 3}, {"teams": [["actor-3"]]}, {"teams": [["actor-3"], []]}, {"teams": [["actor-3"], ["actor-3"]]}, {"teams": [["actor-3"], ["actor-99"]]}]:
+		var copy := good.duplicate(true)
+		copy["definition"]["cutscenes"][0]["keys"][0]["fight"].merge(change, true)
+		check.call(not ArcadeFormat.prepare(copy).ok(), "not with %s" % change)
+	var copy := good.duplicate(true)
+	copy["definition"]["cutscenes"][0]["cast"][0]["layer"] = "moon"
+	check.call(not ArcadeFormat.prepare(copy).ok(), "layers have to exist")
+	copy = good.duplicate(true)
+	copy["definition"]["cutscenes"][0]["cast"][2]["layer"] = "sky"
+	check.call(not ArcadeFormat.prepare(copy).ok(), "nobody fights from behind the walls")
+
+
+func test_a_fight_in_the_game() -> void:
+	var rt := _runtime(_prepared(_horde()))
+	var heard := []
+	rt.scene.moment.connect(func(id): heard.append(id))
+	var hits: Array = CutsceneFight.plan(rt.definition["cutscenes"][0], 0)["hits"]
+	check.call(_until(rt, func(): return rt.scene == null) > 0, "it plays to the end")
+	check.call(heard.count("heavy_hit") == 5 and heard.count("enemy_down") == 5 and heard.count("hit") == hits.size() - 5, "every hit is heard once: %s" % [heard])
+	rt.queue_free()
+
+
+func test_behind_the_walls() -> void:
+	var scene: Dictionary = _game()["definition"]["cutscenes"][0]
+	GameCutscenes.set_layer(scene, "actor-2", "sky")
+	check.call(scene["keys"][1]["places"]["actor-2"]["go"] == "slide", "nobody walks in the sky")
+	GameCutscenes.set_layer(scene, "actor-2", "street")
+	check.call(not scene["cast"][1].has("layer"), "and back")
+
+
+func test_a_fight_in_the_studio() -> void:
+	var editor := await _editor()
+	var studio: CutsceneStudio = editor._cutscene_studio
+	editor._cutscenes.add_scene()
+	var scene: Dictionary = editor.document["definition"]["cutscenes"][0]
+	studio.add_actor({"who": "thug"})
+	studio.add_actor({"who": "brute"})
+	studio.open_key(1)
+	studio.add_fight()
+	check.call(scene["keys"].size() == 3 and scene["keys"][1]["fight"]["teams"] == [["actor-1"], ["actor-2", "actor-3"]], "the player against the enemies, until a new keyframe")
+	studio._set_team("actor-1", "")
+	check.call(scene["keys"][1]["fight"]["teams"][0] == ["actor-1"], "a team is never empty")
+	studio._set_team("actor-3", "0")
+	studio._set_team("actor-1", "")
+	studio._change_fight({"winner": "second"})
+	check.call(scene["keys"][1]["fight"]["teams"] == [["actor-3"], ["actor-2"]] and scene["keys"][2]["places"]["actor-3"]["pose"] == "lie" and scene["keys"][2]["places"]["actor-2"]["pose"] == "stand", "the maker picks teams and the outcome")
+	await root.get_tree().process_frame
+	check.call(editor._validate().is_empty(), "it is in order: %s" % editor._validate())
+	studio.show_time(200)
+	studio.play()
+	for i in 400:
+		studio._physics_process(0.0)
+		if not studio.is_playing():
+			break
+	check.call(not studio.is_playing(), "the preview plays it")
+	editor.queue_free()
+	await root.get_tree().process_frame
+
+
 # --- CutSceneStudio -------------------------------------------------------------------
 
 func _editor() -> Control:

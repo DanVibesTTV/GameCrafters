@@ -5,8 +5,10 @@ extends RefCounted
 ##   "cutscenes": [{"id", "name" (for the editor), "look" (BrawlerBlocks.LOOKS),
 ##     "picture" (a stage from PixelStudio to show instead, or ""), "once" (it only
 ##     plays the first time in a game),
-##     "cast": [{"id", "who", "name" (shown in speech bubbles, or "")}],
-##     "keys": [{"at" (ticks from the start), "places": {actor id: place}, "boxes": [rule]}]}]
+##     "cast": [{"id", "who", "name" (shown in speech bubbles, or ""), "layer" (LAYERS,
+##       "street" if missing)}],
+##     "keys": [{"at" (ticks from the start), "places": {actor id: place}, "boxes": [rule],
+##       "fight" (optional, see [CutsceneFight])}]}]
 ## "who" is "player", an enemy type, an NPC, an own item or the id of a sprite. The
 ## same one can be in the cast several times.
 ##
@@ -20,6 +22,9 @@ extends RefCounted
 ## "boxes" are rules of [method library] with the event EVENT. When the scene gets to
 ## the keyframe they run from top to bottom, one action after the other, and time
 ## stands still until the last speech bubble is clicked away.
+##
+## Someone on the layer "sky" moves behind the walls of the stage: a plane, birds, the
+## moon. They cannot fight.
 ##
 ## The rule block "Play cutscene" shows one. [CutsceneView] plays it.
 
@@ -42,6 +47,7 @@ const OFF_RIGHT := 356
 const FACES := {"left": "Left", "right": "Right"}
 ## Poses of [FighterArt] that people can hold while they stand.
 const POSES := {"stand": "Stands", "idle": "Ready to fight", "win": "Cheers", "hurt": "Is hurt", "rise": "Kneels", "lie": "Lies down"}
+const LAYERS := {"street": "On the street", "sky": "Behind the walls"}
 const GOES := {"walk": "Walks", "slide": "Slides", "cut": "Is there at once"}
 
 static var _library: BlockLibrary
@@ -143,6 +149,8 @@ static func spot(place: Dictionary) -> Vector2:
 ## the last keyframe)}. [param waiting]: the time stands still in a keyframe.
 static func state(scene: Dictionary, actor: String, tick: float, waiting := false) -> Dictionary:
 	var i := key_at(scene, tick)
+	if not waiting and CutsceneFight.is_fighter(scene, i, actor):
+		return CutsceneFight.state(scene, i, actor, tick - float(scene["keys"][i]["at"]))
 	var from: Dictionary = scene["keys"][i]["places"][actor]
 	var out := {"pos": spot(from), "face": -1.0 if from["face"] == "left" else 1.0, "pose": from["pose"], "walking": false, "moving": false, "gone": 0.0}
 	if waiting or i + 1 >= scene["keys"].size():
@@ -211,10 +219,60 @@ static func add_actor(scene: Dictionary, who: String, name := "", go := "walk") 
 
 ## Takes someone out of the cast. What they said is said by the narrator now.
 static func remove_actor(scene: Dictionary, id: String) -> void:
+	_leave_fights(scene, id)
 	scene["cast"] = scene["cast"].filter(func(a): return a["id"] != id)
 	for key in scene["keys"]:
 		key["places"].erase(id)
 		_rename_speakers(key["boxes"], {id: NARRATOR})
+
+
+## Without an opponent there is no fight.
+static func _leave_fights(scene: Dictionary, id: String) -> void:
+	for i in scene["keys"].size():
+		var fight: Dictionary = scene["keys"][i].get("fight", {}).duplicate(true)
+		if fight.get("teams", []).any(func(team): return id in team):
+			for team in fight["teams"]:
+				team.erase(id)
+			set_fight(scene, i, fight)
+
+
+static func layer_of(actor: Dictionary) -> String:
+	return actor.get("layer", "street")
+
+
+## Puts someone behind the walls, or back on the street. Nobody walks up there.
+static func set_layer(scene: Dictionary, id: String, layer: String) -> void:
+	var actor: Dictionary = scene["cast"][scene["cast"].find_custom(func(a): return a["id"] == id)]
+	if layer == "street":
+		actor.erase("layer")
+		return
+	_leave_fights(scene, id)
+	actor["layer"] = layer
+	for key in scene["keys"]:
+		if key["places"][id]["go"] == "walk":
+			key["places"][id]["go"] = "slide"
+
+
+## Starts, changes or ends (with {}) the fight of a keyframe. The next keyframe gets
+## the outcome: where the losers lie, or that they are gone.
+static func set_fight(scene: Dictionary, index: int, fight: Dictionary) -> void:
+	var key: Dictionary = scene["keys"][index]
+	for id in _by_the_fight(scene, index):
+		var place: Dictionary = key["places"][id]
+		set_place(scene, index + 1, id, {"x": place["x"], "y": place["y"], "pose": place["pose"]})
+	key.erase("fight")
+	if fight.is_empty() or fight["teams"].any(func(t): return t.is_empty()):
+		return
+	key["fight"] = fight
+	var ends := CutsceneFight.outcome(scene, index)
+	for id in ends:
+		set_place(scene, index + 1, id, ends[id])
+
+
+## The losers whose places after the fight are still the ones it gave them.
+static func _by_the_fight(scene: Dictionary, index: int) -> Array:
+	var ends := CutsceneFight.outcome(scene, index)
+	return ends.keys().filter(func(id): return ends[id].keys().all(func(p): return scene["keys"][index + 1]["places"][id][p] == ends[id][p]))
 
 
 static func _rename_speakers(list: Array, by: Dictionary) -> void:
@@ -237,6 +295,7 @@ static func set_place(scene: Dictionary, index: int, actor: String, change: Dict
 	var keys: Array = scene["keys"]
 	var place: Dictionary = keys[index]["places"][actor]
 	var before := place.duplicate()
+	var falls := _by_the_fight(scene, index)
 	place.merge(change, true)
 	for part in [["x", "y"], ["face"], ["pose"]]:
 		if not part.any(func(p): return change.has(p)):
@@ -247,6 +306,11 @@ static func set_place(scene: Dictionary, index: int, actor: String, change: Dict
 				break
 			for p in part:
 				later[p] = place[p]
+	if falls.is_empty():
+		return
+	var ends := CutsceneFight.outcome(scene, index)
+	for id in falls:
+		set_place(scene, index + 1, id, ends[id])
 
 
 ## The closest time to [param at] where a keyframe can be, or -1. [param except]:
@@ -265,7 +329,8 @@ static func free_time(scene: Dictionary, at: float, except := -1) -> int:
 
 
 ## Adds a keyframe that changes nothing yet: everyone is where they are at that
-## moment. Returns its index, or -1 if there is no room.
+## moment. A fight is split in two: the new keyframe is a break in it, and the
+## second part has the outcome. Returns its index, or -1 if there is no room.
 static func add_key(scene: Dictionary, at: float) -> int:
 	var keys: Array = scene["keys"]
 	var time := free_time(scene, at)
@@ -281,7 +346,15 @@ static func add_key(scene: Dictionary, at: float) -> int:
 			if now["walking"]:
 				place["face"] = "left" if now["face"] < 0.0 else "right"
 		places[a["id"]] = place
-	keys.insert(before + 1, {"at": time, "places": places, "boxes": []})
+	var key := {"at": time, "places": places, "boxes": []}
+	if CutsceneFight.is_on(scene, before):
+		var spots := CutsceneFight.spots(scene, before)
+		for id in spots:
+			places[id] = keys[before]["places"][id].duplicate()
+			places[id].merge({"x": roundi(spots[id].x), "y": roundi(spots[id].y), "pose": "idle"}, true)
+		key["fight"] = keys[before]["fight"].duplicate(true)
+		keys[before]["fight"]["winner"] = "none"
+	keys.insert(before + 1, key)
 	return before + 1
 
 
@@ -290,6 +363,10 @@ static func remove_key(scene: Dictionary, index: int) -> void:
 	var keys: Array = scene["keys"]
 	if keys.size() < 2:
 		return
+	# The two parts of a split fight are one again.
+	if index > 0 and keys[index].has("fight") and keys[index - 1].has("fight") and keys[index - 1]["fight"]["winner"] == "none" \
+			and keys[index - 1]["fight"]["teams"] == keys[index]["fight"]["teams"]:
+		keys[index - 1]["fight"] = keys[index]["fight"]
 	keys.remove_at(index)
 	var first := int(keys[0]["at"])
 	for key in keys:
@@ -315,7 +392,10 @@ static func copy_key(scene: Dictionary, index: int) -> Dictionary:
 	for a in scene["cast"]:
 		cast[a["id"]] = a["who"]
 	var key: Dictionary = scene["keys"][index]
-	return {"cast": cast, "places": key["places"].duplicate(true), "boxes": key["boxes"].duplicate(true)}
+	var out := {"cast": cast, "places": key["places"].duplicate(true), "boxes": key["boxes"].duplicate(true)}
+	if key.has("fight"):
+		out["fight"] = key["fight"].duplicate(true)
+	return out
 
 
 ## Replaces what is in a keyframe. In another cutscene, the same characters take
@@ -338,6 +418,21 @@ static func paste_key(scene: Dictionary, index: int, copied: Dictionary) -> void
 			left.erase(from)
 	key["boxes"] = copied["boxes"].duplicate(true)
 	_rename_speakers(key["boxes"], speakers)
+	var fight := {}
+	if copied.has("fight"):
+		fight = copied["fight"].duplicate(true)
+		var street := _street(scene)
+		fight["teams"] = fight["teams"].map(func(team): return team.map(func(id): return speakers[id]).filter(func(id): return street.has(id)))
+	set_fight(scene, index, fight)
+
+
+## Everyone who is not behind the walls: {actor id: true}.
+static func _street(scene: Dictionary) -> Dictionary:
+	var out := {}
+	for a in scene["cast"]:
+		if layer_of(a) == "street":
+			out[a["id"]] = true
+	return out
 
 
 # --- Checks -------------------------------------------------------------------------
@@ -365,7 +460,7 @@ static func _is_scene(s: Dictionary) -> bool:
 	var actors := {}
 	for a in s["cast"]:
 		if typeof(a) != TYPE_DICTIONARY or not ["id", "who", "name"].all(func(k): return typeof(a.get(k)) == TYPE_STRING) or a["id"] in ["", NARRATOR] or a["who"] == "" \
-				or a["name"].length() > MAX_NAME or actors.has(a["id"]):
+				or a["name"].length() > MAX_NAME or actors.has(a["id"]) or not LAYERS.has(layer_of(a)):
 			return false
 		actors[a["id"]] = true
 	var last := -1
@@ -373,6 +468,8 @@ static func _is_scene(s: Dictionary) -> bool:
 		if typeof(key) != TYPE_DICTIONARY or not GameItems.is_whole(key.get("at"), 0, MAX_TICKS) or key["at"] <= last or (last < 0 and key["at"] != 0) \
 				or typeof(key.get("places")) != TYPE_DICTIONARY or key["places"].size() != actors.size() \
 				or typeof(key.get("boxes")) != TYPE_ARRAY or key["boxes"].size() > MAX_BOXES:
+			return false
+		if key.has("fight") and not CutsceneFight.is_fight(key["fight"], _street(s)):
 			return false
 		last = int(key["at"])
 		for id in actors:

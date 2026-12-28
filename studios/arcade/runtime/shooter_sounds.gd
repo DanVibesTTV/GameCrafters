@@ -48,10 +48,15 @@ func on_event(event: GameEvent) -> void:
 			_background = event.data["sound"]
 		return
 	var moment := BrawlerBlocks.moment_of(event) if _walking else moment_of(event)
-	if moment != "" and _settings["moments"].has(moment):
-		player.play(_settings["moments"][moment])
+	play_moment(moment)
 	if event.type == &"game_over":
 		player.stop_loops()
+
+
+## Plays what the game has for a moment, if anything.
+func play_moment(moment: String) -> void:
+	if _settings["moments"].has(moment):
+		player.play(_settings["moments"][moment])
 
 
 ## The entry of ShooterBlocks.SOUND_MOMENTS an event stands for, or "".

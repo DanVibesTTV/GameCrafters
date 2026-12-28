@@ -96,7 +96,7 @@ func actor_at(at: Vector2) -> String:
 	for a in scene["cast"]:
 		var body := view.body(a["id"])
 		# The picked one is on top, so it can be dragged out from behind others.
-		var y := INF if a["id"] == actor else body.end.y
+		var y := INF if a["id"] == actor else body.end.y - (1000.0 if GameCutscenes.layer_of(a) == "sky" else 0.0)
 		if body.grow(3).has_point(at) and y >= front:
 			found = a["id"]
 			front = y

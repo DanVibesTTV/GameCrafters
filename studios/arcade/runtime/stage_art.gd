@@ -16,23 +16,30 @@ const NEAR := 1.25
 ## Width of the strips in which a foreground fades, and how much stays of it.
 const STRIP := 4
 const FADED := 0.3
+## Parts of [method draw].
+enum {ALL, SKY, STREET}
 
 static var _made := {}
 
 
 ## Draws the stage as it shows in [param area] of the canvas, from stage
 ## distance [param camera] on. [param art] has the game's own stages.
-static func draw(canvas: CanvasItem, segments: Array, camera: float, area: Rect2, scale := 1.0, art: GameArt = null) -> void:
+## [param part]: only what is behind the walls (SKY), or only the rest (STREET), so
+## something can fly in between.
+static func draw(canvas: CanvasItem, segments: Array, camera: float, area: Rect2, scale := 1.0, art: GameArt = null, part := ALL) -> void:
 	for p in _parts(segments, camera, area, scale):
 		var s: Dictionary = p["segment"]
 		var own := art.stage(s) if art else null
 		if own == null:
-			_tile(canvas, _picture(s["look"], "far", 0), null, p["area"], camera * FAR + (p["left"] - camera), scale)
-			_tile(canvas, _picture(s["look"], "near", 0), _picture(s["look"], "near", 1), p["area"], p["left"] - p["began"], scale)
+			if part != STREET:
+				_tile(canvas, _picture(s["look"], "far", 0), null, p["area"], camera * FAR + (p["left"] - camera), scale)
+			if part != SKY:
+				_tile(canvas, _picture(s["look"], "near", 0), _picture(s["look"], "near", 1), p["area"], p["left"] - p["began"], scale)
 			continue
-		canvas.draw_rect(p["area"], GameBackground.BASE)
+		if part != STREET:
+			canvas.draw_rect(p["area"], GameBackground.BASE)
 		for layer in own.layers:
-			if layer != "front":
+			if layer != "front" and (part == ALL or (part == SKY) == (layer == "sky")):
 				_tile(canvas, own.layers[layer], null, p["area"], _offset(p, camera, FAR if layer == "sky" else 1.0), scale)
 
 

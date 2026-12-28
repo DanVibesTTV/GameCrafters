@@ -471,6 +471,7 @@ func _open_scene() -> void:
 	viewport.add_child(scene)
 	if sounds:
 		sounds.stop_moving()
+		scene.moment.connect(sounds.play_moment)
 
 
 ## Runs a cutscene. One that only plays once is over at once the next time, so

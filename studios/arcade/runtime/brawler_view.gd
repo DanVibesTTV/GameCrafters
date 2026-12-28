@@ -466,17 +466,19 @@ func _arc(middle: Vector2, radius: float, facing: float, from: float, to: float,
 
 
 func _draw_flash(m: Dictionary) -> void:
-	var at := frame.to_screen(m["pos"]).floor()
-	var part: float = float(m["life"]) / m["full"]
-	var c := Color("fff3b0") if m["kind"] == "hit" else Color("ff8fab")
-	var far: float = (13.0 if m["big"] else 8.0) * (1.3 - part)
+	draw_hit(self, frame.to_screen(m["pos"]).floor(), float(m["life"]) / m["full"], m["big"], Color("fff3b0") if m["kind"] == "hit" else Color("ff8fab"))
+
+
+## The flash of a hit. [param part]: how much of it is left, from 1 to 0.
+static func draw_hit(canvas: CanvasItem, at: Vector2, part: float, big: bool, c := Color("fff3b0")) -> void:
+	var far: float = (13.0 if big else 8.0) * (1.3 - part)
 	for i in 8:
 		var way := Vector2.from_angle(TAU * i / 8.0 + 0.2)
 		var from: Vector2 = at + way * far * 0.5
-		draw_line(from, from + way * far * (0.8 if i % 2 == 0 else 0.45), c, 2.0 if m["big"] else 1.0)
+		canvas.draw_line(from, from + way * far * (0.8 if i % 2 == 0 else 0.45), c, 2.0 if big else 1.0)
 	if part > 0.5:
-		var r := 4.0 if m["big"] else 2.0
-		draw_rect(Rect2(at - Vector2(r, r), Vector2(r, r) * 2), Color.WHITE)
+		var r := 4.0 if big else 2.0
+		canvas.draw_rect(Rect2(at - Vector2(r, r), Vector2(r, r) * 2), Color.WHITE)
 
 
 func _draw_ring(m: Dictionary) -> void:

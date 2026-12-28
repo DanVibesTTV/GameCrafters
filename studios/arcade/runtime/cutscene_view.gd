@@ -5,6 +5,9 @@ extends Node2D
 ## conversation, and so does CutSceneStudio's preview. The studio also uses it to
 ## show a single moment: without [method play], it draws the scene at [member tick].
 
+## Something in a fight is heard: one of the game's sound moments (BrawlerBlocks).
+signal moment(id: String)
+
 const SCREEN := Vector2(BrawlerFormat.SCREEN)
 ## How long the screen takes to come out of the dark, and to go back into it.
 const FADE := 16
@@ -87,6 +90,7 @@ func step(controls: Dictionary) -> void:
 		_fade_out = 0
 		return
 	tick += 1.0
+	_hear_fight()
 	_reach_key()
 
 
@@ -102,6 +106,19 @@ func skip() -> void:
 		tick = float(_scene["keys"][next]["at"])
 		_reach_key()
 	_fade_out = 0
+
+
+func _hear_fight() -> void:
+	var i := GameCutscenes.key_at(_scene, tick)
+	if not CutsceneFight.is_on(_scene, i):
+		return
+	var since := tick - float(_scene["keys"][i]["at"])
+	for hit in CutsceneFight.plan(_scene, i)["hits"]:
+		if hit["at"] > since - 1.0 and hit["at"] <= since:
+			moment.emit("heavy_hit" if hit["heavy"] else "hit")
+		var down: float = hit["at"] + CutsceneFight.FALL
+		if hit["heavy"] and _scene["keys"][i]["fight"]["losers"] == "lie" and down > since - 1.0 and down <= since:
+			moment.emit("enemy_down")
 
 
 func _reach_key() -> void:
@@ -190,14 +207,21 @@ func body(actor: String) -> Rect2:
 func _draw() -> void:
 	var screen := Rect2(Vector2.ZERO, SCREEN)
 	var stage := [{"look": _scene["look"], "picture": _scene["picture"], "length": SCREEN.x}]
-	StageArt.draw(self, stage, 0.0, screen, 1.0, _art)
+	StageArt.draw(self, stage, 0.0, screen, 1.0, _art, StageArt.SKY)
 	var waiting := _is_waiting()
-	var all: Array = _scene["cast"].map(func(a): return [a["who"], GameCutscenes.state(_scene, a["id"], tick, waiting), body(a["id"])])
+	var shown := func(layer: String) -> Array:
+		return _scene["cast"].filter(func(a): return GameCutscenes.layer_of(a) == layer).map(func(a): return [a["who"], GameCutscenes.state(_scene, a["id"], tick, waiting), body(a["id"])])
+	for one in shown.call("sky"):
+		_draw_actor(one[0], one[1], one[2], false)
+	StageArt.draw(self, stage, 0.0, screen, 1.0, _art, StageArt.STREET)
+	var all: Array = shown.call("street")
 	all.sort_custom(func(a, b): return a[1]["pos"].y < b[1]["pos"].y)
 	var bodies: Array[Rect2] = []
 	for one in all:
 		_draw_actor(one[0], one[1], one[2])
 		bodies.append(one[2])
+	if not waiting:
+		_draw_hits()
 	StageArt.draw_front(self, stage, 0.0, screen, 1.0, _art, bodies)
 	if playing:
 		var dark := float(_fade_out) / (FADE - 4) if _fade_out >= 0 else float(_fade_in) / FADE
@@ -208,15 +232,28 @@ func _draw() -> void:
 			_draw_skip()
 
 
-func _draw_actor(who: String, now: Dictionary, area: Rect2) -> void:
+func _draw_hits() -> void:
+	var i := GameCutscenes.key_at(_scene, tick)
+	if CutsceneFight.is_on(_scene, i):
+		for hit in CutsceneFight.plan(_scene, i)["hits"]:
+			var gone: float = tick - float(_scene["keys"][i]["at"]) - hit["at"]
+			if gone >= 0.0 and gone < CutsceneFight.FLASH:
+				BrawlerView.draw_hit(self, hit["pos"].floor(), 1.0 - gone / CutsceneFight.FLASH, hit["heavy"])
+
+
+func _draw_actor(who: String, now: Dictionary, area: Rect2, shadow := true) -> void:
 	var feet: Vector2 = now["pos"].floor()
 	if _art.item_types.has(who):
 		_art.draw_item(self, who, area.get_center().floor(), 1.0, 0.0, Color.WHITE, _clock)
 		return
-	if _art.is_person(who):
+	if shadow and _art.is_person(who):
 		var half := minf(13.0, area.size.x * 0.45)
 		draw_rect(Rect2(feet + Vector2(-half, -1), Vector2(half * 2, 3)), Color(0, 0, 0, 0.3))
 		draw_rect(Rect2(feet + Vector2(-half + 2, -2), Vector2(half * 2 - 4, 5)), Color(0, 0, 0, 0.2))
+	if now.has("frame"):  # in a fight
+		_art.draw_fighter(self, "" if who == "player" else who, now["pose"], now["frame"], feet - Vector2(0, now["z"]), now["face"],
+			Color(2.4, 2.4, 2.4) if now["flash"] else Color.WHITE, 1.0, "", _clock, "forward" if now["moving"] else SpriteFormat.IDLE, now["part"])
+		return
 	var pose: String = "stroll" if now["walking"] else now["pose"]
 	var frame := 0
 	var part := -1.0

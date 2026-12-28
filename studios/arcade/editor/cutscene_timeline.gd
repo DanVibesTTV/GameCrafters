@@ -105,6 +105,10 @@ func _draw() -> void:
 			return to["go"] != "cut" and GameCutscenes.spot(to) != GameCutscenes.spot(keys[i - 1]["places"][a["id"]]))
 		if someone:
 			draw_line(Vector2(x_of(keys[i - 1]["at"]), TRACK), Vector2(x_of(keys[i]["at"]), TRACK), Color("3f8f9c"), 4)
+	for i in keys.size() - 1:
+		if CutsceneFight.is_on(scene, i):
+			draw_line(Vector2(x_of(keys[i]["at"]), TRACK), Vector2(x_of(keys[i + 1]["at"]), TRACK), Color("e5636b"), 8)
+			draw_string(font, Vector2(x_of(keys[i]["at"]), TRACK - 14), "Fight", HORIZONTAL_ALIGNMENT_CENTER, x_of(keys[i + 1]["at"]) - x_of(keys[i]["at"]), 11, Color("ff9a9a"))
 	for i in keys.size():
 		var at := Vector2(x_of(keys[i]["at"]), TRACK)
 		var r := 11.0 if i == key else 9.0

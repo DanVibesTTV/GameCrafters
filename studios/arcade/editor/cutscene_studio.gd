@@ -253,7 +253,8 @@ func label_of(actor: Dictionary) -> String:
 		return actor["name"]
 	var people := _people()
 	var at := people.find_custom(func(p): return p["who"] == actor["who"])
-	var label: String = people[at]["label"] if at >= 0 else "?"
+	# A sprite can be in the game without being in this PixelStudio.
+	var label: String = people[at]["label"] if at >= 0 else _document.get("assets", {}).get("sprites", {}).get(actor["who"], {}).get("title", "?")
 	var same: Array = _scene["cast"].filter(func(a): return a["who"] == actor["who"] and a["name"] == "")
 	return label if same.size() < 2 else "%s %d" % [label, same.find_custom(func(a): return a["id"] == actor["id"]) + 1]
 
@@ -446,6 +447,7 @@ func _show_inspector() -> void:
 	else:
 		_inspector.add_child(_note("Click someone on the stage or in the cast."))
 	_inspector.add_child(HSeparator.new())
+	_show_fight()
 	_inspector.add_child(_heading("What happens here"))
 	_inspector.add_child(_note("From top to bottom. Time stands still until the last text is clicked away."))
 	var boxes: Array = _scene["keys"][_key]["boxes"]
@@ -467,6 +469,9 @@ func _show_place(actor: Dictionary) -> void:
 	var grid := GridContainer.new()
 	grid.columns = 4
 	_inspector.add_child(grid)
+	_pick(grid, "Is", GameCutscenes.LAYERS, GameCutscenes.layer_of(actor), "In the whole cutscene. Behind the walls, you see it only where the stage shows the sky, like a plane or birds behind the houses.", func(id):
+		GameCutscenes.set_layer(_scene, actor["id"], id)
+		_show_inspector.call_deferred())
 	_place_pick(grid, "Looks", GameCutscenes.FACES, place, "face", "Whoever walks looks where they go")
 	if not _art.item_types.has(actor["who"]):
 		_place_pick(grid, "Pose", GameCutscenes.POSES, place, "pose", "From this keyframe on, while they stand still")
@@ -484,23 +489,118 @@ func _show_place(actor: Dictionary) -> void:
 
 
 func _place_pick(grid: GridContainer, text: String, options: Dictionary, place: Dictionary, part: String, tip: String) -> void:
+	_pick(grid, text, options, place[part], tip, func(id): GameCutscenes.set_place(_scene, _key, _actor, {part: id}))
+
+
+## A label and a list to pick from. [param set_to] gets the picked id.
+func _pick(grid: GridContainer, text: String, options: Dictionary, now: String, tip: String, set_to: Callable) -> void:
 	var label := Label.new()
 	label.text = text
+	if grid.columns == 2:  # names can be long
+		label.clip_text = true
+		label.custom_minimum_size.x = 130
 	grid.add_child(label)
 	var pick := OptionButton.new()
 	for id in options:
 		pick.add_item(options[id])
-	pick.select(options.keys().find(place[part]))
+	pick.select(options.keys().find(now))
 	pick.fit_to_longest_item = false
 	pick.clip_text = true
 	pick.tooltip_text = tip
 	pick.focus_mode = Control.FOCUS_NONE
 	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pick.item_selected.connect(func(i):
-		GameCutscenes.set_place(_scene, _key, _actor, {part: options.keys()[i]})
+		set_to.call(options.keys()[i])
 		_show_time()
 		changed.emit())
 	grid.add_child(pick)
+
+
+# --- Fights ---------------------------------------------------------------------------
+
+## Who can fight: everyone on the street but items.
+func _fighters() -> Array:
+	return _scene["cast"].filter(func(a): return GameCutscenes.layer_of(a) == "street" and not _art.item_types.has(a["who"]))
+
+
+func _show_fight() -> void:
+	var key: Dictionary = _scene["keys"][_key]
+	var people := _fighters()
+	if not key.has("fight"):
+		var start := _button("+ Fight", add_fight, "Two teams fight from this keyframe to the next, and you decide how it ends" if people.size() > 1 else "A fight needs two people on the street")
+		start.disabled = people.size() < 2
+		_inspector.add_child(start)
+		_inspector.add_child(HSeparator.new())
+		return
+	var fight: Dictionary = key["fight"]
+	var head := HBoxContainer.new()
+	var title := _heading("Fight")
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	head.add_child(_button("Remove", func(): _set_fight({}), "No fight here"))
+	_inspector.add_child(head)
+	if _key + 1 >= _scene["keys"].size():
+		_inspector.add_child(_note("It needs a keyframe after this one, where it ends."))
+	else:
+		var long: int = _scene["keys"][_key + 1]["at"] - key["at"]
+		var text := "%.1f s, until keyframe %d. " % [long / 60.0, _key + 2]
+		text += "That is short for so many. Drag keyframe %d to the right." % (_key + 2) if long < CutsceneFight.time_for(fight) else "There you can also move whoever lost."
+		_inspector.add_child(_note(text))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	_inspector.add_child(grid)
+	for a in people:
+		var id: String = a["id"]
+		_pick(grid, label_of(a), {"0": "Team 1", "1": "Team 2", "": "Not in the fight"}, str(fight["teams"].find_custom(func(t): return id in t)).replace("-1", ""), "Whose side they are on", func(team): _set_team(id, team))
+	_pick(grid, "Outcome", CutsceneFight.WINNERS, fight["winner"], "With \"Nobody wins yet\" it can go on after the next keyframe, for example after a few words", func(id): _change_fight({"winner": id}))
+	if fight["winner"] != "none":
+		_pick(grid, "The losers", CutsceneFight.LOSERS, fight["losers"], "What becomes of them", func(id): _change_fight({"losers": id}))
+	_inspector.add_child(HSeparator.new())
+
+
+## Starts a fight of the player and NPCs against the enemies.
+func add_fight() -> void:
+	var places: Dictionary = _scene["keys"][_key]["places"]
+	var here := _fighters().filter(func(a): return places[a["id"]]["x"] >= 0 and places[a["id"]]["x"] <= BrawlerFormat.SCREEN.x)
+	if here.size() < 2:
+		here = _fighters()
+	var teams := [[], []]
+	for a in here:
+		teams[0 if a["who"] == "player" or _art.npc_types.has(a["who"]) else 1].append(a["id"])
+	for i in 2:
+		if teams[i].is_empty():
+			teams[i].append(teams[1 - i].pop_back())
+	var fight := {"teams": teams, "winner": "first", "losers": "lie"}
+	if _key + 1 >= _scene["keys"].size() and GameCutscenes.add_key(_scene, _scene["keys"][_key]["at"] + CutsceneFight.time_for(fight) + 60) < 0:
+		status.emit("There is no room for a keyframe after this one, where the fight would end.")
+		return
+	_set_fight(fight)
+
+
+func _set_fight(fight: Dictionary) -> void:
+	GameCutscenes.set_fight(_scene, _key, fight)
+	_show_time()
+	_show_inspector.call_deferred()
+	changed.emit()
+
+
+func _change_fight(change: Dictionary) -> void:
+	var fight: Dictionary = _scene["keys"][_key]["fight"].duplicate(true)
+	fight.merge(change, true)
+	_set_fight(fight)
+
+
+func _set_team(id: String, team: String) -> void:
+	var fight: Dictionary = _scene["keys"][_key]["fight"].duplicate(true)
+	for t in fight["teams"]:
+		t.erase(id)
+	if team != "":
+		fight["teams"][int(team)].append(id)
+	if fight["teams"].any(func(t): return t.is_empty()):
+		status.emit("Each team needs someone. Put somebody else into the other team first.")
+		_show_inspector.call_deferred()
+		return
+	_set_fight(fight)
 
 
 func _box_row(boxes: Array, i: int) -> RuleRow:
@@ -567,10 +667,17 @@ func play() -> void:
 		for a in b["box"]["actions"]:
 			if a["block"] == "play_sound" and a["params"]["sound"] != "" and not a["params"]["sound"] in ids:
 				ids.append(a["params"]["sound"])
+	var moments: Dictionary = _document["definition"]["sounds"]["moments"]
+	for id in ["hit", "heavy_hit", "enemy_down"]:
+		if moments.has(id) and not moments[id] in ids:
+			ids.append(moments[id])
 	_sounds = SoundPlayer.new()
 	add_child(_sounds)
 	_sounds.load_sounds(_document.get("assets", {}).get("sounds", {}), ids)
 	_sounds.start()
+	_stage.view.moment.connect(func(id):
+		if moments.has(id):
+			_sounds.play(moments[id]))
 	# A small game of its own, so conditions follow what the boxes do.
 	var switches: Dictionary = switches_provider.call().duplicate()
 	var items := {}
