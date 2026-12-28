@@ -17,6 +17,9 @@ uniform float high = 0.76;
 // much they turn from top to bottom. They run over the whole head.
 uniform vec3 streaks = vec3(0.0);
 uniform mat4 to_head;
+uniform mat4 from_head;
+// Hair under a hat ends at this height of the head.
+uniform float rim = 1000.0;
 varying vec3 normal_view;
 varying vec3 on_head;
 
@@ -29,6 +32,10 @@ void vertex() {
 	float lean = clamp((ra - rb) / max(len, 0.01), -1.0, 1.0) * (1.0 - smoothstep(0.0, 0.3, abs(dir.y)));
 	normal_view = (MODELVIEW_MATRIX * vec4(normalize(dir / squash + vec3(0.0, lean, 0.0)), 0.0)).xyz;
 	on_head = (to_head * MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	if (on_head.y > rim) {
+		on_head.y = rim;
+		VERTEX = (inverse(MODEL_MATRIX) * from_head * vec4(on_head, 1.0)).xyz;
+	}
 }
 
 void fragment() {

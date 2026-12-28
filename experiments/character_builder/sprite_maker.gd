@@ -96,6 +96,8 @@ func _build(parts: Array, head: Transform3D, close: bool) -> void:
 		var streaks: Array = look.get("streaks", [0, 0, 0]) if close else [0, 0, 0]
 		m.set_shader_parameter("streaks", Vector3(streaks[0], streaks[1], streaks[2]))
 		m.set_shader_parameter("to_head", to_head)
+		m.set_shader_parameter("from_head", Projection(head))
+		m.set_shader_parameter("rim", p.get("rim", 1000.0))
 
 
 ## How one kind of surface is shaded, from looks.json.
@@ -242,14 +244,16 @@ static func _draw_face(c: Dictionary, img: Image, groups: PackedInt32Array, scal
 	var head: Transform3D = figure["head"]
 	var f: Dictionary = figure["face"]
 	var width := img.get_width()
+	var is_face := func(x: int, y: int) -> bool:
+		return x >= 0 and y >= 0 and x < width and y < img.get_height() and groups[y * width + x] == CharacterTest.Group.HEAD
 	var dot := func(x: int, y: int, color: Color) -> void:
-		if x >= 0 and y >= 0 and x < width and y < img.get_height() and groups[y * width + x] == CharacterTest.Group.HEAD:
+		if is_face.call(x, y):
 			img.set_pixel(x, y, color)
 	var near: float = head.basis.x.normalized().dot(to_camera)
 	if near < -0.3:
 		return
 	if head.basis.x.length() * scale < 9.0:
-		_draw_small_face(c, dot, f, head, to_px, to_camera, near)
+		_draw_small_face(c, dot, is_face, f, head, to_px, to_camera, near)
 		return
 	var paint := _paint(c)
 	var looks := CharacterLooks.data()
@@ -340,8 +344,9 @@ static func _lidded(grid: Array, lid: int, low: int) -> Array:
 
 
 ## The face of a game sprite: two dark pixels per eye, a third for big ones.
-static func _draw_small_face(c: Dictionary, dot: Callable, f: Dictionary, head: Transform3D, to_px: Callable, to_camera: Vector3, near: float) -> void:
+static func _draw_small_face(c: Dictionary, dot: Callable, is_face: Callable, f: Dictionary, head: Transform3D, to_px: Callable, to_camera: Vector3, near: float) -> void:
 	var flat := absf(head.basis.y.normalized().y) > 0.75
+	var right := 1 if head.basis.x.dot(to_camera.cross(Vector3.UP)) < 0.0 else -1
 	for s in [1.0, -1.0]:
 		var local: Vector3 = f["eye"] * Vector3(1, 1, s)
 		# An eye at the edge would only look like a dent.
@@ -349,6 +354,10 @@ static func _draw_small_face(c: Dictionary, dot: Callable, f: Dictionary, head: 
 			continue
 		var at: Vector2 = to_px.call(head * (local.normalized() * 0.97))
 		var tall := 3 if f["eye_size"] > 1.3 else (2 if f["eye_size"] > 0.7 else 1)
+		# Next to the outline an eye would disappear, so there are two pixels of skin in front of it.
+		for i in 3:
+			if flat and near < 0.8 and not is_face.call(floori(at.x) + right * 2, floori(at.y)):
+				at.x -= right
 		for i in tall:
 			if flat:
 				dot.call(floori(at.x), floori(at.y) - tall / 2 + i, FighterArt.OUTLINE)

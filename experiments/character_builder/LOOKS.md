@@ -30,10 +30,11 @@ Each entry has a `name` and `parts`. A part is a ball, or a bar with round ends:
 | `squash` | Stretches the shape: `[to the front, along the bar, to the side]`. For a ball, along is up. `[1, 0.12, 1]` is a flat disc, such as the brim of a hat. |
 | `color` | `hair` (if left out), `skin`, `hat`, `trim`, `top`, `pants`, `shoes`, `dark`, `white` or `metal` |
 | `mirror` | `true` makes the same part on the other side |
+| `edge` | `true` draws a dark line where this part is in front of the rest, for example for the peak of a cap |
 
 The unit is the size of the head. The middle of the head is `[0, 0, 0]`; x goes to the front of the face, y up, z to the side towards the viewer. The skull is a ball with radius 1 around `[0, 0.1, 0]`, a little narrower to the sides (0.9). Eyes are at y -0.06, brows at 0.24, the mouth at -0.66, ears at z 0.9.
 
-A `headwear` entry can have `"hides": ["hair_top", "hair_fringe"]` for hair that does not fit under it. The three hair categories are combined freely, so every fringe has to work with every top, and every back too.
+A `headwear` entry can have `"covers": 0.6`: the hair above this height of the head disappears under it, and the rest shows below the rim. A closed helmet can hide hair completely with `"hides": ["hair_top", "hair_fringe"]`. A `hair_top` can hide the fringe in the same way. The three hair categories are combined freely, so every fringe has to work with every top, and every back too.
 
 A `head_shape` has `skull`, `jaw` and `ears`, one part each. The sliders for face width and jaw change them further.
 

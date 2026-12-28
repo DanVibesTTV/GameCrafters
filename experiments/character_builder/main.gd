@@ -231,6 +231,9 @@ func _show_values() -> void:
 ## newest settings are finished; the fighter comes first.
 func _refresh() -> void:
 	_change += 1
+	var hidden := CharacterLooks.hidden(_c)
+	for slot in ["hair_top", "hair_fringe", "hair_back"]:
+		_picks[slot][0].disabled = slot in hidden
 	if _working:
 		return
 	_working = true

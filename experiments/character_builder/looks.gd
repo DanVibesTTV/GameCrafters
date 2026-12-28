@@ -50,12 +50,18 @@ static func item(slot: String, id: String) -> Dictionary:
 	return data()[slot].get(id, {"name": id, "parts": []})
 
 
+## The kinds of hair that do not show: a helmet hides them all, and a mohawk or a
+## bald head has no fringe.
+static func hidden(c: Dictionary) -> Array:
+	return item("headwear", c["headwear"]).get("hides", []) + item("hair_top", c["hair_top"]).get("hides", [])
+
+
 ## The shapes of one choice, ready for [method shapes_of].
 static func shapes(slot: String, id: String, wide: float) -> Array:
 	return shapes_of(item(slot, id).get("parts", []), wide)
 
 
-## [a, b, ra, rb, Mat, squash] of every shape, in head sizes, x to the front, y up,
+## [a, b, ra, rb, Mat, squash, edge] of every shape, in head sizes, x to the front, y up,
 ## z to the side. [param wide] moves the sides out with a wide face.
 static func shapes_of(parts: Array, wide: float) -> Array:
 	var out := []
@@ -67,7 +73,7 @@ static func shapes_of(parts: Array, wide: float) -> Array:
 		squash.z *= wide
 		for side in [1.0, -1.0] if p.get("mirror", false) else [1.0]:
 			var to_side := Vector3(1, 1, side * wide)
-			out.append([a * to_side, b * to_side, float(r[0]), float(r[1]), PART_COLORS[p.get("color", "hair")], squash])
+			out.append([a * to_side, b * to_side, float(r[0]), float(r[1]), PART_COLORS[p.get("color", "hair")], squash, p.get("edge", false)])
 	return out
 
 

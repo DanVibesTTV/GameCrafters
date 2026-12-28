@@ -26,13 +26,21 @@ const PRESETS := {
 	"Runner": {"height": 0.0, "build": -0.9, "weight": -0.5, "leg_length": 0.5, "face": -0.3, "jaw": -0.6, "eyes": 0.5, "chest": 0.4, "lashes": "long", "lips": "color", "brow_shape": "thin", "hair_back": "ponytail", "outfit": "tank",
 		"skin": "b87850", "hair": "2c2233", "top": "ff5d8f", "trim": "ffd166", "pants": "37406e", "shoes": "ffe9a8"},
 	"Bruiser": {"height": 0.55, "build": 1.0, "weight": 0.6, "muscle": 1.0, "arm_length": 0.35, "arm_size": 0.8, "leg_length": -0.2, "leg_size": 0.5, "head": -0.1, "jaw": 1.0, "nose": 0.6, "eyes": -0.5,
-		"hair_top": "none", "hair_fringe": "none", "beard": "full", "outfit": "tank", "skin": "d99a72", "hair": "5a3520", "top": "e8a33d", "trim": "5a3520", "pants": "5a4a7a", "shoes": "2d2536"},
-	"Kid": {"age": "kid", "height": -1.0, "weight": -0.2, "muscle": -0.6, "head": 0.8, "leg_length": -0.4, "jaw": -0.6, "nose": -0.7, "eyes": 0.9, "hair_top": "tousled", "hair_fringe": "tufts",
+		"hair_top": "none", "hair_fringe": "none", "beard": "full", "head_shape": "square", "brow_shape": "bushy", "nose_shape": "broad", "outfit": "tank", "skin": "d99a72", "hair": "5a3520", "top": "e8a33d", "trim": "5a3520", "pants": "5a4a7a", "shoes": "2d2536"},
+	"Kid": {"age": "kid", "height": -1.0, "weight": -0.2, "muscle": -0.6, "head": 0.8, "leg_length": -0.4, "jaw": -0.6, "nose": -0.7, "eyes": 0.9, "hair_top": "tousled", "hair_fringe": "tufts", "head_shape": "round", "nose_shape": "button",
 		"outfit": "jacket", "skin": "f0b088", "hair": "d9772b", "top": "4fb06a", "trim": "fff2c0", "pants": "4f6fc0", "shoes": "e5484d"},
-	"Diva": {"height": 0.3, "build": -1.0, "weight": 0.35, "leg_length": 0.4, "eyes": 0.6, "mouth": 0.7, "jaw": -0.3, "chest": 0.5, "lashes": "long", "lips": "color", "brow_shape": "thin", "hair_top": "afro", "hair_fringe": "none", "outfit": "dress",
+	"Diva": {"height": 0.3, "build": -1.0, "weight": 0.35, "leg_length": 0.4, "eyes": 0.6, "mouth": 0.7, "jaw": -0.3, "chest": 0.5, "lashes": "long", "lips": "color", "brow_shape": "thin", "hair_top": "afro", "hair_fringe": "none", "head_shape": "heart", "eye_shape": "almond", "outfit": "dress",
 		"skin": "8a5636", "hair": "3a2338", "top": "c03fb0", "trim": "ffd166", "pants": "c03fb0", "shoes": "ffd166"},
 	"Alien": {"height": 0.7, "build": 0.1, "weight": -1.0, "muscle": -0.7, "arm_length": 1.0, "arm_size": -0.7, "leg_length": 0.5, "leg_size": -0.6, "head": 0.7, "face": -0.2, "jaw": -1.0, "nose": -1.0, "eyes": 1.0, "mouth": -0.8,
 		"hair_top": "none", "hair_fringe": "none", "outfit": "jacket", "skin": "8fbf7a", "hair": "3f6a44", "top": "d8deea", "trim": "5ce0e6", "pants": "7480a0", "shoes": "3a4260"},
+	"Wizard": {"height": 0.25, "weight": -0.4, "muscle": -0.6, "hair_back": "long", "headwear": "wizard_hat", "beard": "full", "head_shape": "long", "nose_shape": "hooked", "eye_shape": "narrow", "brow_shape": "bushy", "outfit": "dress",
+		"skin": "ffdcc0", "hair": "d9d4e4", "iris": "3f7f4f", "hat": "5b4bb8", "top": "5b4bb8", "trim": "ffd166", "pants": "5b4bb8", "shoes": "5a3520"},
+	"Knight": {"height": 0.2, "build": 0.4, "muscle": 0.6, "headwear": "knight_helmet", "head_shape": "square", "brow_shape": "straight", "outfit": "jacket",
+		"skin": "d99a72", "hair": "3a2a24", "iris": "5a3a22", "hat": "e5484d", "top": "9aa4b8", "trim": "e5484d", "pants": "5a6278", "shoes": "8a93a8"},
+	"Cowgirl": {"height": 0.05, "build": -0.7, "weight": 0.1, "chest": 0.4, "hair_back": "braid", "hair_fringe": "swept", "headwear": "cowboy_hat", "eye_shape": "almond", "brow_shape": "arched", "lashes": "long", "lips": "color", "outfit": "vest",
+		"skin": "f0b088", "hair": "b5522a", "iris": "3f7f4f", "hat": "a8703c", "top": "e9dcc0", "trim": "8a4f2a", "pants": "3f5f9a", "shoes": "6b3a26"},
+	"Gamer": {"height": -0.1, "weight": 0.3, "muscle": -0.4, "hair_top": "curls", "hair_fringe": "none", "headwear": "headphones", "glasses": "round", "head_shape": "round", "eye_shape": "sleepy", "outfit": "jacket",
+		"skin": "8a5636", "hair": "2c2233", "iris": "5a3a22", "hat": "3a3f5c", "top": "4bb0a0", "trim": "ffd166", "pants": "3a4a86", "shoes": "f2f2f2"},
 }
 ## Frames of one walk (two steps) -> where they are in the six walking poses of
 ## [FighterArt]. Between poses 2 and 3, and 5 and 0, the legs swing twice as far
@@ -41,7 +49,7 @@ const WALKS := {4: [0.0, 1.0, 3.0, 4.0], 6: [0.0, 1.0, 2.0, 3.0, 4.0, 5.0], 8: [
 ## Colors of the shapes, by number.
 enum Mat { NONE, SKIN, HAIR, TOP, TRIM, PANTS, SHOES, EYE, WHITE, LIP, HAT, METAL }
 ## Parts that get a dark line where one covers another. The shader has room for 15.
-enum Group { NONE, BODY, HEAD, HAIR, NEAR_ARM, FAR_ARM, NEAR_LEG, FAR_LEG, NEAR_FORE, FACE, HAT, FAR_FORE }
+enum Group { NONE, BODY, HEAD, HAIR, NEAR_ARM, FAR_ARM, NEAR_LEG, FAR_LEG, NEAR_FORE, FACE, HAT, FAR_FORE, BRIM }
 
 
 static func new_character(changes := {}) -> Dictionary:
@@ -239,16 +247,23 @@ static func _head(c: Dictionary, head: Transform3D, r: float, face_3d: bool) -> 
 		var m: Vector3 = f["mouth"]
 		var w: float = 0.2 * f["mouth_size"]
 		add.call(m + Vector3(-0.05, 0, -w), m + Vector3(-0.05, 0, w), 0.06, 0.06, Mat.LIP, Group.FACE)
-	var hidden: Array = CharacterLooks.item("headwear", c["headwear"]).get("hides", [])
+	var hidden := CharacterLooks.hidden(c)
+	# Under a hat only the hair below its rim is left.
+	var rim: float = CharacterLooks.item("headwear", c["headwear"]).get("covers", INF)
 	for slot in CharacterLooks.SHAPES:
 		if slot in hidden:
 			continue
+		var under: bool = rim < INF and slot in ["hair_top", "hair_fringe", "hair_back"]
 		# The nose slider makes the nose bigger from where it leaves the face.
 		var grow: float = 1.0 + 0.6 * c["nose"] if slot == "nose_shape" else 1.0
 		var root := Vector3(0.88, -0.1, 0.0)
 		for p in CharacterLooks.shapes(slot, c[slot], wide):
+			if under and minf(p[0].y, p[1].y) > rim + 0.05:
+				continue
 			if slot == "nose_shape":
 				p[0] = root + (p[0] - root) * lerpf(1.0, grow, 0.5)
 				p[1] = root + (p[1] - root) * lerpf(1.0, grow, 0.5)
-			add.call(p[0], p[1], p[2] * grow, p[3] * grow, p[4], CharacterLooks.SHAPES[slot][1], p[5])
+			add.call(p[0], p[1], p[2] * grow, p[3] * grow, p[4], Group.BRIM if p[6] else CharacterLooks.SHAPES[slot][1], p[5])
+			if under and slot != "hair_back":
+				out[-1]["rim"] = rim
 	return out

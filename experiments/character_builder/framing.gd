@@ -98,7 +98,7 @@ static func portrait(figure: Dictionary, head_r: float, size: float, yaw: float,
 		q["a"] -= head.origin
 		q["b"] -= head.origin
 		return q)
-	var room := bounds(parts, cam, [CharacterTest.Group.HEAD, CharacterTest.Group.HAIR, CharacterTest.Group.HAT])
+	var room := bounds(parts, cam, [CharacterTest.Group.HEAD, CharacterTest.Group.HAIR, CharacterTest.Group.HAT, CharacterTest.Group.BRIM])
 	var scale := PORTRAIT_HEAD * size / 64.0 / head_r
 	# The head may sit a little lower to make room for hair.
 	var lowest := size * 0.66
