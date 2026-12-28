@@ -132,16 +132,16 @@ func _build_settings(into: VBoxContainer) -> void:
 	presets.add_child(random)
 	var all := CharacterLooks.data()
 	for section in [
+			["Age and clothes", ["age", "top_wear", "bottom_wear"]],
 			["Hair and headwear", ["hair_top", "hair_fringe", "hair_back", "headwear", "beard"]],
-			["Face", ["expression", "head_shape", "eye_shape", "brow_shape", "nose_shape", "glasses", "lashes", "lips"]],
-			["Age and clothes", ["age", "outfit"]]]:
+			["Face", ["expression", "head_shape", "eye_shape", "brow_shape", "nose_shape", "glasses", "lashes", "lips"]]]:
 		into.add_child(_heading(section[0]))
 		var grid := GridContainer.new()
 		grid.columns = 2
 		into.add_child(grid)
 		for slot in section[1]:
-			var label: String = CharacterLooks.SHAPES[slot][0] if CharacterLooks.SHAPES.has(slot) else CharacterLooks.DRAWN.get(slot, slot.capitalize())
-			var names: Dictionary = CharacterLooks.names(slot) if all.has(slot) else {"age": CharacterTest.AGES, "outfit": CharacterTest.OUTFITS, "lashes": CharacterTest.LASHES, "lips": CharacterTest.LIPS}[slot]
+			var label: String = CharacterLooks.SHAPES[slot][0] if CharacterLooks.SHAPES.has(slot) else CharacterLooks.DRAWN.get(slot, CharacterClothes.SLOTS.get(slot, slot.capitalize()))
+			var names: Dictionary = CharacterLooks.names(slot) if all.has(slot) else {"age": CharacterTest.AGES, "lashes": CharacterTest.LASHES, "lips": CharacterTest.LIPS}[slot]
 			var text := _label(label)
 			text.custom_minimum_size.x = 120
 			grid.add_child(text)
@@ -151,6 +151,8 @@ func _build_settings(into: VBoxContainer) -> void:
 				pick.add_item(names[id])
 			pick.item_selected.connect(func(i):
 				_c[slot] = names.keys()[i]
+				if slot == "age":
+					_show_clothes()
 				_refresh())
 			grid.add_child(pick)
 			_picks[slot] = [pick, names.keys()]
@@ -216,7 +218,18 @@ func _load_character(c: Dictionary) -> void:
 	_refresh()
 
 
+## Clothes that a kid does not wear cannot be picked for one.
+func _show_clothes() -> void:
+	for slot in CharacterClothes.SLOTS:
+		_c[slot] = CharacterClothes.worn(_c, slot)
+		var pick: OptionButton = _picks[slot][0]
+		for i in pick.item_count:
+			pick.set_item_disabled(i, not CharacterClothes.fits(slot, _picks[slot][1][i], _c["age"]))
+		pick.select(_picks[slot][1].find(_c[slot]))
+
+
 func _show_values() -> void:
+	_show_clothes()
 	for id in _sliders:
 		_sliders[id].set_value_no_signal(_c[id])
 	for id in _picks:
@@ -232,7 +245,7 @@ func _show_values() -> void:
 func _refresh() -> void:
 	_change += 1
 	var hidden := CharacterLooks.hidden(_c)
-	for slot in ["hair_top", "hair_fringe", "hair_back"]:
+	for slot in ["hair_top", "hair_fringe", "hair_back", "bottom_wear"]:
 		_picks[slot][0].disabled = slot in hidden
 	if _working:
 		return
@@ -267,7 +280,7 @@ func _draw_fighter() -> void:
 func _draw_rest() -> void:
 	var at := _change
 	var c := _c.duplicate()
-	_close.frames = [ImageTexture.create_from_image(await _maker.close_up(c, Vector2i(118, 128)))]
+	_close.frames = [ImageTexture.create_from_image(await _maker.close_up(c, Vector2i(118, 128), 72.0, 50.0))]
 	for way in CharacterCafeRoom.YAWS:
 		var frames := []
 		for i in CharacterTest.WALKS[_walk_frames]:

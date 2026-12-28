@@ -63,7 +63,9 @@ static func _ball_mesh() -> ArrayMesh:
 	return mesh
 
 
-func _build(parts: Array, head: Transform3D, close: bool) -> void:
+func _build(figure: Dictionary, close: bool) -> void:
+	var parts: Array = figure["parts"]
+	var head: Transform3D = figure["head"]
 	while _pieces.size() < parts.size():
 		var piece := MeshInstance3D.new()
 		piece.mesh = _mesh
@@ -73,6 +75,7 @@ func _build(parts: Array, head: Transform3D, close: bool) -> void:
 		_root.add_child(piece)
 		_pieces.append(piece)
 	var to_head := Projection(head.affine_inverse())
+	var to_torso := Projection((figure["torso"] as Transform3D).affine_inverse())
 	for i in _pieces.size():
 		var piece := _pieces[i]
 		piece.visible = i < parts.size()
@@ -86,6 +89,10 @@ func _build(parts: Array, head: Transform3D, close: bool) -> void:
 		m.set_shader_parameter("rb", p["rb"])
 		m.set_shader_parameter("len", (p["b"] - p["a"]).dot(axes.y))
 		m.set_shader_parameter("squash", p["squash"])
+		m.set_shader_parameter("squash_end", p.get("squash_end", p["squash"]))
+		m.set_shader_parameter("flat_ends", p.get("flat", Vector2.ZERO))
+		m.set_shader_parameter("open_front", p.get("open", Vector2(-1, -1)))
+		m.set_shader_parameter("to_torso", to_torso)
 		m.set_shader_parameter("mat", float(p["mat"]))
 		m.set_shader_parameter("part", float(p["group"]))
 		m.set_shader_parameter("far", 1.0 if p["far"] else 0.0)
@@ -126,15 +133,16 @@ func portrait(c: Dictionary, drawn_face := true, size := 64, yaw := 60.0) -> Ima
 	return await _shoot(c, figure, Vector2i(size, size), frame[0], head.origin, frame[1], yaw, 4.0, drawn_face)
 
 
-## The whole figure from the front and up close, like a guest across the counter.
-func close_up(c: Dictionary, size: Vector2i, yaw := 72.0) -> Image:
+## The figure from the front and up close, like a guest across the counter.
+## [param high]: how much of it is seen, in units. 50 is all of nearly everyone.
+func close_up(c: Dictionary, size: Vector2i, yaw := 72.0, high := 34.0) -> Image:
 	var figure := CharacterTest.figure(c, "stand", 0)
 	var head: Transform3D = figure["head"]
 	# Tall hair and hats push the figure down.
-	var scale := size.y / 34.0
+	var scale := size.y / high
 	var room := CharacterFraming.bounds(figure["parts"], CharacterFraming.camera(yaw, 2.0))
 	var above := (room.position.y + head.origin.y * cos(deg_to_rad(2.0))) * scale
-	var middle := Vector2(0.5 * size.x, clampf(CharacterFraming.EDGE - above, 0.27 * size.y, 0.45 * size.y)).round()
+	var middle := Vector2(0.5 * size.x, clampf(CharacterFraming.EDGE - above, 9.0 * scale if high < 40.0 else 0.0, 15.0 * scale)).round()
 	return await _shoot(c, figure, size, scale, head.origin, middle, yaw, 2.0, true)
 
 
@@ -142,7 +150,7 @@ func _shoot(c: Dictionary, figure: Dictionary, size: Vector2i, scale: float, tar
 	while _busy:
 		await get_tree().process_frame
 	_busy = true
-	_build(figure["parts"], figure["head"], scale > 1.5)
+	_build(figure, scale > 1.5)
 	_view.size = size * FINE
 	_camera.size = size.y / scale
 	var basis := CharacterFraming.camera(yaw, pitch)
@@ -232,6 +240,9 @@ static func _to_pixels(c: Dictionary, raw: Image, size: Vector2i, scale: float, 
 				if kinds[j] != 0 and groups[j] != groups[i] and groups[j] != CharacterTest.Group.FACE and depths[i] - depths[j] >= line_depth:
 					color = colors[kinds[i]][0].darkened(0.4)
 					break
+				# A pocket of the same color gets a thin edge.
+				if groups[i] == CharacterTest.Group.CLOTH and groups[j] != groups[i] and kinds[j] == kinds[i]:
+					color = colors[kinds[i]][0].darkened(0.1)
 			img.set_pixel(x, y, color)
 	if drawn_face:
 		_draw_face(c, img, groups, scale, figure, to_px, to_camera)

@@ -1,6 +1,6 @@
 extends SceneTree
-## Draws pictures of everything in looks.json, to judge the graphics:
-##   godot --path . --script res://experiments/character_builder/sheets.gd -- <folder for the pictures>
+## Draws pictures of everything in looks.json and clothes.json, to judge the graphics:
+##   godot --path . --script res://experiments/character_builder/sheets.gd -- <folder for the pictures> [heads | clothes]
 ## It needs a window (no --headless), because it renders in 3D.
 
 const BACK := Color("4a4a60")
@@ -25,11 +25,17 @@ func _go() -> void:
 		return
 	root.add_child(_maker)
 	await process_frame
+	var what := OS.get_cmdline_user_args()[1] if OS.get_cmdline_user_args().size() > 1 else "all"
 	await _presets()
-	for slot in CharacterLooks.SHAPES.keys() + ["head_shape"]:
-		await _slot(slot)
-	await _eyes()
-	await _expressions()
+	if what != "clothes":
+		for slot in CharacterLooks.SHAPES.keys() + ["head_shape"]:
+			await _slot(slot)
+		await _eyes()
+		await _expressions()
+	if what != "heads":
+		for slot in CharacterClothes.SLOTS:
+			await _clothes(slot)
+		await _outfits()
 	print("Pictures are in ", ProjectSettings.globalize_path(_to), ". Problems: ", wrong.size())
 	quit(0 if wrong.is_empty() else 1)
 
@@ -72,7 +78,7 @@ func _slot(slot: String) -> void:
 	var sheet := _sheet(6, all.size())
 	var row := 0
 	for id in all:
-		var c := CharacterTest.new_character({slot: id, "outfit": "jacket"})
+		var c := CharacterTest.new_character({slot: id, "top_wear": "jacket"})
 		if slot == "hair_top" and id != "short":
 			c["hair_fringe"] = "none"
 		_put(sheet, await _maker.make(c, "idle"), 0, row)
@@ -114,3 +120,55 @@ func _expressions() -> void:
 				column += 1
 		row += 1
 	_save(sheet, "expressions")
+
+
+## Two rows per piece of clothing. Above: a masculine and a feminine body, each standing,
+## walking and kicking, then a heavy, a strong and a kid's body (empty where it is not for
+## kids). Below: moves that pull at it, the back, from above, a portrait. Right: up close.
+func _clothes(slot: String) -> void:
+	var man := {"build": 0.5}
+	var woman := {"build": -0.8, "chest": 0.4, "hair_back": "ponytail", "skin": "b87850", "hair": "2c2233", "top": "ff5d8f", "trim": "ffd166", "pants": "37406e"}
+	var heavy := {"weight": 1.0, "skin": "ffdcc0", "top": "4fb06a", "trim": "fff2c0", "pants": "6b4a3a"}
+	var strong := {"build": 1.0, "muscle": 1.0, "height": 0.4, "arm_size": 0.6, "skin": "8a5636", "top": "e8a33d", "trim": "5a3520", "pants": "5a4a7a"}
+	var kid := {"age": "kid", "height": -1.0, "head": 0.8, "leg_length": -0.4, "hair_top": "tousled", "top": "4fb06a", "trim": "fff2c0", "pants": "4f6fc0", "shoes": "e5484d"}
+	var all: Dictionary = CharacterLooks.data()[slot]
+	var sheet := _sheet(15, all.size() * 2)
+	var row := 0
+	for id in all:
+		var column := 0
+		var close := 9
+		for who in [man, woman, heavy, strong, kid]:
+			var c := CharacterTest.new_character(who.merged({slot: id}))
+			if slot == "bottom_wear":
+				c["top_wear"] = "tank" if who == man else ("belly_top" if who == woman else "t_shirt")
+			var fits := CharacterClothes.fits(slot, id, c["age"])
+			for f in [["idle", 0], ["walk", 1], ["kick", 1]] if who in [man, woman] else [["idle", 0]]:
+				if fits:
+					_put(sheet, await _maker.make(c, f[0], f[1]), column, row)
+				column += 1
+			if who in [man, woman, kid]:
+				if fits:
+					sheet.blend_rect(await _maker.close_up(c, Vector2i(118, 128), 72.0, 50.0), Rect2i(0, 0, 118, 128), Vector2i(close, row) * 64)
+				close += 2
+		var c := CharacterTest.new_character(man.merged({slot: id}))
+		column = 0
+		for f in [["hook", 1], ["jump_kick", 0], ["fall", 0], ["lie", 0], ["stroll", 1]]:
+			_put(sheet, await _maker.make(c, f[0], f[1]), column, row + 1)
+			column += 1
+		_put(sheet, await _maker.make(c, "stand", 0, true, -120.0), 5, row + 1)
+		_put(sheet, await _maker.make(c, "stand", 0, true, 60.0, CharacterCafeRoom.PITCH, 64, Vector2(32, 48)), 6, row + 1)
+		_put(sheet, await _maker.portrait(c), 7, row + 1)
+		_put(sheet, await _maker.portrait(CharacterTest.new_character(woman.merged({slot: id}))), 8, row + 1)
+		row += 2
+	_save(sheet, slot)
+
+
+## Every top (across) with every kind of bottoms (down).
+func _outfits() -> void:
+	var tops: Array = CharacterLooks.data()["top_wear"].keys()
+	var bottoms: Array = CharacterLooks.data()["bottom_wear"].keys()
+	var sheet := _sheet(tops.size(), bottoms.size())
+	for x in tops.size():
+		for y in bottoms.size():
+			_put(sheet, await _maker.make(CharacterTest.new_character({"top_wear": tops[x], "bottom_wear": bottoms[y]}), "idle"), x, y)
+	_save(sheet, "outfits")

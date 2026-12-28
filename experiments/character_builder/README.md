@@ -4,6 +4,7 @@ This is a throwaway experiment, not product code and not part of any release (`e
 
 - `character.gd` holds the sliders, presets and colors. It builds the figure from rounded bars, in the poses of `FighterArt`.
 - `looks.json` holds the graphics of heads and faces: hair, headwear, beards, eyes, expressions, shading. `LOOKS.md` explains it, `looks.gd` reads and checks it, and `sheets.gd` draws pictures of everything in it.
+- `clothes.json` holds the tops and bottoms, which can be combined freely. `clothes.gd` puts them on the body, also explained in `LOOKS.md`.
 - `framing.gd` makes sure that every pose and portrait fits into its picture.
 - `figure.gdshader` and `sprite_maker.gd` render the figure in 3D and turn it into pixels: three shades per color, an outline, dark lines between limbs, and a face drawn on top.
 - `try_out.gd` makes PixelStudio sprites (format v3, all frame types) and puts them into a small beat 'em up level.

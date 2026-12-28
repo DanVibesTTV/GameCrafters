@@ -40,8 +40,11 @@ static func bounds(parts: Array, cam: Basis, groups := []) -> Rect2:
 			continue
 		var shape := axes(p)
 		var end: Vector3 = p["a"] + shape.y * (p["b"] - p["a"]).dot(shape.y)
-		var reach := Vector2(_reach(shape, p["squash"], cam.x), _reach(shape, p["squash"], cam.y))
 		for i in 2:
+			var squash: Vector3 = p["squash"] if i == 0 else p.get("squash_end", p["squash"])
+			if p.has("flat") and p["flat"][i] > 0:
+				squash.y = 0.0
+			var reach := Vector2(_reach(shape, squash, cam.x), _reach(shape, squash, cam.y))
 			var middle: Vector3 = p["a"] if i == 0 else end
 			var half: Vector2 = reach * (p["ra"] if i == 0 else p["rb"])
 			var at := Vector2(middle.dot(cam.x), -middle.dot(cam.y))

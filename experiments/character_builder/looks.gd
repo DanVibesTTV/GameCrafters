@@ -29,13 +29,16 @@ static var _data := {}
 
 static func data() -> Dictionary:
 	if _data.is_empty():
-		load_from(PATH)
+		load_from(PATH, CharacterClothes.PATH)
 	return _data
 
 
-static func load_from(path: String) -> void:
-	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
-	_data = parsed if parsed is Dictionary else {}
+static func load_from(looks: String, clothes: String) -> void:
+	_data = {}
+	var heads = JSON.parse_string(FileAccess.get_file_as_string(looks))
+	var wear = JSON.parse_string(FileAccess.get_file_as_string(clothes))
+	if heads is Dictionary and wear is Dictionary:
+		_data = heads.merged(wear)
 
 
 ## id -> name, for a list to pick from.
@@ -50,10 +53,10 @@ static func item(slot: String, id: String) -> Dictionary:
 	return data()[slot].get(id, {"name": id, "parts": []})
 
 
-## The kinds of hair that do not show: a helmet hides them all, and a mohawk or a
-## bald head has no fringe.
+## The choices that do not show: a helmet hides all hair, a mohawk or a bald head has
+## no fringe, and a dress needs no pants.
 static func hidden(c: Dictionary) -> Array:
-	return item("headwear", c["headwear"]).get("hides", []) + item("hair_top", c["hair_top"]).get("hides", [])
+	return item("headwear", c["headwear"]).get("hides", []) + item("hair_top", c["hair_top"]).get("hides", []) + item("top_wear", CharacterClothes.worn(c, "top_wear")).get("hides", [])
 
 
 ## The shapes of one choice, ready for [method shapes_of].
@@ -92,7 +95,7 @@ static func problems() -> PackedStringArray:
 	var out := PackedStringArray()
 	var all := data()
 	if all.is_empty():
-		return ["looks.json is not valid JSON."]
+		return ["looks.json or clothes.json is not valid JSON."]
 	for slot in SHAPES:
 		if not all.has(slot):
 			out.append("\"%s\" is missing." % slot)
@@ -126,6 +129,7 @@ static func problems() -> PackedStringArray:
 	for id in all.get("expression", {}):
 		if not all["mouths"].has(all["expression"][id].get("mouth", "")):
 			out.append("expression/%s needs a \"mouth\" that is in \"mouths\"." % id)
+	out.append_array(CharacterClothes.problems())
 	return out
 
 

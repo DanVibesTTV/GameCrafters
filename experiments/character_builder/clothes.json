@@ -1,0 +1,31 @@
+{
+	"top_wear": {
+		"tank": {
+			"name": "Tank top",
+			"layers": [{"hem": 0.2, "shoulders": false}],
+			"parts": [
+				{"on": "torso", "a": [0.55, 0.85, 0.5], "b": [0, 1.17, 0.5], "r": 0.17, "color": "top", "mirror": true},
+				{"on": "torso", "a": [-0.6, 0.85, 0.5], "b": [0, 1.17, 0.5], "r": 0.17, "color": "top", "mirror": true}
+			]
+		},
+		"shirt_vest": {
+			"name": "Shirt and vest",
+			"layers": [{"hem": 0.2, "sleeve": 0.95, "loose": 0.06}, {"color": "trim", "hem": 0.08, "loose": 0.05, "open": [0.25, 0.5]}]
+		},
+		"jacket": {
+			"name": "Jacket",
+			"layers": [{"hem": 0.08, "sleeve": 1.95, "loose": 0.12}],
+			"parts": [{"on": "torso", "a": [1.03, 0.15, 0], "b": [1.0, 1.0, 0], "r": 0.14, "color": "trim"}]
+		},
+		"dress": {
+			"name": "Dress",
+			"hides": ["bottom_wear"],
+			"layers": [{"hem": 0.2, "sleeve": 0}],
+			"skirt": 0.95,
+			"flare": 1.25
+		}
+	},
+	"bottom_wear": {
+		"pants": {"name": "Long pants", "legs": 2, "belt": "trim"}
+	}
+}

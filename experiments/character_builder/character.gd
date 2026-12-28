@@ -14,8 +14,8 @@ const SLIDERS := {
 	"head": ["Head size", "Head and face"], "face": ["Face width", "Head and face"], "jaw": ["Jaw", "Head and face"],
 	"nose": ["Nose", "Head and face"], "eyes": ["Eyes", "Head and face"], "mouth": ["Mouth", "Head and face"],
 }
-const OUTFITS := {"vest": "Shirt and vest", "tank": "Tank top", "jacket": "Jacket", "dress": "Dress"}
-## A kid has no chest shape and no big muscles, whatever the sliders say.
+## A kid has no chest shape and no big muscles, whatever the sliders say, and its
+## clothes cover the belly and the thighs.
 const AGES := {"kid": "Kid", "adult": "Adult"}
 const LASHES := {"none": "No lashes", "long": "Long lashes"}
 const LIPS := {"plain": "Plain lips", "color": "Colored lips"}
@@ -23,23 +23,23 @@ const COLORS := {"skin": "Skin", "hair": "Hair", "iris": "Eyes", "hat": "Hat", "
 const SKINS := ["ffdcc0", "f0b088", "d99a72", "b87850", "8a5636", "5c3826", "8fbf7a", "8aa0d8"]
 const PRESETS := {
 	"Hero": {"headwear": "band", "hat": "ff6b4a"},
-	"Runner": {"height": 0.0, "build": -0.9, "weight": -0.5, "leg_length": 0.5, "face": -0.3, "jaw": -0.6, "eyes": 0.5, "chest": 0.4, "lashes": "long", "lips": "color", "brow_shape": "thin", "hair_back": "ponytail", "outfit": "tank",
+	"Runner": {"height": 0.0, "build": -0.9, "weight": -0.5, "leg_length": 0.5, "face": -0.3, "jaw": -0.6, "eyes": 0.5, "chest": 0.4, "lashes": "long", "lips": "color", "brow_shape": "thin", "hair_back": "ponytail", "top_wear": "tank", "bottom_wear": "pants",
 		"skin": "b87850", "hair": "2c2233", "top": "ff5d8f", "trim": "ffd166", "pants": "37406e", "shoes": "ffe9a8"},
 	"Bruiser": {"height": 0.55, "build": 1.0, "weight": 0.6, "muscle": 1.0, "arm_length": 0.35, "arm_size": 0.8, "leg_length": -0.2, "leg_size": 0.5, "head": -0.1, "jaw": 1.0, "nose": 0.6, "eyes": -0.5,
-		"hair_top": "none", "hair_fringe": "none", "beard": "full", "head_shape": "square", "brow_shape": "bushy", "nose_shape": "broad", "outfit": "tank", "skin": "d99a72", "hair": "5a3520", "top": "e8a33d", "trim": "5a3520", "pants": "5a4a7a", "shoes": "2d2536"},
+		"hair_top": "none", "hair_fringe": "none", "beard": "full", "head_shape": "square", "brow_shape": "bushy", "nose_shape": "broad", "top_wear": "tank", "bottom_wear": "pants", "skin": "d99a72", "hair": "5a3520", "top": "e8a33d", "trim": "5a3520", "pants": "5a4a7a", "shoes": "2d2536"},
 	"Kid": {"age": "kid", "height": -1.0, "weight": -0.2, "muscle": -0.6, "head": 0.8, "leg_length": -0.4, "jaw": -0.6, "nose": -0.7, "eyes": 0.9, "hair_top": "tousled", "hair_fringe": "tufts", "head_shape": "round", "nose_shape": "button",
-		"outfit": "jacket", "skin": "f0b088", "hair": "d9772b", "top": "4fb06a", "trim": "fff2c0", "pants": "4f6fc0", "shoes": "e5484d"},
-	"Diva": {"height": 0.3, "build": -1.0, "weight": 0.35, "leg_length": 0.4, "eyes": 0.6, "mouth": 0.7, "jaw": -0.3, "chest": 0.5, "lashes": "long", "lips": "color", "brow_shape": "thin", "hair_top": "afro", "hair_fringe": "none", "head_shape": "heart", "eye_shape": "almond", "outfit": "dress",
+		"top_wear": "jacket", "bottom_wear": "pants", "skin": "f0b088", "hair": "d9772b", "top": "4fb06a", "trim": "fff2c0", "pants": "4f6fc0", "shoes": "e5484d"},
+	"Diva": {"height": 0.3, "build": -1.0, "weight": 0.35, "leg_length": 0.4, "eyes": 0.6, "mouth": 0.7, "jaw": -0.3, "chest": 0.5, "lashes": "long", "lips": "color", "brow_shape": "thin", "hair_top": "afro", "hair_fringe": "none", "head_shape": "heart", "eye_shape": "almond", "top_wear": "dress",
 		"skin": "8a5636", "hair": "3a2338", "top": "c03fb0", "trim": "ffd166", "pants": "c03fb0", "shoes": "ffd166"},
 	"Alien": {"height": 0.7, "build": 0.1, "weight": -1.0, "muscle": -0.7, "arm_length": 1.0, "arm_size": -0.7, "leg_length": 0.5, "leg_size": -0.6, "head": 0.7, "face": -0.2, "jaw": -1.0, "nose": -1.0, "eyes": 1.0, "mouth": -0.8,
-		"hair_top": "none", "hair_fringe": "none", "outfit": "jacket", "skin": "8fbf7a", "hair": "3f6a44", "top": "d8deea", "trim": "5ce0e6", "pants": "7480a0", "shoes": "3a4260"},
-	"Wizard": {"height": 0.25, "weight": -0.4, "muscle": -0.6, "hair_back": "long", "headwear": "wizard_hat", "beard": "full", "head_shape": "long", "nose_shape": "hooked", "eye_shape": "narrow", "brow_shape": "bushy", "outfit": "dress",
+		"hair_top": "none", "hair_fringe": "none", "top_wear": "jacket", "bottom_wear": "pants", "skin": "8fbf7a", "hair": "3f6a44", "top": "d8deea", "trim": "5ce0e6", "pants": "7480a0", "shoes": "3a4260"},
+	"Wizard": {"height": 0.25, "weight": -0.4, "muscle": -0.6, "hair_back": "long", "headwear": "wizard_hat", "beard": "full", "head_shape": "long", "nose_shape": "hooked", "eye_shape": "narrow", "brow_shape": "bushy", "top_wear": "dress",
 		"skin": "ffdcc0", "hair": "d9d4e4", "iris": "3f7f4f", "hat": "5b4bb8", "top": "5b4bb8", "trim": "ffd166", "pants": "5b4bb8", "shoes": "5a3520"},
-	"Knight": {"height": 0.2, "build": 0.4, "muscle": 0.6, "headwear": "knight_helmet", "head_shape": "square", "brow_shape": "straight", "outfit": "jacket",
+	"Knight": {"height": 0.2, "build": 0.4, "muscle": 0.6, "headwear": "knight_helmet", "head_shape": "square", "brow_shape": "straight", "top_wear": "jacket", "bottom_wear": "pants",
 		"skin": "d99a72", "hair": "3a2a24", "iris": "5a3a22", "hat": "e5484d", "top": "9aa4b8", "trim": "e5484d", "pants": "5a6278", "shoes": "8a93a8"},
-	"Cowgirl": {"height": 0.05, "build": -0.7, "weight": 0.1, "chest": 0.4, "hair_back": "braid", "hair_fringe": "swept", "headwear": "cowboy_hat", "eye_shape": "almond", "brow_shape": "arched", "lashes": "long", "lips": "color", "outfit": "vest",
+	"Cowgirl": {"height": 0.05, "build": -0.7, "weight": 0.1, "chest": 0.4, "hair_back": "braid", "hair_fringe": "swept", "headwear": "cowboy_hat", "eye_shape": "almond", "brow_shape": "arched", "lashes": "long", "lips": "color", "top_wear": "shirt_vest", "bottom_wear": "pants",
 		"skin": "f0b088", "hair": "b5522a", "iris": "3f7f4f", "hat": "a8703c", "top": "e9dcc0", "trim": "8a4f2a", "pants": "3f5f9a", "shoes": "6b3a26"},
-	"Gamer": {"height": -0.1, "weight": 0.3, "muscle": -0.4, "hair_top": "curls", "hair_fringe": "none", "headwear": "headphones", "glasses": "round", "head_shape": "round", "eye_shape": "sleepy", "outfit": "jacket",
+	"Gamer": {"height": -0.1, "weight": 0.3, "muscle": -0.4, "hair_top": "curls", "hair_fringe": "none", "headwear": "headphones", "glasses": "round", "head_shape": "round", "eye_shape": "sleepy", "top_wear": "jacket", "bottom_wear": "pants",
 		"skin": "8a5636", "hair": "2c2233", "iris": "5a3a22", "hat": "3a3f5c", "top": "4bb0a0", "trim": "ffd166", "pants": "3a4a86", "shoes": "f2f2f2"},
 }
 ## Frames of one walk (two steps) -> where they are in the six walking poses of
@@ -49,12 +49,12 @@ const WALKS := {4: [0.0, 1.0, 3.0, 4.0], 6: [0.0, 1.0, 2.0, 3.0, 4.0, 5.0], 8: [
 ## Colors of the shapes, by number.
 enum Mat { NONE, SKIN, HAIR, TOP, TRIM, PANTS, SHOES, EYE, WHITE, LIP, HAT, METAL }
 ## Parts that get a dark line where one covers another. The shader has room for 15.
-enum Group { NONE, BODY, HEAD, HAIR, NEAR_ARM, FAR_ARM, NEAR_LEG, FAR_LEG, NEAR_FORE, FACE, HAT, FAR_FORE, BRIM }
+enum Group { NONE, BODY, HEAD, HAIR, NEAR_ARM, FAR_ARM, NEAR_LEG, FAR_LEG, NEAR_FORE, FACE, HAT, FAR_FORE, BRIM, CLOTH }
 
 
 static func new_character(changes := {}) -> Dictionary:
 	var out := {"age": "adult", "hair_top": "short", "hair_fringe": "soft", "hair_back": "none", "headwear": "none", "beard": "none", "head_shape": "oval", "nose_shape": "straight",
-		"eye_shape": "round", "brow_shape": "thick", "glasses": "none", "expression": "neutral", "lashes": "none", "lips": "plain", "outfit": "vest",
+		"eye_shape": "round", "brow_shape": "thick", "glasses": "none", "expression": "neutral", "lashes": "none", "lips": "plain", "top_wear": "shirt_vest", "bottom_wear": "pants",
 		"iris": "3a6ea8", "hat": "d1495b", "skin": "f0b088", "hair": "6b3a26", "top": "2fa8d8", "trim": "ff6b4a", "pants": "3a4a86", "shoes": "f2f2f2"}
 	for id in SLIDERS:
 		out[id] = 0.0
@@ -75,7 +75,8 @@ static func random_character() -> Dictionary:
 	out["glasses"] = CharacterLooks.data()["glasses"].keys().pick_random() if randf() < 0.2 else "none"
 	out["lashes"] = LASHES.keys().pick_random()
 	out["lips"] = "color" if randf() < 0.3 else "plain"
-	out["outfit"] = OUTFITS.keys().pick_random()
+	for slot in CharacterClothes.SLOTS:
+		out[slot] = CharacterLooks.data()[slot].keys().filter(func(id): return CharacterClothes.fits(slot, id, out["age"])).pick_random()
 	out["iris"] = ["3a6ea8", "5a3a22", "3f7f4f", "a8752a", "6b6f86"].pick_random()
 	out["skin"] = SKINS.slice(0, 6).pick_random()
 	out["hair"] = ["2c2233", "6b3a26", "d9772b", "e8cf7a", "b9b4c9", "4bd66a", "e0559a"].pick_random()
@@ -104,7 +105,7 @@ static func _part(a: Vector3, b: Vector3, ra: float, rb: float, mat: Mat, group:
 	return {"a": a, "b": b, "ra": ra, "rb": rb, "mat": mat, "group": group, "squash": squash, "front": front, "far": far}
 
 
-## {"parts", "head": Transform3D of the head, "face": where eyes and mouth are}.
+## {"parts", "head" and "torso": Transform3D of them, "face": where eyes and mouth are}.
 ## [param frame]: 2.5 is halfway between the pose's frames 2 and 3.
 ## [param face_3d] adds eyes, brows and a mouth as shapes.
 static func figure(c: Dictionary, pose: String, frame: float, face_3d := false) -> Dictionary:
@@ -145,49 +146,34 @@ static func figure(c: Dictionary, pose: String, frame: float, face_3d := false) 
 	var far_foot := far_knee + _way(p[9]) * leg
 	var near_shoulder := shoulder + side * shoulder_w + twist
 	var far_shoulder := shoulder - side * shoulder_w - twist
-	var near_elbow := near_shoulder + (_way(p[2]) + side * 0.18).normalized() * arm
-	var near_hand := near_elbow + (_way(p[3]) - side * 0.22).normalized() * arm
-	var far_elbow := far_shoulder + (_way(p[4]) - side * 0.18).normalized() * arm
-	var far_hand := far_elbow + (_way(p[5]) + side * 0.22).normalized() * arm
-	var dress: bool = c["outfit"] == "dress"
-	var sleeve := Mat.SKIN if c["outfit"] == "tank" or dress else Mat.TOP
-	var cuff := Mat.TOP if c["outfit"] == "jacket" else Mat.SKIN
-	var leg_mat := Mat.SKIN if dress else Mat.PANTS
+	# Somebody who just stands there has the hands beside the hips, not in front.
+	var elbow_out := 0.26 if pose == "stand" else 0.18
+	var hand_in := 0.0 if pose == "stand" else 0.22
+	var near_elbow := near_shoulder + (_way(p[2]) + side * elbow_out).normalized() * arm
+	var near_hand := near_elbow + (_way(p[3]) - side * hand_in).normalized() * arm
+	var far_elbow := far_shoulder + (_way(p[4]) - side * elbow_out).normalized() * arm
+	var far_hand := far_elbow + (_way(p[5]) + side * hand_in).normalized() * arm
+	var chest: float = 0.0 if kid else maxf(c["chest"], 0.0)
+	var body := {
+		"up": up, "front": front, "hip": hip, "shoulder": shoulder, "length": torso - 2.0, "thick": thick, "twist": twist, "shoulder_w": shoulder_w,
+		"hip_r": hip_r, "waist_r": waist_r, "chest_r": chest_r, "belly": front * maxf(fat, 0.0) * 1.3,
+		"bust": shoulder - up * chest_r * 0.75 + front * chest_r * 0.42, "bust_r": chest_r * (0.56 + 0.4 * chest) if chest > 0.0 else 0.0,
+		"arms": [], "legs": [],
+	}
 	for far in [true, false]:
-		var g_leg := Group.FAR_LEG if far else Group.NEAR_LEG
-		var g_arm := Group.FAR_ARM if far else Group.NEAR_ARM
-		var h := far_hip if far else near_hip
-		var k := far_knee if far else near_knee
-		var f := far_foot if far else near_foot
-		parts.append(_part(h, k, leg_r * 1.25, leg_r, leg_mat, g_leg, Vector3.ONE, Vector3.RIGHT, far))
-		parts.append(_part(k, f, leg_r, leg_r * 0.78, leg_mat, g_leg, Vector3.ONE, Vector3.RIGHT, far))
+		var way := -1.0 if far else 1.0
+		var limb := {"far": far, "out": way, "points": [far_hip, far_knee, far_foot] if far else [near_hip, near_knee, near_foot], "radii": [leg_r * 1.25, leg_r, leg_r, leg_r * 0.78]}
+		limb["groups"] = [Group.FAR_LEG, Group.FAR_LEG] if far else [Group.NEAR_LEG, Group.NEAR_LEG]
+		body["legs"].append(limb)
+		var f: Vector3 = limb["points"][2]
 		var toe := _way(clampf((p[9] if far else p[7]) + 90.0, 60.0, 190.0))
-		parts.append(_part(f - toe * 0.6, f + toe * 3.3 * thick, 2.05 * thick, 1.7 * thick, Mat.SHOES, g_leg, Vector3.ONE, Vector3.UP, far))
-		var s := far_shoulder if far else near_shoulder
-		var e := far_elbow if far else near_elbow
-		var hand := far_hand if far else near_hand
-		var fore := Group.FAR_FORE if far else Group.NEAR_FORE
-		parts.append(_part(s, e, arm_r * (1.12 + 0.14 * maxf(fit, 0)), arm_r * 0.95, sleeve, g_arm, Vector3.ONE, Vector3.RIGHT, far))
-		parts.append(_part(e, hand, arm_r * 0.95, arm_r * 0.78, cuff, fore, Vector3.ONE, Vector3.RIGHT, far))
-		parts.append(_part(hand, hand + (hand - e).normalized() * 0.5, arm_r * 1.12, arm_r * 1.08, Mat.SKIN, fore, Vector3.ONE, Vector3.RIGHT, far))
-	parts.append(_part(hip, hip + up * 1.5, hip_r, hip_r * 0.95, Mat.TOP if dress else Mat.PANTS, Group.BODY, Vector3(0.92, 1, 1.15), front))
-	var belly := front * maxf(fat, 0.0) * 1.3
-	parts.append(_part(hip + up * 2.6 + belly, shoulder - up * chest_r * 0.35, waist_r, chest_r, Mat.TOP, Group.BODY, Vector3(0.88, 1, 1.18), front))
-	parts.append(_part(shoulder - side * shoulder_w * 0.75 - twist * 0.7, shoulder + side * shoulder_w * 0.75 + twist * 0.7, 1.9 * thick, 1.9 * thick, Mat.TOP if c["outfit"] != "tank" else Mat.SKIN, Group.BODY))
-	if c["chest"] > 0.0 and not kid:
-		var bust := shoulder - up * chest_r * 0.75 + front * chest_r * 0.42
-		var bust_r: float = chest_r * (0.56 + 0.4 * c["chest"])
-		parts.append(_part(bust - side * 1.6, bust + side * 1.6, bust_r, bust_r, Mat.TOP, Group.BODY, Vector3.ONE, front))
-	parts.append(_part(hip + up * 1.7, hip + up * 1.9, hip_r * 1.06, waist_r * 1.06, Mat.TRIM, Group.BODY, Vector3(0.95, 0.24, 1.2), front))
-	match c["outfit"]:
-		"vest":  # an open vest: accent color on the sides
-			for s in [-1.0, 1.0]:
-				parts.append(_part(hip + up * 3.2 + side * s * waist_r * 0.72 + belly, shoulder - up * chest_r * 0.2 + side * s * chest_r * 0.72, waist_r * 0.62, chest_r * 0.6, Mat.TRIM, Group.BODY, Vector3(1.5, 1, 0.9), front))
-		"jacket":  # a bright zip
-			parts.append(_part(hip + up * 3.0 + front * waist_r * 0.75 + belly, shoulder + front * chest_r * 0.75, 0.75, 0.75, Mat.TRIM, Group.BODY))
-		"dress":
-			var hem := (near_knee + far_knee) * 0.5
-			parts.append(_part(hip + up, hip.lerp(hem, 0.8), hip_r * 1.05, hip_r * 1.3 + absf(near_knee.x - far_knee.x) * 0.22, Mat.TOP, Group.BODY, Vector3(1, 1, 1.1), front))
+		parts.append(_part(f - toe * 0.6, f + toe * 3.3 * thick, 2.05 * thick, 1.7 * thick, Mat.SHOES, limb["groups"][1], Vector3.ONE, Vector3.UP, far))
+		limb = {"far": far, "out": way, "points": [far_shoulder, far_elbow, far_hand] if far else [near_shoulder, near_elbow, near_hand], "radii": [arm_r * (1.12 + 0.14 * maxf(fit, 0)), arm_r * 0.95, arm_r * 0.95, arm_r * 0.78]}
+		limb["groups"] = [Group.FAR_ARM, Group.FAR_FORE] if far else [Group.NEAR_ARM, Group.NEAR_FORE]
+		body["arms"].append(limb)
+		var hand: Vector3 = limb["points"][2]
+		parts.append(_part(hand, hand + (hand - limb["points"][1]).normalized() * 0.5, arm_r * 1.12, arm_r * 1.08, Mat.SKIN, limb["groups"][1], Vector3.ONE, Vector3.RIGHT, far))
+	parts.append_array(CharacterClothes.dress(c, body))
 	# The head, in its own space: x to the front, y up.
 	var tilt := -deg_to_rad(p[0] * 0.5 + p[1])
 	var turn := Basis(Vector3(0, 0, 1), tilt)
@@ -207,7 +193,9 @@ static func figure(c: Dictionary, pose: String, frame: float, face_3d := false) 
 		part["a"] += by
 		part["b"] += by
 	head.origin += by
-	return {"parts": parts, "head": head, "face": face_points(c)}
+	# Where the front of a shirt opens: y from the hips to the shoulders, z in chest sizes.
+	var chest_space := Transform3D(Basis(front, up * (torso - 2.0), side * chest_r * 1.18), hip + by)
+	return {"parts": parts, "head": head, "face": face_points(c), "torso": chest_space}
 
 
 ## Where the features sit on the head, in head sizes, and how big they are.
