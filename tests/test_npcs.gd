@@ -93,8 +93,8 @@ static func _read(rt: ShooterRuntime) -> Array:
 	for i in 2000:
 		if rt._talks.is_empty():
 			break
-		if not rt._talks[0] in out:
-			out.append(rt._talks[0])
+		if not rt._talks[0][1] in out:
+			out.append(rt._talks[0][1])
 		rt.step_once({"fire": i % 2 == 0})
 	rt.step_once({})
 	return out
@@ -128,7 +128,7 @@ func test_a_clue_and_a_quest() -> void:
 		check.call(rt._talks.is_empty() and sim.score == 0 and not sim.npcs.list[0]["met"], "it waits for the player (%s)" % scroll)
 		var lives := sim.player_lives
 		_visit(rt)
-		check.call(rt._talks == ["story-1"] and sim.score == 10, "coming close starts the text (%s): %s" % [scroll, rt._talks])
+		check.call(rt._talks == [[&"story", "story-1"]] and sim.score == 10, "coming close starts the text (%s): %s" % [scroll, rt._talks])
 		var tick := sim.tick
 		rt.step_once({})
 		check.call(sim.tick == tick, "and the game waits (%s)" % scroll)
@@ -140,17 +140,17 @@ func test_a_clue_and_a_quest() -> void:
 		_visit(rt, 5)
 		check.call(rt._talks.is_empty() and not sim.npcs.list[0]["helped"], "one key is not enough (%s)" % scroll)
 		_visit(rt, 60)
-		check.call(rt._talks == ["story-1"] and sim.score == 10, "who waits there hears it again (%s)" % scroll)
+		check.call(rt._talks == [[&"story", "story-1"]] and sim.score == 10, "who waits there hears it again (%s)" % scroll)
 		_read(rt)
 		sim._give_item("item-1", 1)
 		_visit(rt)
-		check.call(rt._talks == ["story-2"] and sim.items["item-1"] == 0 and sim.score == 110, "two keys are handed over (%s): %s %s" % [scroll, rt._talks, sim.items])
+		check.call(rt._talks == [[&"story", "story-2"]] and sim.items["item-1"] == 0 and sim.score == 110, "two keys are handed over (%s): %s %s" % [scroll, rt._talks, sim.items])
 		check.call(sim.player_lives == lives + 1, "and the reward comes (%s)" % scroll)
 		_read(rt)
 		sim._give_item("item-1", 2)
 		_leave(rt)
 		_visit(rt, 60)
-		check.call(rt._talks == ["story-2"] and sim.items["item-1"] == 2, "once is enough, and later it only says thanks (%s)" % scroll)
+		check.call(rt._talks == [[&"story", "story-2"]] and sim.items["item-1"] == 2, "once is enough, and later it only says thanks (%s)" % scroll)
 		rt.restart()
 		check.call(not rt.sim.npcs.list[0]["met"] and rt.sim.npcs.helped.is_empty(), "a new game begins anew (%s)" % scroll)
 		rt.free()
@@ -561,7 +561,7 @@ func test_nobody_chats_in_a_fight() -> void:
 	check.call(rt._talks.is_empty(), "no talk while enemies are around")
 	sim.enemies.clear()
 	_visit(rt)
-	check.call(rt._talks == ["story-1"], "but after the fight")
+	check.call(rt._talks == [[&"story", "story-1"]], "but after the fight")
 	rt.free()
 
 

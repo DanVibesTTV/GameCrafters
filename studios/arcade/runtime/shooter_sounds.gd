@@ -73,6 +73,13 @@ static func moment_of(event: GameEvent) -> String:
 	return ""
 
 
+## Nobody in the game moves for a while: a cutscene plays.
+func stop_moving() -> void:
+	player.set_loop("ship", _settings["ship"], false)
+	for type in _settings["enemies"]:
+		player.set_loop("enemy:%s" % type, _settings["enemies"][type], false)
+
+
 ## Counts the tick and switches the loops to match the game.
 func after_tick(sim: ShooterSim) -> void:
 	player.advance()

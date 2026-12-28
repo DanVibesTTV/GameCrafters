@@ -83,6 +83,7 @@ static func remove(definition: Dictionary, id: String) -> void:
 	for part in GameLevels.parts(definition):
 		if part.has("placed_npcs"):
 			part["placed_npcs"] = part["placed_npcs"].filter(func(p): return p["npc"] != id)
+	GameCutscenes.forget(definition, id)
 	for story in GameStory.of(definition):
 		for line in story["lines"]:
 			if line["who"] == id:
@@ -194,6 +195,10 @@ static func hints(levels: Array) -> PackedStringArray:
 	for level in levels:
 		for p in level.get("placed_npcs", []):
 			placed[p["npc"]] = true
+	# Some are only there to play a part in a cutscene.
+	for scene in GameCutscenes.of(levels[0]):
+		for actor in scene["cast"]:
+			placed[actor["who"]] = true
 	var found := GameItems.findable(levels)
 	var items := GameItems.catalog(levels[0])
 	for n in of(levels[0]):

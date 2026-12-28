@@ -427,7 +427,7 @@ func test_another_text_in_another_place() -> void:
 		for i in 2:
 			rt.sim.player_pos = rt.sim.npcs.list[0]["pos"] + Vector2(16, 0)
 			rt.step_once({})
-			told.append_array(rt._talks)
+			told.append_array(rt._talks.map(func(t): return t[1]))
 			for k in 2000:
 				if not rt._talks.is_empty():
 					rt.step_once({"fire": k % 2 == 0})

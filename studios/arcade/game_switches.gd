@@ -128,6 +128,11 @@ static func hints(levels: Array) -> PackedStringArray:
 	var out := PackedStringArray()
 	var turned_on := {}
 	var used := {}
+	for b in GameCutscenes.boxes(levels[0]):
+		for a in b["box"]["actions"]:
+			if a["block"] == "set_switch" and a["params"]["to"] == "on":
+				turned_on[a["params"]["switch"]] = true
+		_collect_used(b["box"].get("condition"), used)
 	for level in levels:
 		for r in level["rules"]:
 			for a in r.get("actions", []):

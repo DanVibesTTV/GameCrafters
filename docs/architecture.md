@@ -255,6 +255,15 @@ A game with one level is stored as before. A game with more has two more keys in
 
 The migration to v16 changes nothing in older designs.
 
+## Cutscenes (format 17)
+
+`cutscenes` is an optional list of a beat 'em up, for the whole game: `[{"id", "name", "look", "picture", "once", "cast": [{"id", "who", "name"}], "keys": [{"at", "places", "boxes"}]}]`. `GameCutscenes` has the format, its checks and every change the editor makes. The migration to v17 changes nothing in older designs.
+
+- **Keyframes** are complete: `places` has `{"x", "y", "face", "pose", "go"}` for everyone in the cast, so any moment follows from the two keyframes around it (`GameCutscenes.state`). `at` counts ticks and stands on tenths of a second. `x` can be up to 48 pixels beside the screen. `GameCutscenes.set_place` carries a change on to later keyframes that still had the same value.
+- **Boxes** are rules with the event `keyframe` and a block library of their own (`GameCutscenes.library`), compiled and run by the same `BlockCompiler` and `BlockInterpreter`. Each box asks its conditions when its turn comes, and its actions run one after the other.
+- **Playing:** the action `play_cutscene` sends an event. `ShooterRuntime` puts it into the same queue as conversations and does not step the sim until `CutsceneView` is done; then the sim gets `cutscene_ended`. The view gets the sim's own queries and actions, so a box changes the game like a rule does. Skipping runs the remaining boxes without texts and sounds.
+- **Editing:** `CutsceneStudio` takes the place of the map. Its stage and preview are the same `CutsceneView`, with `play()` for the preview, which has switches and items of its own.
+
 ## Inertia and backgrounds (format 14)
 
 Both are optional settings of every arcade game. A definition without them plays and looks as before, so they needed no migration.

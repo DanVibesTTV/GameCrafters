@@ -213,9 +213,32 @@ func fighter_icon(type: String) -> Texture2D:
 	return _tiles[key]
 
 
+## Someone in a cutscene: "player", an enemy type, an NPC, an own item or a sprite.
+func actor_size(who: String) -> Vector2:
+	if item_types.has(who):
+		return item_size(who)
+	var sprite := _fighter_sprite("" if who == "player" else who)
+	return sprites.art_size(sprite) if sprite != "" else FighterArt.size_of(_look_of("" if who == "player" else who))
+
+
+## True for someone with feet on the ground: everyone but items and sprites that are
+## no fighters.
+func is_person(who: String) -> bool:
+	if who == "player" or enemy_types.has(who) or npc_types.has(who):
+		return true
+	return sprites.has(who) and sprites.states(who).any(func(s): return s in SpriteFormat.STATES_OF[SpriteFormat.FIGHTER])
+
+
+## A square picture of someone in a cutscene, for lists.
+func actor_icon(who: String) -> Texture2D:
+	return item_icon(who) if item_types.has(who) else fighter_icon("" if who == "player" else who)
+
+
 func _fighter_sprite(type: String) -> String:
 	if type == "":
 		return _player_sprite if sprites.has(_player_sprite) else ""
+	if not npc_types.has(type) and not enemy_types.has(type):
+		return type if sprites.has(type) else ""
 	return _sprite_of(npc_types if npc_types.has(type) else enemy_types, type)
 
 

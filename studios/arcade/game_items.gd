@@ -79,6 +79,7 @@ static func remove(definition: Dictionary, id: String) -> void:
 			if prop["holds"] == id:
 				prop["holds"] = ""
 	GameNpcs.forget(definition, id, ["wants", "reward"])
+	GameCutscenes.forget(definition, id)
 
 
 ## Puts an item into the open level: at x and "at" in a shooter, or at a point of
