@@ -357,6 +357,6 @@ A table is 320 × 560 pixels, with a 40-pixel score display above it. `definitio
 
 **Example tables and pre-made assets.** The welcome window and "Open" offer Midnight Circuit and Storm Relay as copies. `BuiltinSprites` reads the sprites of Midnight Circuit from the table itself, and `BuiltinSongs` lists its song, so both editors can use them in any game. Presets that offer them need `teasers/midnight_circuit/*` in their `include_filter`.
 
-Web builds without the feature tag `pinball` grey out the Pinball button and show "Upcoming feature" on hover (`pinball_locked` in `app/studio_host.gd`). Running the project from Godot has it open.
+In web builds without the feature tag `pinball`, the Pinball button opens the page of GameCrafters: Pinball in a new tab (`pinball_elsewhere` in `app/studio_host.gd`). Running the project from Godot has it open.
 
 The preset "Web (Pinball)" saves into a browser database of its own, `gamecrafters-pinball`. Like the arcade editor's, it must never be renamed once players have saved tables in it.
