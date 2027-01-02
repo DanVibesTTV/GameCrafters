@@ -421,6 +421,93 @@ func test_a_fight_in_the_studio() -> void:
 	await root.get_tree().process_frame
 
 
+# --- Several parts --------------------------------------------------------------------
+
+## The cutscene of _game goes on in the harbor and then on a rooftop.
+static func _journey() -> Dictionary:
+	var doc := _game()
+	var def: Dictionary = doc["definition"]
+	for look in ["harbor", "rooftop"]:
+		var scene := GameCutscenes.find(def, GameCutscenes.add_part(def, "cutscene-1"))
+		scene["look"] = look
+		scene["keys"][1]["boxes"] = [_box([_do("set_var", {"var": look, "value": 1})])]
+	return doc
+
+
+func test_parts() -> void:
+	var def: Dictionary = _journey()["definition"]
+	var ids := func(id): return GameCutscenes.parts(def, id).map(func(s): return s["id"])
+	check.call(ids.call("cutscene-2") == ["cutscene-1", "cutscene-2", "cutscene-3"], "parts follow each other")
+	check.call(GameCutscenes.find(def, "cutscene-2")["cast"].size() == 2 and GameCutscenes.find(def, "cutscene-2")["keys"][0]["places"]["actor-2"]["x"] == 200, "whoever was there is in the next part")
+	check.call(GameCutscenes.hints([def]).is_empty(), "a rule for the first one is enough")
+	check.call(GameCutscenes.can_follow(def, "cutscene-3").is_empty(), "nothing can follow itself")
+	GameCutscenes.remove(def, "cutscene-2")
+	check.call(ids.call("cutscene-3") == ["cutscene-1", "cutscene-3"] and GameCutscenes.check_shape(def).is_empty(), "without the middle, the rest still belongs together")
+	var last := GameCutscenes.find(def, "cutscene-3")
+	last["keys"][-1]["places"]["actor-2"]["pose"] = "lie"
+	check.call(GameCutscenes.find(def, GameCutscenes.add_part(def, "cutscene-1"))["cast"].size() == 1, "whoever lies on the floor stays behind")
+
+
+func test_broken_parts() -> void:
+	_prepared(_journey())
+	for next in [3, {}, {"scene": "cutscene-9", "how": "fade"}, {"scene": "cutscene-3", "how": "x"}, {"scene": "cutscene-1", "how": "fade"}, {"scene": "cutscene-2", "how": "cut"}]:
+		for at in [0, 2]:
+			var doc := _journey()
+			doc["definition"]["cutscenes"][at]["next"] = next
+			if at == 0 and next is Dictionary and next.get("scene") == "cutscene-2":
+				continue
+			check.call(not ArcadeFormat.prepare(doc).ok(), "not with %s in part %d" % [next, at + 1])
+
+
+func test_parts_in_the_game() -> void:
+	var doc := _journey()
+	doc["definition"]["cutscenes"][1]["next"]["how"] = "cut"
+	var rt := _runtime(_prepared(doc))
+	_until(rt, func(): return rt.scene.talk != null)
+	_press(rt)
+	_press(rt)
+	check.call(_until(rt, func(): return rt.scene.scene()["look"] == "harbor", 60) > 0 and rt.scene._fade_in > 0, "the second part comes out of the dark")
+	check.call(rt.sim.score == 0, "the scene is not over yet")
+	check.call(_until(rt, func(): return rt.scene.scene()["look"] == "rooftop", 300) >= 120 and rt.scene._fade_in == 0, "or follows at once")
+	check.call(_until(rt, func(): return rt.scene == null, 300) >= 120, "it ends after the last part")
+	check.call(rt.sim.score == 50 and rt.sim.interpreter.variables["rooftop"] == 1, "a rule notices it once")
+	rt.queue_free()
+	rt = _runtime(_prepared(doc))
+	for i in CutsceneView.SKIP_TICKS + CutsceneView.FADE + 1:
+		rt.step_once({"jump": true})
+	check.call(rt.scene == null and rt.sim.score == 50, "skipping skips every part")
+	check.call(rt.sim.interpreter.variables.get("harbor") == 1 and rt.sim.interpreter.variables.get("rooftop") == 1, "but what they change happens")
+	rt.queue_free()
+
+
+func test_parts_in_the_studio() -> void:
+	var editor := await _editor()
+	var studio: CutsceneStudio = editor._cutscene_studio
+	editor._cutscenes.add_scene()
+	studio.add_part()
+	var def: Dictionary = editor.document["definition"]
+	check.call(studio.open_id() == "cutscene-2" and not studio._once.visible and not studio._starts.visible, "a new part opens, and only the first has to be played")
+	studio.pick_stage({"look": "harbor"})
+	editor._cutscenes.add_scene()
+	studio.append_scene("cutscene-1")
+	await root.get_tree().process_frame
+	check.call(GameCutscenes.parts(def, "cutscene-1").size() == 3 and GameCutscenes.parts(def, "cutscene-1")[0]["id"] == "cutscene-3", "a cutscene that is there can follow")
+	check.call(editor._cutscenes._rows.get_child_count() == 3 and editor._validate().is_empty(), "it is in order: %s" % editor._validate())
+	studio.play()
+	var seen := {}
+	for i in 1200:
+		studio._physics_process(0.0)
+		seen[studio._timeline.scene["id"]] = true
+		if not studio.is_playing():
+			break
+	check.call(not studio.is_playing() and seen.size() == 3 and studio._timeline.scene["id"] == "cutscene-3", "the preview plays all parts and comes back: %s" % [seen.keys()])
+	studio._set_link(GameCutscenes.find(def, "cutscene-3"), "")
+	await root.get_tree().process_frame
+	check.call(GameCutscenes.parts(def, "cutscene-3").size() == 1, "parts can be taken apart")
+	editor.queue_free()
+	await root.get_tree().process_frame
+
+
 # --- CutSceneStudio -------------------------------------------------------------------
 
 func _editor() -> Control:

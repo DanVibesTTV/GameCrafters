@@ -38,11 +38,20 @@ func show_scenes(definition: Dictionary) -> void:
 	for c in _rows.get_children():
 		_rows.remove_child(c)
 		c.queue_free()
+	# The parts of a scene stand below each other.
+	var ordered := []
 	for s in list:
+		if GameCutscenes.before(definition, s["id"]).is_empty():
+			ordered.append_array(GameCutscenes.parts(definition, s["id"]))
+	for s in ordered:
 		var row := HBoxContainer.new()
 		var open := Button.new()
 		open.text = s["name"]
 		open.tooltip_text = "Open in CutSceneStudio"
+		var last := GameCutscenes.before(definition, s["id"])
+		if not last.is_empty():
+			open.text = "> " + s["name"]
+			open.tooltip_text = "Follows \"%s\". Open in CutSceneStudio." % last["name"]
 		open.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		open.clip_text = true
 		open.size_flags_horizontal = Control.SIZE_EXPAND_FILL

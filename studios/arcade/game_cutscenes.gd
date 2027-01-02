@@ -8,7 +8,8 @@ extends RefCounted
 ##     "cast": [{"id", "who", "name" (shown in speech bubbles, or ""), "layer" (LAYERS,
 ##       "street" if missing)}],
 ##     "keys": [{"at" (ticks from the start), "places": {actor id: place}, "boxes": [rule],
-##       "fight" (optional, see [CutsceneFight])}]}]
+##       "fight" (optional, see [CutsceneFight])}],
+##     "next" (optional): {"scene": id, "how" (LINKS)}}]
 ## "who" is "player", an enemy type, an NPC, an own item or the id of a sprite. The
 ## same one can be in the cast several times.
 ##
@@ -25,6 +26,10 @@ extends RefCounted
 ##
 ## Someone on the layer "sky" moves behind the walls of the stage: a plane, birds, the
 ## moon. They cannot fight.
+##
+## With "next", another cutscene follows at once, usually on another stage. Together
+## they are one scene in several parts: a rule plays the first one, and it is finished,
+## or skipped, when the last one is. Each can only follow one other.
 ##
 ## The rule block "Play cutscene" shows one. [CutsceneView] plays it.
 
@@ -47,6 +52,7 @@ const OFF_RIGHT := 356
 const FACES := {"left": "Left", "right": "Right"}
 ## Poses of [FighterArt] that people can hold while they stand.
 const POSES := {"stand": "Stands", "idle": "Ready to fight", "win": "Cheers", "hurt": "Is hurt", "rise": "Kneels", "lie": "Lies down"}
+const LINKS := {"fade": "Fade out and in", "cut": "Cut at once"}
 const LAYERS := {"street": "On the street", "sky": "Behind the walls"}
 const GOES := {"walk": "Walks", "slide": "Slides", "cut": "Is there at once"}
 
@@ -62,6 +68,59 @@ static func find(definition: Dictionary, id: String) -> Dictionary:
 		if s["id"] == id:
 			return s
 	return {}
+
+
+## The cutscene that follows this one, or {}.
+static func after(definition: Dictionary, scene: Dictionary) -> Dictionary:
+	return find(definition, scene["next"]["scene"]) if scene.has("next") else {}
+
+
+## The cutscene that this one follows, or {}.
+static func before(definition: Dictionary, id: String) -> Dictionary:
+	for s in of(definition):
+		if s.has("next") and s["next"]["scene"] == id:
+			return s
+	return {}
+
+
+## All parts of the scene that this cutscene belongs to, from first to last.
+static func parts(definition: Dictionary, id: String) -> Array:
+	var first := find(definition, id)
+	while not before(definition, first["id"]).is_empty():
+		first = before(definition, first["id"])
+	var out := [first]
+	while not after(definition, out[-1]).is_empty():
+		out.append(after(definition, out[-1]))
+	return out
+
+
+## Cutscenes that can follow the scene this one belongs to.
+static func can_follow(definition: Dictionary, id: String) -> Array:
+	var mine := parts(definition, id)
+	return of(definition).filter(func(s): return not s in mine and before(definition, s["id"]).is_empty())
+
+
+## Adds a part at the end of a scene. Whoever is on the street at its end is in the
+## new one as well. Returns its id, or "" if there are too many.
+static func add_part(definition: Dictionary, id: String) -> String:
+	var last: Dictionary = parts(definition, id)[-1]
+	var new_id := add(definition)
+	if new_id == "":
+		return ""
+	var scene := find(definition, new_id)
+	scene["look"] = last["look"]
+	scene["picture"] = last["picture"]
+	var ends: Dictionary = last["keys"][-1]["places"]
+	var stay: Array = last["cast"].filter(func(a):
+		var place: Dictionary = ends[a["id"]]
+		return layer_of(a) == "street" and place["pose"] != "lie" and place["x"] >= 0 and place["x"] <= BrawlerFormat.SCREEN.x)
+	scene["cast"] = stay.duplicate(true)
+	for key in scene["keys"]:
+		key["places"] = {}
+		for a in stay:
+			key["places"][a["id"]] = ends[a["id"]].duplicate()
+	last["next"] = {"scene": new_id, "how": "fade"}
+	return new_id
 
 
 ## The names rules use for the cutscenes.
@@ -194,7 +253,14 @@ static func add(definition: Dictionary) -> String:
 
 
 ## Takes one out of the game. Rules that play it stay, and the problems panel says so.
+## What followed it follows the part before it.
 static func remove(definition: Dictionary, id: String) -> void:
+	var scene := find(definition, id)
+	var last := before(definition, id)
+	if not last.is_empty():
+		last.erase("next")
+		if scene.has("next"):
+			last["next"] = scene["next"]
 	definition["cutscenes"] = of(definition).filter(func(s): return s["id"] != id)
 	if definition["cutscenes"].is_empty():
 		definition.erase("cutscenes")
@@ -451,6 +517,23 @@ static func check_shape(definition: Dictionary) -> PackedStringArray:
 		seen[s["id"]] = true
 		if not _is_scene(s):
 			return PackedStringArray(["The cutscene \"%s\" is broken." % s["name"]])
+	var followed := {}
+	for s in list:
+		if s.has("next"):
+			var next = s["next"]
+			if typeof(next) != TYPE_DICTIONARY or not seen.has(next.get("scene")) or not LINKS.has(next.get("how")) or followed.has(next["scene"]):
+				return PackedStringArray(["What follows the cutscene \"%s\" is broken." % s["name"]])
+			followed[next["scene"]] = true
+	# Nothing follows itself: every part can be reached from one that follows nobody.
+	var reached := 0
+	for s in list:
+		if not followed.has(s["id"]):
+			var part: Dictionary = s
+			while not part.is_empty():
+				reached += 1
+				part = after(definition, part)
+	if reached < list.size():
+		return PackedStringArray(["Some cutscenes follow each other in a circle."])
 	return PackedStringArray()
 
 
@@ -540,9 +623,12 @@ static func hints(levels: Array) -> PackedStringArray:
 		for r in level["rules"]:
 			for a in r.get("actions", []):
 				if a.get("block", "") == "play_cutscene":
-					used[a["params"]["cutscene"]] = true
+					var part := find(levels[0], a["params"]["cutscene"])
+					while not part.is_empty():
+						used[part["id"]] = true
+						part = after(levels[0], part)
 	var out := PackedStringArray()
 	for s in of(levels[0]):
-		if not used.has(s["id"]):
+		if not used.has(s["id"]) and before(levels[0], s["id"]).is_empty():
 			out.append("Nothing plays the cutscene \"%s\" yet. Use the action \"Play cutscene\" in a rule, for example when a level begins." % s["name"])
 	return out

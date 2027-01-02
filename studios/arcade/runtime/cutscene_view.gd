@@ -28,6 +28,8 @@ var talk: StoryView
 var playing := false
 
 var _scene: Dictionary
+## All cutscenes of the game, to find the one that follows.
+var _definition := {}
 var _art: GameArt
 ## What boxes ask and do: name -> Callable(params, context), as for a [BlockInterpreter].
 var _queries := {}
@@ -41,11 +43,14 @@ var _clock := 0
 var _fade_in := 0
 var _fade_out := -1
 var _held := 0
+var _skipped := false
 
 
 ## [param scene] is only read, so the studio can change it while it shows.
-func setup(scene: Dictionary, art: GameArt) -> void:
+## [param definition]: the game, if what follows this scene plays as well.
+func setup(scene: Dictionary, art: GameArt, definition := {}) -> void:
 	_scene = scene
+	_definition = definition
 	_art = art
 	queue_redraw()
 
@@ -66,6 +71,24 @@ func play(from: float, queries: Dictionary, effects: Dictionary, variables: Dict
 	queue_redraw()
 
 
+## The cutscene that shows now. It changes when another one follows.
+func scene() -> Dictionary:
+	return _scene
+
+
+## Goes on with the cutscene that follows. False if there is none.
+func _go_on() -> bool:
+	var next := GameCutscenes.after(_definition, _scene)
+	if next.is_empty():
+		return false
+	_fade_in = FADE if _scene["next"]["how"] == "fade" else 0
+	_fade_out = -1
+	_scene = next
+	tick = 0.0
+	_reach_key()
+	return true
+
+
 ## One tick. [param controls] as for the game: "fire" or "click" go on with the
 ## text, and "jump" held down skips the scene.
 func step(controls: Dictionary) -> void:
@@ -75,7 +98,7 @@ func step(controls: Dictionary) -> void:
 	queue_redraw()
 	if _fade_out >= 0:
 		_fade_out += 1
-		done = _fade_out >= FADE
+		done = _fade_out >= FADE and (_skipped or not _go_on())
 		return
 	_held = _held + 1 if controls.get("jump", false) else 0
 	if _held >= SKIP_TICKS:
@@ -87,7 +110,8 @@ func step(controls: Dictionary) -> void:
 	if not _run_boxes(controls):
 		return
 	if tick >= GameCutscenes.length(_scene):
-		_fade_out = 0
+		if not (_scene.has("next") and _scene["next"]["how"] == "cut" and _go_on()):
+			_fade_out = 0
 		return
 	tick += 1.0
 	_hear_fight()
@@ -98,10 +122,13 @@ func step(controls: Dictionary) -> void:
 ## nobody speaks and nothing is heard.
 func skip() -> void:
 	_drop_talk()
+	_skipped = true
 	while true:
 		_run_boxes({}, true)
 		var next: int = _scene["keys"].find_custom(func(k): return k["at"] > tick)
 		if next < 0:
+			if _go_on():
+				continue
 			break
 		tick = float(_scene["keys"][next]["at"])
 		_reach_key()
