@@ -14,12 +14,10 @@ const STUDIOS := [
 ## Where Pinball is in STUDIOS.
 const PINBALL := 3
 
-## Greys out the Pinball button. GameCrafters: Arcade on the web shows it as an
-## upcoming feature until Pinball is released; the pinball build and the
-## project run from Godot have it open. Tests set it before the app starts.
-var pinball_locked := OS.has_feature("web") and not OS.has_feature("pinball")
-## GameCrafters: Pinball leaves arcade games to GameCrafters: Arcade, which has a
-## page and saved games of its own. Its button opens that page.
+## Arcade and Pinball each have a page and saved games of their own on the web.
+## There, the button of the one this build is not opens the other's page. Run
+## from Godot, both are open. Tests set these before the app starts.
+var pinball_elsewhere := OS.has_feature("web") and not Edition.pinball
 var arcade_elsewhere := Edition.pinball
 var _studio_buttons: Array[Button]
 var _studios: Array[Control] = []
@@ -59,9 +57,6 @@ func _ready() -> void:
 			studio.sounds.document_bar.mount(slot, studio.sounds, _branding())
 		else:
 			studio.document_bar.mount(slot, studio, _branding())
-	if pinball_locked:
-		_studio_buttons[PINBALL].disabled = true
-		_studio_buttons[PINBALL].tooltip_text = "Upcoming feature"
 	# The build of GameCrafters: Pinball opens on its own studio.
 	show_studio(PINBALL if Edition.pinball else 0)
 	var problem := WebStorage.problem()
@@ -103,9 +98,10 @@ func show_studio(index: int) -> void:
 	_studio_buttons[index].button_pressed = true
 
 
-func _open_arcade_page() -> void:
-	if not Edition.open_page(Edition.ARCADE_PAGE):
-		_studio_buttons[0].tooltip_text = "Your browser blocked the new tab. Visit %s" % Edition.ARCADE_PAGE.trim_prefix("https://")
+func _open_page_of(index: int) -> void:
+	var page := Edition.PINBALL_PAGE if index == PINBALL else Edition.ARCADE_PAGE
+	if not Edition.open_page(page):
+		_studio_buttons[index].tooltip_text = "Your browser blocked the new tab. Visit %s" % page.trim_prefix("https://")
 
 
 func _branding() -> Control:
@@ -157,13 +153,13 @@ func _switcher() -> Control:
 			button.text = STUDIOS[index][0]
 			button.tooltip_text = tips[index]
 			button.focus_mode = Control.FOCUS_NONE
-			var link := index == 0 and arcade_elsewhere
+			var link := arcade_elsewhere if index == 0 else pinball_elsewhere and index == PINBALL
 			button.toggle_mode = not link
 			button.button_group = null if link else group
 			button.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
-			button.pressed.connect(_open_arcade_page if link else show_studio.bind(index))
+			button.pressed.connect(_open_page_of.bind(index) if link else show_studio.bind(index))
 			if link:
-				button.tooltip_text = "GameCrafters: Arcade has a page of its own. Opens in a new tab."
+				button.tooltip_text = "GameCrafters: %s has a page of its own. Opens in a new tab." % STUDIOS[index][0]
 			button.custom_minimum_size = Vector2(151, 30)
 			button.icon = _nav_icon(index, accent)
 			button.alignment = HORIZONTAL_ALIGNMENT_LEFT

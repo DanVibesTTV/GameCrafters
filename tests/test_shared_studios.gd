@@ -44,16 +44,6 @@ func _switch_rect(host: Control, index: int) -> Rect2:
 	return Rect2(host._tabs.global_position + tab.position, tab.size)
 
 
-func _switch_locked(host: Control, index: int) -> bool:
-	var button := _switch_button(host, index)
-	return button.disabled if button else host._tabs.is_tab_disabled(index)
-
-
-func _switch_tooltip(host: Control, index: int) -> String:
-	var button := _switch_button(host, index)
-	return button.tooltip_text if button else host._tabs.get_tab_tooltip(index)
-
-
 ## The studios the switcher marks as open. There must be exactly one.
 func _switch_marked(host: Control) -> Array:
 	return range(4).filter(func(i):
@@ -63,13 +53,13 @@ func _switch_marked(host: Control) -> Array:
 
 # --- Helpers -----------------------------------------------------------------------
 
-func _host(locked := false) -> Control:
+func _host(pinball_elsewhere := false) -> Control:
 	_view = SubViewport.new()
 	_view.size = SCREEN
 	_view.gui_embed_subwindows = true
 	root.add_child(_view)
 	var host: Control = load("res://app/main.tscn").instantiate()
-	host.pinball_locked = locked
+	host.pinball_elsewhere = pinball_elsewhere
 	_view.add_child(host)
 	host._studios[ARCADE]._welcome.hide()  # it would take the clicks
 	await _frames(3)
@@ -98,7 +88,7 @@ func _click(at: Vector2) -> void:
 func _pick(host: Control, index: int) -> void:
 	_click(_switch_rect(host, index).get_center())
 	await _frames(3)
-	if index == PINBALL and not host.pinball_locked:
+	if index == PINBALL and not host.pinball_elsewhere:
 		host._studios[PINBALL]._welcome.hide()  # it would take the clicks
 		await _frames(1)
 
@@ -139,15 +129,17 @@ func test_clicks_open_studios_by_index() -> void:
 	_close()
 
 
-func test_locked_pinball_does_not_open() -> void:
+## On the web, the Pinball button opens the page of GameCrafters: Pinball. It is
+## not clicked here, because that would open a browser.
+func test_pinball_links_to_its_own_page() -> void:
 	var host := await _host(true)
-	check.call(_switch_locked(host, PINBALL) and _switch_tooltip(host, PINBALL) == "Upcoming feature", "Pinball shows as upcoming")
-	check.call([ARCADE, TRACKER, PIXEL].all(func(i): return not _switch_locked(host, i)), "the other studios are open")
-	for from in [ARCADE, TRACKER]:
-		await _pick(host, from)
-		await _pick(host, PINBALL)
-		_check_open(host, from, "locked click from %d" % from)
-	check.call(not PINBALL in host._started, "its session never starts")
+	var button := _switch_button(host, PINBALL)
+	check.call(not button.disabled and not button.toggle_mode and "page of its own" in button.tooltip_text, "Pinball is a link")
+	var calls := button.pressed.get_connections().map(func(c): return [c["callable"].get_method(), c["callable"].get_bound_arguments()])
+	check.call(calls == [[&"_open_page_of", [PINBALL]]], "it opens Pinball's page (%s)" % [calls])
+	for index in [TRACKER, PIXEL, ARCADE]:
+		await _pick(host, index)
+		_check_open(host, index, "click %d beside the link" % index)
 	_close()
 
 
