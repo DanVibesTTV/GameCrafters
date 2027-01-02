@@ -105,6 +105,31 @@ func test_trim_pitch_and_fades() -> void:
 	check.call(_peak(stream.data.slice(0, tenth)) > 0.25, "a loop has no fade inside it")
 
 
+## The engine's playback starts with two silent samples and leaves out the last ones.
+func test_a_loop_has_no_gap() -> void:
+	var ramp := PackedVector2Array()
+	for i in 1000:
+		ramp.append(Vector2.ONE * (i + 1) / 1000.0)
+	for pack in [false, true]:
+		var back := SoundClip._exact(SoundClip._to_wav(ramp, false, pack), 1000)
+		check.call(back.size() == 1000, "every sample is there (%d)" % back.size())
+		var off := 0.0
+		for i in back.size():
+			off = maxf(off, absf(back[i].x - ramp[i].x))
+		check.call(off < 0.003, "in its place (%.4f off)" % off)
+	# 200 samples per wave, so the part that plays is 40 whole waves and repeats without a step.
+	var wave := PackedVector2Array()
+	for i in 10000:
+		wave.append(Vector2.ONE * cos(i * TAU / 200.0))
+	var recording := Marshalls.raw_to_base64(SoundClip._to_wav(wave, true, true).data)
+	var s := SoundFormat.new_recording("Loop", {"recording": recording, "start": 1000 / 44100.0, "end": 9000 / 44100.0})
+	s.merge({"loop": true, "volume": 1.0}, true)
+	var data := SoundRenderer.render(s).data
+	check.call(data.size() == 16000, "a loop keeps its length (%d)" % (data.size() / 2))
+	var step := absi(data.decode_s16(0) - data.decode_s16(data.size() - 2))
+	check.call(step < 400 and data.decode_s16(0) > 32000, "and goes from its end to its start without a step (%d)" % step)
+
+
 func test_long_files_are_cut_to_what_a_sound_can_be() -> void:
 	var errors := PackedStringArray()
 	var clip := SoundClip.import_file(_long_wav(15.0, 2.0), errors)
