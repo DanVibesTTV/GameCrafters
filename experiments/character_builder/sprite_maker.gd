@@ -63,7 +63,9 @@ static func _ball_mesh() -> ArrayMesh:
 	return mesh
 
 
-func _build(parts: Array, close: bool) -> void:
+func _build(figure: Dictionary, close: bool) -> void:
+	var parts: Array = figure["parts"]
+	var head: Transform3D = figure["head"]
 	while _pieces.size() < parts.size():
 		var piece := MeshInstance3D.new()
 		piece.mesh = _mesh
@@ -72,62 +74,93 @@ func _build(parts: Array, close: bool) -> void:
 		piece.material_override = material
 		_root.add_child(piece)
 		_pieces.append(piece)
+	var to_head := Projection(head.affine_inverse())
+	var to_torso := Projection((figure["torso"] as Transform3D).affine_inverse())
 	for i in _pieces.size():
 		var piece := _pieces[i]
 		piece.visible = i < parts.size()
 		if not piece.visible:
 			continue
 		var p: Dictionary = parts[i]
-		var along: Vector3 = p["b"] - p["a"]
-		var y := along.normalized()
-		var front: Vector3 = p["front"]
-		if along.length() < 0.6:
-			# Hardly any length: the shape follows the body, not its tiny axis.
-			y = Vector3(-front.y, front.x, 0)
-		elif absf(y.dot(front)) > 0.95:
-			front = Vector3(-front.y, front.x, 0)
-		var z := front.cross(y).normalized()
-		piece.transform = Transform3D(Basis(y.cross(z), y, z), p["a"])
+		var axes := CharacterFraming.axes(p)
+		piece.transform = Transform3D(axes, p["a"])
 		var m: ShaderMaterial = piece.material_override
 		m.set_shader_parameter("ra", p["ra"])
 		m.set_shader_parameter("rb", p["rb"])
-		m.set_shader_parameter("len", along.dot(y))
+		m.set_shader_parameter("len", (p["b"] - p["a"]).dot(axes.y))
 		m.set_shader_parameter("squash", p["squash"])
+		m.set_shader_parameter("squash_end", p.get("squash_end", p["squash"]))
+		m.set_shader_parameter("flat_ends", p.get("flat", Vector2.ZERO))
+		m.set_shader_parameter("open_front", p.get("open", Vector2(-1, -1)))
+		m.set_shader_parameter("to_torso", to_torso)
 		m.set_shader_parameter("mat", float(p["mat"]))
 		m.set_shader_parameter("part", float(p["group"]))
 		m.set_shader_parameter("far", 1.0 if p["far"] else 0.0)
-		m.set_shader_parameter("soft", 0.3 if close and p["group"] == CharacterTest.Group.HEAD else 0.0)
-		m.set_shader_parameter("streaks", (0.16 if close else 0.0) if p["mat"] == CharacterTest.Mat.HAIR else 0.0)
+		var look := _shades_of(p["mat"])
+		var soft: float = look.get("soft", 0.0) if close and p["group"] == CharacterTest.Group.HEAD else 0.0
+		m.set_shader_parameter("low", look["low"] - soft)
+		m.set_shader_parameter("high", look["high"] + soft * 0.5)
+		var streaks: Array = look.get("streaks", [0, 0, 0]) if close else [0, 0, 0]
+		m.set_shader_parameter("streaks", Vector3(streaks[0], streaks[1], streaks[2]))
+		m.set_shader_parameter("to_head", to_head)
+		m.set_shader_parameter("from_head", Projection(head))
+		m.set_shader_parameter("rim", p.get("rim", 1000.0))
+
+
+## How one kind of surface is shaded, from looks.json.
+static func _shades_of(mat: CharacterTest.Mat) -> Dictionary:
+	var all: Dictionary = CharacterLooks.data()["shades"]
+	return all.get(CharacterTest.Mat.keys()[mat].to_lower(), all["default"])
 
 
 ## One frame of a pose. [param yaw]: 0 is seen from the side, 90 from the front.
+## Everything fits: big characters get smaller in all frames, and a frame that
+## reaches over the edge is moved.
 func make(c: Dictionary, pose: String, frame := 0.0, drawn_face := true, yaw := 26.0, pitch := 6.0, size := 64, feet := FEET) -> Image:
 	var figure := CharacterTest.figure(c, pose, frame, not drawn_face)
-	return await _shoot(c, figure, Vector2i(size, size), 1.0, Vector3.ZERO, feet / 64.0 * size, yaw, pitch, drawn_face)
+	var at := feet / 64.0 * size
+	var scale := CharacterFraming.fighter_scale(c, yaw, pitch, size, at) if feet == FEET else 1.0
+	var room := CharacterFraming.bounds(figure["parts"], CharacterFraming.camera(yaw, pitch))
+	at += CharacterFraming.nudge(Rect2(room.position * scale, room.size * scale), Vector2(size, size), at)
+	return await _shoot(c, figure, Vector2i(size, size), scale, Vector3.ZERO, at, yaw, pitch, drawn_face)
 
 
 ## The head and shoulders, for story texts. All of [param size] pixels wide.
 func portrait(c: Dictionary, drawn_face := true, size := 64, yaw := 60.0) -> Image:
 	var figure := CharacterTest.figure(c, "stand", 0, not drawn_face)
 	var head: Transform3D = figure["head"]
-	return await _shoot(c, figure, Vector2i(size, size), size / 17.5, head.origin, Vector2(0.5, 0.5) * size, yaw, 4.0, drawn_face)
+	var frame := CharacterFraming.portrait(figure, head.basis.x.length(), size, yaw, 4.0)
+	return await _shoot(c, figure, Vector2i(size, size), frame[0], head.origin, frame[1], yaw, 4.0, drawn_face)
 
 
-## The whole figure from the front and up close, like a guest across the counter.
-func close_up(c: Dictionary, size: Vector2i, yaw := 72.0) -> Image:
+## The figure from the front and up close, like a guest across the counter.
+## [param high]: how much of it is seen, in units. 50 is all of nearly everyone.
+func close_up(c: Dictionary, size: Vector2i, yaw := 72.0, high := 34.0) -> Image:
 	var figure := CharacterTest.figure(c, "stand", 0)
 	var head: Transform3D = figure["head"]
-	return await _shoot(c, figure, size, size.y / 34.0, head.origin, Vector2(0.5, 0.27) * Vector2(size), yaw, 2.0, true)
+	var room := CharacterFraming.bounds(figure["parts"], CharacterFraming.camera(yaw, 2.0))
+	var edge := CharacterFraming.EDGE
+	var scale := size.y / high
+	var whole := high > 40.0
+	if whole:
+		scale = minf(scale, (size.y - edge * 2.0) / room.size.y)
+	# Tall hair and hats push the figure down, long legs push it up.
+	var eyes := head.origin.y * cos(deg_to_rad(2.0))
+	var middle := Vector2(0.5 * size.x, clampf(edge - (room.position.y + eyes) * scale, (10.0 if whole else 9.0) * scale, 15.0 * scale))
+	if whole:
+		middle.y = minf(middle.y, size.y - edge - (room.end.y + eyes) * scale)
+	middle = middle.round()
+	return await _shoot(c, figure, size, scale, head.origin, middle, yaw, 2.0, true)
 
 
 func _shoot(c: Dictionary, figure: Dictionary, size: Vector2i, scale: float, target: Vector3, target_px: Vector2, yaw: float, pitch: float, drawn_face: bool) -> Image:
 	while _busy:
 		await get_tree().process_frame
 	_busy = true
-	_build(figure["parts"], scale > 1.5)
+	_build(figure, scale > 1.5)
 	_view.size = size * FINE
 	_camera.size = size.y / scale
-	var basis := Basis(Vector3.UP, deg_to_rad(yaw)) * Basis(Vector3.RIGHT, deg_to_rad(-pitch))
+	var basis := CharacterFraming.camera(yaw, pitch)
 	var middle := Vector2(size) / 2.0 - target_px
 	_camera.transform = Transform3D(basis, target + basis.x * middle.x / scale - basis.y * middle.y / scale + basis.z * DISTANCE)
 	_view.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -143,9 +176,11 @@ func _shoot(c: Dictionary, figure: Dictionary, size: Vector2i, scale: float, tar
 
 # --- From 3D to pixels ----------------------------------------------------------------
 
-## [dark, middle, light] of a color. Shadows go a little towards violet.
-static func ramp(color: Color) -> Array[Color]:
-	return [color.darkened(0.26).lerp(Color("3a2060"), 0.12), color, color.lightened(0.2).lerp(Color("fff2c8"), 0.08)]
+## [dark, middle, light] of a color, as looks.json says for this surface.
+static func ramp(color: Color, look: Dictionary) -> Array[Color]:
+	var dark: Array = look["dark"]
+	var light: Array = look["light"]
+	return [color.darkened(dark[0]).lerp(Color(dark[1]), dark[2]), color, color.lightened(light[0]).lerp(Color(light[1]), light[2])]
 
 
 static func _to_pixels(c: Dictionary, raw: Image, size: Vector2i, scale: float, figure: Dictionary, to_px: Callable, to_camera: Vector3, drawn_face: bool) -> Image:
@@ -187,10 +222,14 @@ static func _to_pixels(c: Dictionary, raw: Image, size: Vector2i, scale: float, 
 	var colors := {}
 	var by_mat := {CharacterTest.Mat.SKIN: c["skin"], CharacterTest.Mat.HAIR: c["hair"], CharacterTest.Mat.TOP: c["top"], CharacterTest.Mat.TRIM: c["trim"],
 		CharacterTest.Mat.PANTS: c["pants"], CharacterTest.Mat.SHOES: c["shoes"], CharacterTest.Mat.EYE: FighterArt.OUTLINE.to_html(false), CharacterTest.Mat.WHITE: "ffffff",
-		CharacterTest.Mat.LIP: Color(c["skin"]).darkened(0.45).to_html(false)}
+		CharacterTest.Mat.LIP: Color(c["skin"]).darkened(0.45).to_html(false), CharacterTest.Mat.HAT: c["hat"], CharacterTest.Mat.METAL: "c3cbdc"}
+	# The far arm and leg are darker from the side, less so from the front.
+	var far: Array = CharacterLooks.data()["shades"]["far"]
+	var darker: float = lerpf(far[0], far[1], absf(to_camera.x))
 	for m in by_mat:
-		colors[m * 2] = ramp(Color(by_mat[m]))
-		colors[m * 2 + 1] = ramp(Color(by_mat[m]).darkened(0.24))
+		var look := _shades_of(m)
+		colors[m * 2] = ramp(Color(by_mat[m]), look)
+		colors[m * 2 + 1] = ramp(Color(by_mat[m]).darkened(darker), look)
 	var img := SpriteFormat.new_image(size.x, size.y)
 	var line_depth := 3 if scale < 1.5 else 2
 	for y in size.y:
@@ -208,6 +247,9 @@ static func _to_pixels(c: Dictionary, raw: Image, size: Vector2i, scale: float, 
 				if kinds[j] != 0 and groups[j] != groups[i] and groups[j] != CharacterTest.Group.FACE and depths[i] - depths[j] >= line_depth:
 					color = colors[kinds[i]][0].darkened(0.4)
 					break
+				# A pocket of the same color gets a thin edge.
+				if groups[i] == CharacterTest.Group.CLOTH and groups[j] != groups[i] and kinds[j] == kinds[i]:
+					color = colors[kinds[i]][0].darkened(0.1)
 			img.set_pixel(x, y, color)
 	if drawn_face:
 		_draw_face(c, img, groups, scale, figure, to_px, to_camera)
@@ -215,89 +257,134 @@ static func _to_pixels(c: Dictionary, raw: Image, size: Vector2i, scale: float, 
 	return img
 
 
-## Eyes, brows and mouth as pixels, where the 3D head says they belong.
+## Eyes, brows, glasses and mouth as pixels, where the 3D head says they belong.
 static func _draw_face(c: Dictionary, img: Image, groups: PackedInt32Array, scale: float, figure: Dictionary, to_px: Callable, to_camera: Vector3) -> void:
 	var head: Transform3D = figure["head"]
 	var f: Dictionary = figure["face"]
-	var skin := Color(c["skin"])
 	var width := img.get_width()
+	var is_face := func(x: int, y: int) -> bool:
+		return x >= 0 and y >= 0 and x < width and y < img.get_height() and groups[y * width + x] == CharacterTest.Group.HEAD
 	var dot := func(x: int, y: int, color: Color) -> void:
-		if x >= 0 and y >= 0 and x < width and y < img.get_height() and groups[y * width + x] == CharacterTest.Group.HEAD:
+		if is_face.call(x, y):
 			img.set_pixel(x, y, color)
 	var near: float = head.basis.x.normalized().dot(to_camera)
 	if near < -0.3:
 		return
-	var r := head.basis.x.length() * scale
-	var flat := absf(head.basis.y.normalized().y) > 0.75
+	if head.basis.x.length() * scale < 9.0:
+		_draw_small_face(c, dot, is_face, f, head, to_px, to_camera, near)
+		return
+	var paint := _paint(c)
+	var looks := CharacterLooks.data()
+	var expression := CharacterLooks.item("expression", c["expression"])
+	var zoom := head.basis.x.length() * scale / CharacterFraming.PORTRAIT_HEAD
+	# One rounded point for the whole face, so that its parts do not shift against each other.
+	var root: Vector2 = to_px.call(head * Vector3(0.9, 0, 0))
+	var place := func(at: Vector3) -> Vector2: return root.round() + ((to_px.call(head * at) as Vector2) - root).round()
+	var right := signf(head.basis.x.dot(to_camera.cross(Vector3.UP)) * -1.0)
 	for s in [1.0, -1.0]:
 		var local: Vector3 = f["eye"] * Vector3(1, 1, s)
 		var facing: float = (head.basis * local.normalized()).normalized().dot(to_camera)
-		# On a small sprite, an eye at the edge would only look like a dent.
-		if facing < (0.36 if r < 9.0 else 0.22):
+		if facing < 0.22:
+			continue
+		var view := "full" if facing > 0.8 else ("narrow" if facing > 0.5 else "side")
+		var size := _size_of(f["eye_size"] * zoom)
+		var outer_left: bool = head.basis.z.dot(to_camera.cross(Vector3.UP)) * s > 0.0
+		var at: Vector2 = place.call(local.normalized() * 0.97)
+		if view == "side":
+			at.x -= right * float(looks["face"]["side_inset"])
+		var eye := _lidded(CharacterLooks.grid(CharacterLooks.item("eye_shape", c["eye_shape"]), view, size), int(expression.get("lid", 0)), int(expression.get("low", 0)))
+		var top := int(at.y) - eye.size() / 2
+		_stamp(dot, eye, Vector2i(int(at.x), top), paint, not outer_left)
+		var brow := CharacterLooks.grid(CharacterLooks.item("brow_shape", c["brow_shape"]), view)
+		var brow_at: Vector2 = place.call(f["brow"] * Vector3(1, 1, s))
+		_stamp(dot, brow, Vector2i(int(at.x), mini(int(brow_at.y), top - 1 - brow.size())), paint, not outer_left, expression.get("brow", [0, 0]))
+		if c["glasses"] != "none":
+			var glass := CharacterLooks.grid(CharacterLooks.item("glasses", c["glasses"]), view)
+			_stamp(dot, glass, Vector2i(int(at.x), int(at.y) - glass.size() / 2), paint, not outer_left)
+	var mouth: Array = CharacterLooks.grid(looks["mouths"][expression["mouth"]], "full" if near > 0.6 else "side", _size_of(f["mouth_size"] * zoom))
+	var mouth_at: Vector2 = place.call(f["mouth"])
+	_stamp(dot, mouth, Vector2i(int(mouth_at.x), int(mouth_at.y) - mouth.size() / 2), paint, right < 0.0)
+
+
+static func _size_of(size: float) -> String:
+	return "small" if size < 0.78 else ("big" if size > 1.22 else "normal")
+
+
+## Letter of a pixel grid -> color.
+static func _paint(c: Dictionary) -> Dictionary:
+	var skin := Color(c["skin"])
+	var skins := ramp(skin, _shades_of(CharacterTest.Mat.SKIN))
+	var brow := Color(c["hair"]).darkened(0.25)
+	var iris := Color(c["iris"])
+	var lip := skin.darkened(0.42).lerp(Color("7a1f3a"), 0.25)
+	var out := {"K": FighterArt.OUTLINE, "W": Color("f6f3ff"), "I": iris, "i": iris.darkened(0.35), "H": Color.WHITE, "S": skins[0], "s": skins[2],
+		"B": brow, "b": brow.lerp(skin, 0.4), "M": lip, "D": Color("4a1428"), "T": Color("f6f3ff"), "G": Color("2a2438"), "g": Color("bfe6f2")}
+	if c["lashes"] == "long":
+		out["L"] = FighterArt.OUTLINE
+	if c["lips"] == "color":
+		out["R"] = lip.lerp(Color("d8476a"), 0.7)
+		out["r"] = lip.lerp(Color("d8476a"), 0.5)
+	return out
+
+
+## Draws a pixel grid with its middle column at [param at]. Letters without a color
+## are left out. [param bend]: how many pixels the inner and outer end move down.
+static func _stamp(dot: Callable, grid: Array, at: Vector2i, paint: Dictionary, flipped: bool, bend := [0, 0]) -> void:
+	if grid.is_empty():
+		return
+	var wide: int = grid[0].length()
+	for x in wide:
+		# In a grid the outer end is on the left.
+		var column := wide - 1 - x if flipped else x
+		var down := roundi(lerpf(bend[1], bend[0], float(column) / maxi(1, wide - 1)))
+		for y in grid.size():
+			var letter: String = grid[y][column]
+			if paint.has(letter):
+				dot.call(at.x - wide / 2 + x, at.y + y + down, paint[letter])
+
+
+## An eye that is partly closed: the upper lid comes down by [param lid] rows, the
+## lower one up by [param low].
+static func _lidded(grid: Array, lid: int, low: int) -> Array:
+	if grid.size() < 3 or (lid == 0 and low == 0):
+		return grid
+	var none := ".".repeat(grid[0].length())
+	var out := []
+	for i in mini(lid, grid.size() - 2):
+		out.append(none)
+	out.append(grid[0])
+	var inside := grid.slice(1 + lid, maxi(1 + lid, grid.size() - 1 - low))
+	out.append_array(inside)
+	out.append(grid[-1])
+	while out.size() < grid.size():
+		out.append(none)
+	return out
+
+
+## The face of a game sprite: two dark pixels per eye, a third for big ones.
+static func _draw_small_face(c: Dictionary, dot: Callable, is_face: Callable, f: Dictionary, head: Transform3D, to_px: Callable, to_camera: Vector3, near: float) -> void:
+	var flat := absf(head.basis.y.normalized().y) > 0.75
+	var right := 1 if head.basis.x.dot(to_camera.cross(Vector3.UP)) < 0.0 else -1
+	for s in [1.0, -1.0]:
+		var local: Vector3 = f["eye"] * Vector3(1, 1, s)
+		# An eye at the edge would only look like a dent.
+		if (head.basis * local.normalized()).normalized().dot(to_camera) < 0.36:
 			continue
 		var at: Vector2 = to_px.call(head * (local.normalized() * 0.97))
-		if r < 9.0:
-			# The size of a game sprite: two dark pixels per eye, a third for big ones.
-			var x := floori(at.x)
-			var y := floori(at.y)
-			var tall := 3 if f["eye_size"] > 1.3 else (2 if f["eye_size"] > 0.7 else 1)
-			for i in tall:
-				if flat:
-					dot.call(x, y - tall / 2 + i, FighterArt.OUTLINE)
-				else:
-					dot.call(x - tall / 2 + i, y, FighterArt.OUTLINE)
-			continue
-		_draw_eye(dot, at, r, f, facing, 1.0 if head.basis.z.dot(to_camera.cross(Vector3.UP)) * s < 0.0 else -1.0, c)
-	var mouth: Vector2 = to_px.call(head * f["mouth"])
-	var lip := skin.darkened(0.42).lerp(Color("7a1f3a"), 0.25)
-	if r < 9.0:
-		if f["mouth_size"] > 0.8 and near > 0.2 and flat:
-			for i in (2 if f["mouth_size"] > 1.25 else 1):
-				dot.call(floori(mouth.x) - i, floori(mouth.y), lip)
-		return
-	var half: float = r * 0.23 * f["mouth_size"] * clampf(near + 0.15, 0.4, 1.0)
-	var row := roundi(mouth.y)
-	for x in range(roundi(mouth.x - half), roundi(mouth.x + half) + 1):
-		var edge := x == roundi(mouth.x - half) or x == roundi(mouth.x + half)
-		dot.call(x, row - (1 if edge else 0), lip)
-		if not edge and c["build"] < 0.0:
-			dot.call(x, row - 1, lip.lerp(Color("d8476a"), 0.55))
-			dot.call(x, row + 1, lip.lerp(Color("d8476a"), 0.7))
-	for x in range(roundi(mouth.x - half * 0.5), roundi(mouth.x + half * 0.5) + 1):
-		dot.call(x, row + 2, ramp(skin)[0])
-
-
-static func _draw_eye(dot: Callable, at: Vector2, r: float, f: Dictionary, facing: float, outer: float, c: Dictionary) -> void:
-	var half: float = maxf(1.5, r * 0.2 * f["eye_size"] * clampf(facing + 0.15, 0.5, 1.0))
-	var tall := maxi(2, roundi(r * 0.22 * f["eye_size"]))
-	var left := roundi(at.x - half)
-	var right := roundi(at.x + half)
-	var top := roundi(at.y - tall / 2.0)
-	var iris := maxi(1, roundi((right - left) * 0.24))
-	var middle := roundi((left + right) / 2.0 + 0.4)
-	for x in range(left, right + 1):
-		var edge := x == left or x == right
-		dot.call(x, top - (0 if edge else 1), FighterArt.OUTLINE)
-		for y in range(top + (1 if edge else 0), top + tall - (1 if edge else 0)):
-			dot.call(x, y, Color("f6f3ff"))
-		if not edge:
-			dot.call(x, top + tall, ramp(Color(c["skin"]))[0])
-	for x in range(middle - iris, middle + iris + 1):
-		for y in range(top, top + tall):
-			dot.call(x, y, Color("3a6ea8") if absi(x - middle) == iris and iris > 1 else FighterArt.OUTLINE)
-	dot.call(middle - 1, top, Color.WHITE)
-	if c["build"] < -0.2:  # lashes
-		dot.call((right if outer > 0 else left) + int(outer), top - 1, FighterArt.OUTLINE)
-	var brow := Color(c["hair"]).darkened(0.25)
-	var up := top - 2 - maxi(1, roundi(r * 0.1))
-	for x in range(left - 1, right + 1):
-		var t := inverse_lerp(left - 1, right, x)
-		if outer < 0:
-			t = 1.0 - t
-		var y := up + (1 if t < 0.35 else 0)
-		dot.call(x, y, brow)
-		if c["build"] > -0.2:
-			dot.call(x, y + 1, brow)
+		var tall := 3 if f["eye_size"] > 1.3 else (2 if f["eye_size"] > 0.7 else 1)
+		# Next to the outline an eye would disappear, so there are two pixels of skin in front of it.
+		for i in 3:
+			if flat and near < 0.8 and not is_face.call(floori(at.x) + right * 2, floori(at.y)):
+				at.x -= right
+		for i in tall:
+			if flat:
+				dot.call(floori(at.x), floori(at.y) - tall / 2 + i, FighterArt.OUTLINE)
+			else:
+				dot.call(floori(at.x) - tall / 2 + i, floori(at.y), FighterArt.OUTLINE)
+	if f["mouth_size"] > 0.8 and near > 0.2 and flat:
+		var mouth: Vector2 = to_px.call(head * f["mouth"])
+		for i in (2 if f["mouth_size"] > 1.25 else 1):
+			dot.call(floori(mouth.x) - i, floori(mouth.y), _paint(c)["M"])
 
 
 static func _outline(img: Image) -> void:

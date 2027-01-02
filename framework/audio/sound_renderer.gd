@@ -1,6 +1,7 @@
 class_name SoundRenderer
 extends RefCounted
-## Turns a [SoundFormat] sound into an AudioStreamWAV. Games render their sounds
+## Turns a [SoundFormat] sound into an AudioStreamWAV. [SoundClip] does it for
+## recordings; the rest of this is about sounds made of waves and noise. Games render their sounds
 ## once, when they load; the Sounds page renders on every change.
 ##
 ## Pitch, brightness and volume are worked out once per block of samples. The
@@ -28,9 +29,19 @@ static func render(sound: Dictionary) -> AudioStreamWAV:
 	var values := [sound["loop"], sound["wave"]]
 	for key in SoundFormat.PARAMS:
 		values.append(float(sound[key]))
+	var recorded := SoundFormat.is_recording(sound)
+	if recorded:
+		values.append_array([sound["recording"].md5_text(), float(sound["start"]), float(sound["end"]), float(sound["shift"])])
 	var key := var_to_str(values)
-	if _cache.has(key):
-		return _cache[key]
+	if not _cache.has(key):
+		var stream := SoundClip.render(sound) if recorded else _render_made(sound)
+		while _cache.size() >= CACHE_SIZE:
+			_cache.erase(_cache.keys()[0])
+		_cache[key] = stream
+	return _cache[key]
+
+
+static func _render_made(sound: Dictionary) -> AudioStreamWAV:
 	var samples := render_samples(sound)
 	var data := PackedByteArray()
 	data.resize(samples.size() * 2)
@@ -44,13 +55,10 @@ static func render(sound: Dictionary) -> AudioStreamWAV:
 		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		stream.loop_begin = 0
 		stream.loop_end = samples.size()
-	while _cache.size() >= CACHE_SIZE:
-		_cache.erase(_cache.keys()[0])
-	_cache[key] = stream
 	return stream
 
 
-## The sound as samples from -1 to 1.
+## A made sound as samples from -1 to 1.
 static func render_samples(sound: Dictionary) -> PackedFloat32Array:
 	var loop: bool = sound["loop"]
 	var length := SoundFormat.seconds(sound) if loop else maxf(SoundFormat.seconds(sound), 2.0 * MIN_RAMP)

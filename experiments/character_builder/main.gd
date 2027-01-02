@@ -4,7 +4,7 @@ extends Control
 
 const MOVES := {"Stand": "idle", "Walk": "walk", "Punch": "punch", "Kick": "kick", "Jump kick": "jump_kick", "Special": "special", "Throw": "throw", "Hurt": "hurt", "Down": "fall", "Win": "win"}
 
-var _c := CharacterTest.new_character()
+var _c := CharacterTest.new_character(CharacterTest.PRESETS["Hero"])
 var _maker := SpriteMakerTest.new()
 var _move := "walk"
 var _drawn_face := true
@@ -20,11 +20,12 @@ var _room := CharacterCafeRoom.new()
 var _sliders := {}
 var _picks := {}
 var _colors := {}
-var _beard := Button.new()
 var _try := Button.new()
 var _game: Control
 ## Walks for the level, and the picture of it that already has them.
 var _walks := {}
+## Frames of the built-in fighter, by move. They never change.
+var _built_in := {}
 var _dressed: ShooterView
 var _page: Control
 
@@ -129,27 +130,32 @@ func _build_settings(into: VBoxContainer) -> void:
 	random.theme_type_variation = "StudioPlay"
 	random.pressed.connect(func(): _load_character(CharacterTest.random_character()))
 	presets.add_child(random)
-	var grid := GridContainer.new()
-	grid.columns = 2
-	into.add_child(grid)
-	for kind in [["hairstyle", "Hairstyle", CharacterTest.HAIR], ["outfit", "Outfit", CharacterTest.OUTFITS]]:
-		grid.add_child(_label(kind[1]))
-		var pick := OptionButton.new()
-		pick.size_flags_horizontal = SIZE_EXPAND_FILL
-		for id in kind[2]:
-			pick.add_item(kind[2][id])
-		pick.item_selected.connect(func(i):
-			_c[kind[0]] = kind[2].keys()[i]
-			_refresh())
-		grid.add_child(pick)
-		_picks[kind[0]] = [pick, kind[2].keys()]
-	grid.add_child(_label("Face"))
-	_beard.text = "Beard"
-	_beard.toggle_mode = true
-	_beard.toggled.connect(func(on):
-		_c["beard"] = on
-		_refresh())
-	grid.add_child(_beard)
+	var all := CharacterLooks.data()
+	for section in [
+			["Age and clothes", ["age", "top_wear", "bottom_wear"]],
+			["Hair and headwear", ["hair_top", "hair_fringe", "hair_back", "headwear", "beard"]],
+			["Face", ["expression", "head_shape", "eye_shape", "brow_shape", "nose_shape", "glasses", "lashes", "lips"]]]:
+		into.add_child(_heading(section[0]))
+		var grid := GridContainer.new()
+		grid.columns = 2
+		into.add_child(grid)
+		for slot in section[1]:
+			var label: String = CharacterLooks.SHAPES[slot][0] if CharacterLooks.SHAPES.has(slot) else CharacterLooks.DRAWN.get(slot, CharacterClothes.SLOTS.get(slot, slot.capitalize()))
+			var names: Dictionary = CharacterLooks.names(slot) if all.has(slot) else {"age": CharacterTest.AGES, "lashes": CharacterTest.LASHES, "lips": CharacterTest.LIPS}[slot]
+			var text := _label(label)
+			text.custom_minimum_size.x = 120
+			grid.add_child(text)
+			var pick := OptionButton.new()
+			pick.size_flags_horizontal = SIZE_EXPAND_FILL
+			for id in names:
+				pick.add_item(names[id])
+			pick.item_selected.connect(func(i):
+				_c[slot] = names.keys()[i]
+				if slot == "age":
+					_show_clothes()
+				_refresh())
+			grid.add_child(pick)
+			_picks[slot] = [pick, names.keys()]
 	var colors := HFlowContainer.new()
 	into.add_child(colors)
 	for id in CharacterTest.COLORS:
@@ -172,9 +178,7 @@ func _build_settings(into: VBoxContainer) -> void:
 		var about: Array = CharacterTest.SLIDERS[id]
 		if about[1] != last:
 			last = about[1]
-			var head := _label(last, 15)
-			head.add_theme_color_override("font_color", StudioTheme.CYAN)
-			into.add_child(head)
+			into.add_child(_heading(last))
 			rows = GridContainer.new()
 			rows.columns = 2
 			into.add_child(rows)
@@ -195,6 +199,12 @@ func _build_settings(into: VBoxContainer) -> void:
 	_show_values()
 
 
+func _heading(text: String) -> Label:
+	var out := _label(text, 15)
+	out.add_theme_color_override("font_color", StudioTheme.CYAN)
+	return out
+
+
 func _label(text: String, font_size := 14) -> Label:
 	var out := Label.new()
 	out.text = text
@@ -208,14 +218,24 @@ func _load_character(c: Dictionary) -> void:
 	_refresh()
 
 
+## Clothes that a kid does not wear cannot be picked for one.
+func _show_clothes() -> void:
+	for slot in CharacterClothes.SLOTS:
+		_c[slot] = CharacterClothes.worn(_c, slot)
+		var pick: OptionButton = _picks[slot][0]
+		for i in pick.item_count:
+			pick.set_item_disabled(i, not CharacterClothes.fits(slot, _picks[slot][1][i], _c["age"]))
+		pick.select(_picks[slot][1].find(_c[slot]))
+
+
 func _show_values() -> void:
+	_show_clothes()
 	for id in _sliders:
 		_sliders[id].set_value_no_signal(_c[id])
 	for id in _picks:
 		_picks[id][0].select(_picks[id][1].find(_c[id]))
 	for id in _colors:
 		_colors[id].color = Color(_c[id])
-	_beard.set_pressed_no_signal(_c["beard"])
 
 
 # --- Pictures ------------------------------------------------------------------------
@@ -224,6 +244,9 @@ func _show_values() -> void:
 ## newest settings are finished; the fighter comes first.
 func _refresh() -> void:
 	_change += 1
+	var hidden := CharacterLooks.hidden(_c)
+	for slot in ["hair_top", "hair_fringe", "hair_back", "bottom_wear"]:
+		_picks[slot][0].disabled = slot in hidden
 	if _working:
 		return
 	_working = true
@@ -238,24 +261,26 @@ func _refresh() -> void:
 
 func _draw_fighter() -> void:
 	var c := _c.duplicate()
-	var built_in: Array[Texture2D] = []
+	if not _built_in.has(_move):
+		var built_in: Array[Texture2D] = []
+		# The built-in fighter always walks with its six frames.
+		for f in FighterTemplate.FRAMES[_move] if _move != "walk" else range(6).map(func(i): return ["walk", i]):
+			built_in.append(ImageTexture.create_from_image(FighterArt.make_image("player", f[0], f[1]).get_region(FighterTemplate.CUT)))
+		_built_in[_move] = built_in
 	var frames: Array[Texture2D] = []
-	# The built-in fighter always walks with its six frames.
-	for f in FighterTemplate.FRAMES[_move] if _move != "walk" else range(6).map(func(i): return ["walk", i]):
-		built_in.append(ImageTexture.create_from_image(FighterArt.make_image("player", f[0], f[1]).get_region(FighterTemplate.CUT)))
 	for f in FighterTemplate.FRAMES[_move] if _move != "walk" else CharacterTest.WALKS[_walk_frames].map(func(at): return ["walk", at]):
 		frames.append(ImageTexture.create_from_image(await _maker.make(c, f[0], f[1], _drawn_face)))
-	_old.frames = built_in
+	_old.frames = _built_in[_move]
 	_new.frames = frames
 	for s: CharacterPixelStage in [_old, _new]:
-		s.fps = s.frames.size() * 1.6 if _move == "walk" else 3.0
+		s.fps = s.frames.size() * 2.0 if _move == "walk" else 3.0  # as fast as in the level
 	_face.frames = [ImageTexture.create_from_image(await _maker.portrait(c, _drawn_face))]
 
 
 func _draw_rest() -> void:
 	var at := _change
 	var c := _c.duplicate()
-	_close.frames = [ImageTexture.create_from_image(await _maker.close_up(c, Vector2i(118, 128)))]
+	_close.frames = [ImageTexture.create_from_image(await _maker.close_up(c, Vector2i(118, 128), 72.0, 50.0))]
 	for way in CharacterCafeRoom.YAWS:
 		var frames := []
 		for i in CharacterTest.WALKS[_walk_frames]:

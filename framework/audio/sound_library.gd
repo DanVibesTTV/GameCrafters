@@ -8,6 +8,10 @@ extends RefCounted
 
 const SOUNDS_DIR := "user://sounds"
 
+## Path -> {time, sound}. Editors list the saved sounds after every change, and
+## recordings make their files big.
+static var _read: Dictionary = {}
+
 
 ## Every sound a game can pick: [{ "sound": Dictionary, "builtin": bool }], pre-made first.
 static func list_all() -> Array:
@@ -26,9 +30,8 @@ static func list_saved() -> Array:
 	for f in DirAccess.get_files_at(SOUNDS_DIR):
 		if f.get_extension() != SoundFormat.EXTENSION:
 			continue
-		var errors := PackedStringArray()
-		var sound := read_file(SOUNDS_DIR.path_join(f), errors)
-		if errors.is_empty():
+		var sound := _read_saved(SOUNDS_DIR.path_join(f))
+		if not sound.is_empty():
 			out.append(sound)
 	out.sort_custom(func(a, b): return String(a["title"]).naturalnocasecmp_to(b["title"]) < 0)
 	return out
@@ -42,7 +45,15 @@ static func find(sound_id: String) -> Dictionary:
 
 static func find_saved(sound_id: String) -> Dictionary:
 	var path := saved_path(sound_id)
-	return read_file(path, PackedStringArray()) if FileAccess.file_exists(path) else {}
+	return _read_saved(path) if FileAccess.file_exists(path) else {}
+
+
+## A saved sound, or {} if its file is broken. Always a copy of its own.
+static func _read_saved(path: String) -> Dictionary:
+	var time := FileAccess.get_modified_time(path)
+	if not _read.has(path) or _read[path]["time"] != time:
+		_read[path] = {"time": time, "sound": read_file(path, PackedStringArray())}
+	return _read[path]["sound"].duplicate(true)
 
 
 static func saved_path(sound_id: String) -> String:
@@ -51,6 +62,7 @@ static func saved_path(sound_id: String) -> String:
 
 static func save(sound: Dictionary) -> Error:
 	WebStorage.storing()
+	_read.erase(saved_path(sound["sound_id"]))
 	DirAccess.make_dir_recursive_absolute(SOUNDS_DIR)
 	var f := FileAccess.open(saved_path(sound["sound_id"]), FileAccess.WRITE)
 	if f == null:
