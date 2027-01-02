@@ -466,7 +466,7 @@ func _open_scene() -> void:
 		return
 	_seen[id] = true
 	scene = CutsceneView.new()
-	scene.setup(wanted, view.art)
+	scene.setup(wanted, view.art, definition)
 	scene.play(0.0, sim._queries(), sim._actions(), sim.interpreter.variables)
 	viewport.add_child(scene)
 	if sounds:

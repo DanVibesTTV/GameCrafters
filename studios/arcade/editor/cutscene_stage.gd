@@ -43,11 +43,11 @@ func _init() -> void:
 
 
 ## Shows a cutscene from its start, or as it is at [param tick].
-func show_scene(p_scene: Dictionary, art: GameArt, tick := 0.0) -> void:
+func show_scene(p_scene: Dictionary, art: GameArt, tick := 0.0, definition := {}) -> void:
 	clear()
 	scene = p_scene
 	view = CutsceneView.new()
-	view.setup(scene, art)
+	view.setup(scene, art, definition)
 	view.tick = tick
 	view.position.x = WING
 	_viewport.add_child(view)

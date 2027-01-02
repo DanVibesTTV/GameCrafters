@@ -48,6 +48,8 @@ var _to_add: Array = []
 var _stage := CutsceneStage.new()
 var _timeline := CutsceneTimeline.new()
 var _time := Label.new()
+## The parts of the scene, one after the other.
+var _parts := HBoxContainer.new()
 var _key_buttons := {}
 var _inspector := VBoxContainer.new()
 var _scroll := ScrollContainer.new()
@@ -103,6 +105,7 @@ func _build_top() -> Control:
 	_name.tooltip_text = "Only you see this name, here and in rules"
 	_name.text_changed.connect(func(t):
 		_scene["name"] = t if t.strip_edges() != "" else "Cutscene"
+		_show_parts()
 		parts_changed.emit())
 	row.add_child(_name)
 	var label := Label.new()
@@ -139,6 +142,10 @@ func _build_top() -> Control:
 
 func _build_timeline() -> Control:
 	var box := VBoxContainer.new()
+	var parts_scroll := ScrollContainer.new()
+	parts_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parts_scroll.add_child(_parts)
+	box.add_child(parts_scroll)
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	row.add_child(_heading("Timeline"))
@@ -191,8 +198,9 @@ func close() -> void:
 func refresh() -> void:
 	stop()
 	_art = GameArt.new(_document["definition"], _document.get("assets", {}))
-	_stage.show_scene(_scene, _art, _tick)
+	_stage.show_scene(_scene, _art, _tick, _document["definition"])
 	_timeline.scene = _scene
+	_show_parts()
 	_show_top()
 	_show_cast()
 	_show_time()
@@ -210,7 +218,10 @@ func _show_top() -> void:
 		_name.text = _scene["name"]
 	_once.set_pressed_no_signal(_scene["once"])
 	var def: Dictionary = _document["definition"]
-	_starts.visible = not GameLevels.all(def).any(func(level):
+	# Rules play the first part, and the others follow.
+	var is_first := GameCutscenes.before(def, _scene["id"]).is_empty()
+	_once.visible = is_first
+	_starts.visible = is_first and not GameLevels.all(def).any(func(level):
 		return level["rules"].any(func(r): return r.get("actions", []).any(func(a): return a.get("block", "") == "play_cutscene" and a["params"]["cutscene"] == _scene["id"])))
 	_stage_choices = BrawlerBlocks.LOOKS.keys().map(func(id): return {"look": id, "label": BrawlerBlocks.LOOKS[id]})
 	for s in stages_provider.call():
@@ -220,6 +231,90 @@ func _show_top() -> void:
 		_stage_pick.add_item(c["label"])
 	_stage_pick.select(_stage_choices.find_custom(func(c):
 		return c.get("picture", "") == _scene["picture"] and (_scene["picture"] != "" or c["look"] == _scene["look"])))
+
+
+# --- Parts ----------------------------------------------------------------------------
+
+func _show_parts() -> void:
+	for c in _parts.get_children():
+		_parts.remove_child(c)
+		c.queue_free()
+	var def: Dictionary = _document["definition"]
+	_parts.add_child(_heading("Parts"))
+	var all := GameCutscenes.parts(def, _scene["id"])
+	for i in all.size():
+		var part: Dictionary = all[i]
+		if i > 0:
+			_parts.add_child(_link_pick(all[i - 1]))
+		var b := _button("%d. %s" % [i + 1, part["name"]], open_part.bind(part["id"]), "Open this part")
+		b.toggle_mode = true
+		b.set_pressed_no_signal(is_same(part, _scene))
+		_parts.add_child(b)
+	var add := MenuButton.new()
+	add.text = "+ Next part"
+	add.flat = false
+	add.tooltip_text = "What comes after this, for example on another stage. Together they play as one scene."
+	var popup := add.get_popup()
+	popup.add_item("New part")
+	popup.set_item_disabled(0, GameCutscenes.of(def).size() >= GameCutscenes.MAX_SCENES)
+	var others := GameCutscenes.can_follow(def, _scene["id"])
+	for s in others:
+		popup.add_item("Cutscene: " + s["name"])
+	popup.index_pressed.connect(func(i):
+		if i == 0:
+			add_part()
+		else:
+			append_scene(others[i - 1]["id"]))
+	_parts.add_child(add)
+
+
+## How one part goes over into the next, or that it does not any more.
+func _link_pick(part: Dictionary) -> OptionButton:
+	var pick := OptionButton.new()
+	for how in GameCutscenes.LINKS:
+		pick.add_item(GameCutscenes.LINKS[how])
+	pick.add_item("Take apart")
+	pick.select(GameCutscenes.LINKS.keys().find(part["next"]["how"]))
+	pick.focus_mode = Control.FOCUS_NONE
+	pick.tooltip_text = "How the scene goes on. \"Take apart\" makes two cutscenes of it."
+	pick.item_selected.connect(func(i): _set_link(part, GameCutscenes.LINKS.keys()[i] if i < GameCutscenes.LINKS.size() else ""))
+	return pick
+
+
+func _set_link(part: Dictionary, how: String) -> void:
+	if how == "":
+		part.erase("next")
+		status.emit("These are two cutscenes now. Nothing plays the second one until a rule does.")
+	else:
+		part["next"]["how"] = how
+	refresh.call_deferred()
+	parts_changed.emit()
+
+
+func open_part(id: String) -> void:
+	if id == _scene["id"]:
+		_show_parts.call_deferred()
+		return
+	open.call_deferred(_document, id)
+
+
+## Adds a new part at the end and opens it. Its stage can be changed at the top.
+func add_part() -> void:
+	stop()
+	var id := GameCutscenes.add_part(_document["definition"], _scene["id"])
+	if id == "":
+		return
+	open(_document, id)
+	parts_changed.emit()
+	status.emit("This part follows the one before. Pick its stage at the top.")
+
+
+## Lets another cutscene, with everything that follows it, come after this scene.
+func append_scene(id: String) -> void:
+	stop()
+	GameCutscenes.parts(_document["definition"], _scene["id"])[-1]["next"] = {"scene": id, "how": "fade"}
+	refresh.call_deferred()
+	parts_changed.emit()
 
 
 func pick_stage(choice: Dictionary) -> void:
@@ -663,7 +758,7 @@ func play() -> void:
 	stop()
 	_from = _tick if _tick < GameCutscenes.length(_scene) else 0.0
 	var ids := []
-	for b in GameCutscenes.boxes({"cutscenes": [_scene]}):
+	for b in GameCutscenes.boxes({"cutscenes": GameCutscenes.parts(_document["definition"], _scene["id"])}):
 		for a in b["box"]["actions"]:
 			if a["block"] == "play_sound" and a["params"]["sound"] != "" and not a["params"]["sound"] in ids:
 				ids.append(a["params"]["sound"])
@@ -711,7 +806,8 @@ func stop() -> void:
 	_sounds = null
 	_play.text = "Play"
 	_play.theme_type_variation = "StudioPlay"
-	_stage.show_scene(_scene, _art, _from)
+	_stage.show_scene(_scene, _art, _from, _document["definition"])
+	_timeline.scene = _scene
 	_tick = _from
 	_show_time()
 
@@ -722,10 +818,16 @@ func _physics_process(_delta: float) -> void:
 	_stage.view.step({"click": _stage.pressed})
 	_sounds.advance()
 	_stage.queue_redraw()
+	# The next part has a timeline of its own.
+	var shown := _stage.view.scene()
+	if not is_same(_timeline.scene, shown):
+		_timeline.scene = shown
+		_timeline.refresh()
+		status.emit("Playing \"%s\"." % shown["name"])
 	_timeline.tick = _stage.view.tick
 	_timeline.key = -1
 	_timeline.queue_redraw()
-	_time.text = "%.1f of %.1f s" % [_stage.view.tick / 60.0, GameCutscenes.length(_scene) / 60.0]
+	_time.text = "%.1f of %.1f s" % [_stage.view.tick / 60.0, GameCutscenes.length(shown) / 60.0]
 	if _stage.view.done:
 		stop()
 
