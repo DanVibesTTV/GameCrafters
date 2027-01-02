@@ -56,7 +56,7 @@ func test_examples_open_as_own_copies() -> void:
 		ids[manifest["game_id"]] = true
 		editor._open_example(example)
 		ids[editor.document["manifest"]["game_id"]] = true
-	check.call(ids.size() == 4, "opening an example again never reuses a copy")
+	check.call(ids.size() == 2 * WelcomeDialog.EXAMPLES.size(), "opening an example again never reuses a copy")
 	editor._show_open_dialog()
 	var names := []
 	for i in editor._open_list.item_count:

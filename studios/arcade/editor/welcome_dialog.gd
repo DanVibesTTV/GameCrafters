@@ -13,6 +13,8 @@ const EXAMPLES := [
 		"about": "26 waves, power-ups and a boss with three phases"},
 	{"title": "Static Hive", "path": "res://teasers/static_hive/static_hive.gwgame", "icon": "res://teasers/static_hive/icon.png",
 		"about": "Own sprites, walls, healing enemies and a queen"},
+	{"title": "OFF AIR", "path": "res://teasers/off_air/off-air.gwgame", "icon": "res://teasers/off_air/icon.png",
+		"about": "A beat 'em up with 21 levels, NPCs and quests"},
 ]
 
 const ARCADE := {
