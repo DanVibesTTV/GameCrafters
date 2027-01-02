@@ -26,6 +26,8 @@ const QOA_FRAME_SAMPLES := 5120
 const QOA_FRAME_HEADER := 24
 const QOA_SLICE_SAMPLES := 20
 const QOA_SLICE_BYTES := 8
+## Silent frames the engine's playback starts with, for its smoothing between samples.
+const LEAD_IN := 2
 ## Quieter than this, compared to the loudest moment, counts as silence.
 const SILENCE := 0.02
 
@@ -106,7 +108,7 @@ static func render(sound: Dictionary) -> AudioStreamWAV:
 	# Twice through the engine: once to bring the peak to full, once to the volume.
 	var full := _to_wav(frames, true, false)
 	var volume := float(sound["volume"])
-	var stream := _to_wav(Transform2D(Vector2(volume, 0), Vector2(0, volume), Vector2.ZERO) * _decode(full, full.get_length()), false, false)
+	var stream := _to_wav(Transform2D(Vector2(volume, 0), Vector2(0, volume), Vector2.ZERO) * _exact(full, full.data.size() / 2), false, false)
 	stream.mix_rate = roundi(SAMPLE_HZ * speed(sound))
 	if sound["loop"]:
 		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
@@ -145,7 +147,17 @@ static func _open(recording: String) -> PackedVector2Array:
 	stream.format = AudioStreamWAV.FORMAT_QOA
 	stream.mix_rate = SAMPLE_HZ
 	stream.data = data
-	return _decode(stream, count / float(SAMPLE_HZ))
+	return _exact(stream, count)
+
+
+## Every frame of a recording at [constant SAMPLE_HZ], exactly. Playback starts with
+## [constant LEAD_IN] silent frames and stops as many short of the end, which left a
+## gap in loops. So this skips them, and lets the stream repeat to get to its end.
+static func _exact(stream: AudioStreamWAV, count: int) -> PackedVector2Array:
+	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	stream.loop_begin = 0
+	stream.loop_end = count
+	return _decode(stream, (count + LEAD_IN) / float(SAMPLE_HZ)).slice(LEAD_IN)
 
 
 ## Any stream as frames at [constant SAMPLE_HZ].
