@@ -575,6 +575,12 @@ func story_ended(id: String) -> void:
 		_dispatch(ShooterBlocks.EVENT_STORY_ENDED, {"story": id})
 
 
+## The same for a cutscene.
+func cutscene_ended(id: String) -> void:
+	if not is_over():
+		_dispatch(ShooterBlocks.EVENT_CUTSCENE_ENDED, {"cutscene": id})
+
+
 # --- Simulation ---------------------------------------------------------------
 
 func _move_player(controls: Dictionary) -> void:
@@ -1267,6 +1273,7 @@ func _queries() -> Dictionary:
 		"own_item_is": func(p, ctx): return ctx.get("item", "") == p["item"],
 		"has_own_item": func(p, _ctx): return items.get(p["item"], 0) >= int(p["count"]),
 		"story_is": func(p, ctx): return ctx.get("story", "") == p["story"],
+		"cutscene_is": func(p, ctx): return ctx.get("cutscene", "") == p["cutscene"],
 		"npc_is": func(p, ctx): return ctx.get("npc", "") == p["npc"],
 		"hit_by_is": func(p, ctx): return ctx.get("hit_by", "") == p["by"],
 		"npc_is_there": func(p, _ctx): return npcs.is_there(p["npc"]),
@@ -1321,6 +1328,7 @@ func _actions() -> Dictionary:
 		"send_wave": func(p, _ctx): _send_wave(String(p["wave"])),
 		"open_exit": func(p, _ctx): _open_exit(String(p["exit"])),
 		"show_story": func(p, _ctx): _event(&"story", {"story": String(p["story"])}),
+		"play_cutscene": func(p, _ctx): _event(&"cutscene", {"cutscene": String(p["cutscene"])}),
 		"set_switch": func(p, _ctx):
 			if p["to"] == "on":
 				switches[String(p["switch"])] = true

@@ -58,10 +58,14 @@ var _bag_held := false
 var _bag_at := ""
 ## The button that closed the bag must not also fire.
 var _wait_for_release := false
-## The conversation that shows, or null, and those that come after it (story ids).
-## The game waits until they are clicked away.
+## The conversation or cutscene that shows, or null.
 var talk: StoryView
+var scene: CutsceneView
+## That one and those that come after it: [event type, id]. The game waits until
+## they are over.
 var _talks := []
+## Cutscenes that were shown in this game: id -> true.
+var _seen := {}
 ## The ticker that runs, or null, and those that come after it.
 var ticker: TickerView
 var _tickers := []
@@ -189,6 +193,9 @@ func _music_sections_used(song: String) -> Array:
 			for a in r.get("actions", []):
 				if a.get("block", "") == "play_music_section" and not a["params"]["section"] in used:
 					used.append(a["params"]["section"])
+	for section in GameCutscenes.music_sections(definition):
+		if not section in used:
+			used.append(section)
 	return used
 
 
@@ -198,6 +205,7 @@ func _on_initialize() -> PackedStringArray:
 	_bag_at = ""
 	_taken.clear()
 	_heard.clear()
+	_seen.clear()
 	_ticks_before = 0
 	_walked.clear()
 	# After a game was played, the start is loaded anew, so nothing of it stays on the screen.
@@ -281,6 +289,9 @@ func _on_start() -> void:
 		music.start()
 	if sounds:
 		sounds.start()
+	# At once, so the level does not show for a moment before its cutscene.
+	if not _talks.is_empty() and _talks[0][0] == &"cutscene":
+		_open_scene()
 
 
 func _on_pause(paused: bool) -> void:
@@ -302,6 +313,7 @@ func _on_unload() -> void:
 	map = null
 	bag = null
 	talk = null
+	scene = null
 	ticker = null
 	sim = null
 	level_id = ""
@@ -414,27 +426,70 @@ func _close_bag() -> void:
 # --- Story ----------------------------------------------------------------------------
 
 func _show_story(id: String) -> void:
-	var list := _tickers if GameStory.is_ticker(GameStory.find(definition, id)) else _talks
-	if not id in list:
-		list.append(id)
+	if GameStory.is_ticker(GameStory.find(definition, id)):
+		if not id in _tickers:
+			_tickers.append(id)
+	elif not [&"story", id] in _talks:
+		_talks.append([&"story", id])
+
+
+func _show_cutscene(id: String) -> void:
+	if not [&"cutscene", id] in _talks:
+		_talks.append([&"cutscene", id])
 
 
 ## Runs a conversation. True while it shows, and the game waits.
 func _step_talk(controls: Dictionary) -> bool:
 	if _talks.is_empty():
 		return false
+	if _talks[0][0] == &"cutscene":
+		_step_scene(controls)
+		return true
 	if talk == null:
 		talk = StoryView.new()
-		talk.setup(GameStory.find(definition, _talks[0]), view.art, frame.screen_size(), view.speaker_rect)
+		talk.setup(GameStory.find(definition, _talks[0][1]), view.art, frame.screen_size(), view.speaker_rect)
 		viewport.add_child(talk)
 	talk.step(controls)
 	if talk.done:
 		talk.queue_free()
 		talk = null
 		_wait_for_release = true
-		sim.story_ended(_talks.pop_front())
+		sim.story_ended(_talks.pop_front()[1])
 		_flush_events()
 	return true
+
+
+func _open_scene() -> void:
+	var id: String = _talks[0][1]
+	var wanted := GameCutscenes.find(definition, id)
+	if scene or (wanted["once"] and _seen.has(id)):
+		return
+	_seen[id] = true
+	scene = CutsceneView.new()
+	scene.setup(wanted, view.art)
+	scene.play(0.0, sim._queries(), sim._actions(), sim.interpreter.variables)
+	viewport.add_child(scene)
+	if sounds:
+		sounds.stop_moving()
+		scene.moment.connect(sounds.play_moment)
+
+
+## Runs a cutscene. One that only plays once is over at once the next time, so
+## rules that wait for its end still go on.
+func _step_scene(controls: Dictionary) -> void:
+	_open_scene()
+	if scene:
+		scene.step(controls)
+		if sounds:
+			sounds.player.advance()
+		_flush_events()
+		if not scene.done:
+			return
+		scene.queue_free()
+		scene = null
+		_wait_for_release = true
+	sim.cutscene_ended(_talks.pop_front()[1])
+	_flush_events()
 
 
 func _step_ticker() -> void:
@@ -468,6 +523,9 @@ func _drop_story() -> void:
 	if talk:
 		talk.queue_free()
 	talk = null
+	if scene:
+		scene.queue_free()
+	scene = null
 	_talks.clear()
 	_tickers.clear()
 
@@ -527,6 +585,8 @@ func _flush_events() -> void:
 	for ev in sim.events:
 		if ev.type == &"story":
 			_show_story(ev.data["story"])
+		if ev.type == &"cutscene":
+			_show_cutscene(ev.data["cutscene"])
 		if music and ev.type == &"music":
 			music.handle_event(ev.data)
 		if sounds:

@@ -230,15 +230,25 @@ func _row(i: int) -> Control:
 		parts_changed.emit())
 	gone.disabled = lines.size() == 1
 	top.add_child(gone)
-	var text := TextEdit.new()
-	text.text = line["text"]
-	text.placeholder_text = "What is said (up to %d letters)" % GameStory.MAX_TEXT
-	text.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-	text.custom_minimum_size.y = 58
+	var text := speech_edit(line["text"], func(t):
+		line["text"] = t
+		_shown = i
+		_edited())
 	text.focus_entered.connect(func():
 		if _shown != i:
 			_shown = i
 			_show_preview())
+	row.add_child(text)
+	return row
+
+
+## A field for what someone says. [param on_change] gets the new text.
+static func speech_edit(start: String, on_change: Callable) -> TextEdit:
+	var text := TextEdit.new()
+	text.text = start
+	text.placeholder_text = "What is said (up to %d letters)" % GameStory.MAX_TEXT
+	text.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	text.custom_minimum_size.y = 58
 	text.text_changed.connect(func():
 		if text.text.length() > GameStory.MAX_TEXT:
 			var at := text.get_caret_column()
@@ -246,11 +256,8 @@ func _row(i: int) -> Control:
 			text.text = text.text.left(GameStory.MAX_TEXT)
 			text.set_caret_line(on)
 			text.set_caret_column(at)
-		line["text"] = text.text
-		_shown = i
-		_edited())
-	row.add_child(text)
-	return row
+		on_change.call(text.text))
+	return text
 
 
 func _small(label: String, on_press: Callable) -> Button:

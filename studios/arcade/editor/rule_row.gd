@@ -42,6 +42,8 @@ var choices := {}
 var suggestions := {}
 ## Turns an enum value into its label. The arcade's labels by default.
 var value_label := Callable()
+## What the title calls it. Set before setup().
+var word := "Rule"
 
 static var _arrow_icons := {}
 
@@ -71,7 +73,7 @@ func setup(p_rule: Dictionary, p_library: BlockLibrary, p_index: int, p_waves: A
 ## the last one it can move to, [param first] the first one.
 func set_place(p_index: int, end: int, first := 0) -> void:
 	index = p_index
-	_title.text = "Rule %d" % (index + 1)
+	_title.text = "%s %d" % [word, index + 1]
 	_up.visible = true
 	_up.disabled = index == first
 	_down.visible = true
@@ -145,18 +147,18 @@ func _build() -> void:
 	var header := HBoxContainer.new()
 	_body.add_child(header)
 	_title = Label.new()
-	_title.text = "Rule %d" % (index + 1)
+	_title.text = "%s %d" % [word, index + 1]
 	_title.add_theme_color_override("font_color", Color("b9c9eb"))
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_title)
-	_up = _arrow_button(-1, "Move this rule up")
+	_up = _arrow_button(-1, "Move this %s up" % word.to_lower())
 	header.add_child(_up)
-	_down = _arrow_button(1, "Move this rule down")
+	_down = _arrow_button(1, "Move this %s down" % word.to_lower())
 	header.add_child(_down)
 	var remove := Button.new()
 	remove.text = "Remove"
 	remove.flat = true
-	remove.tooltip_text = "Delete this rule"
+	remove.tooltip_text = "Delete this %s" % word.to_lower()
 	remove.pressed.connect(func(): remove_requested.emit())
 	header.add_child(remove)
 	if not can_show(rule, library):
@@ -177,12 +179,14 @@ func _rebuild() -> void:
 	for c in _content.get_children():
 		_content.remove_child(c)
 		c.queue_free()
-	var event_line := _line(_content, "When", 0)
-	var event_pick := _pick(event_line)
-	for id in _event_ids:
-		event_pick.add_item(library.events[id]["label"])
-	event_pick.select(maxi(0, _event_ids.find(rule.get("event", ""))))
-	event_pick.item_selected.connect(_on_event_selected)
+	# With a single event, like in a cutscene's keyframes, there is nothing to pick.
+	if _event_ids.size() > 1:
+		var event_line := _line(_content, "When", 0)
+		var event_pick := _pick(event_line)
+		for id in _event_ids:
+			event_pick.add_item(library.events[id]["label"])
+		event_pick.select(maxi(0, _event_ids.find(rule.get("event", ""))))
+		event_pick.item_selected.connect(_on_event_selected)
 	_condition_ui(_content, rule.get("condition", null),
 		func(n):
 			if n == null:
@@ -193,7 +197,7 @@ func _rebuild() -> void:
 	var actions: Array = rule["actions"]
 	for i in actions.size():
 		_action_ui(actions, i)
-	var add := _small_button("+ Action", "Add another action to this rule")
+	var add := _small_button("+ Action", "Add another action to this %s" % word.to_lower())
 	add.pressed.connect(func():
 		var id: String = _action_ids()[0]
 		actions.append(_new_block(id, library.actions[id]))
@@ -504,6 +508,10 @@ func _build_params(container: Control, spec: Dictionary, block: Dictionary) -> v
 			container.add_child(_choice_pick(choices[p["type"]], values, name))
 			continue
 		match p.get("type"):
+			"speech":
+				var edit := StoryDialog.speech_edit(values[name], func(t): values[name] = t; changed.emit())
+				edit.custom_minimum_size.x = 290
+				container.add_child(edit)
 			"enum":
 				var pick := OptionButton.new()
 				for v in p["values"]:

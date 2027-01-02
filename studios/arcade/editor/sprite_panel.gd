@@ -250,6 +250,10 @@ func remove_type(kind: String, id: String) -> void:
 			var c = r.get("condition")
 			return not (c is Dictionary and c.get("block", "") == "enemy_type_is" and c.get("params", {}).get("type", "") == id)))
 	if kind == "enemy_types":
+		for scene in GameCutscenes.of(def):
+			for actor in scene["cast"]:
+				if actor["who"] == id:
+					actor["who"] = base
 		def["enemy_hp"].erase(id)
 		def["sounds"]["enemies"].erase(id)
 	_prune()

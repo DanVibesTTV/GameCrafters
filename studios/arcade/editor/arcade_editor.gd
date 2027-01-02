@@ -100,6 +100,10 @@ var _first_add: Button
 var _exits: ExitPanel
 var _items: ItemPanel
 var _story: StoryPanel
+var _cutscenes: CutscenePanel
+## Takes the place of the map and the panels while it is open.
+var _cutscene_studio: CutsceneStudio
+var _body: Control
 var _npcs: NpcPanel
 var _switches: SwitchPanel
 var _story_dialog: StoryDialog
@@ -196,6 +200,7 @@ func _fill_starter_level(def: Dictionary) -> void:
 func _load_into_ui(status: String) -> void:
 	_guide.stop()
 	_stop_playtest()
+	_close_cutscene()
 	_show_levels()
 	_apply_scroll_direction()
 	_canvas.set_definition(document["definition"], document.get("assets", {}))
@@ -356,6 +361,7 @@ func _show_items() -> void:
 	_stage.art = _canvas.art
 	_items.show_items(document["definition"], _canvas.art)
 	_story.show_texts(document["definition"])
+	_cutscenes.show_scenes(document["definition"])
 	_npcs.show_npcs(document["definition"], _canvas.art)
 	_switches.show_switches(document["definition"])
 
@@ -414,6 +420,7 @@ func _on_changed(mark_dirty: bool = true) -> void:
 
 func _validate() -> PackedStringArray:
 	var result := ArcadeFormat.prepare(document)
+	_cutscene_studio.show_problems(result.errors)
 	if result.ok():
 		var hints := ArcadeFormat.hints(result.document["definition"])
 		if hints.is_empty():
@@ -608,6 +615,8 @@ static func _is_editable(doc: Dictionary) -> bool:
 	var def = doc.get("definition")
 	if typeof(def) != TYPE_DICTIONARY:
 		return false
+	if not GameCutscenes.check_shape(def).is_empty():
+		return false
 	if def.has("levels"):
 		return GameLevels.check_shape(def).is_empty() and GameLevels.all(def).all(func(level):
 			return _is_editable({"manifest": doc["manifest"], "definition": level}))
@@ -732,6 +741,7 @@ func _toggle_playtest() -> void:
 
 
 func _start_playtest() -> void:
+	_close_cutscene()
 	var result := ArcadeFormat.prepare(document)
 	if not result.ok():
 		_set_status("Fix the problems on the right before playtesting.")
@@ -1134,6 +1144,7 @@ func _rebuild_rules() -> void:
 		row.choices["npc"] = GameNpcs.of(def).map(func(n): return {"id": n["id"], "label": n["name"]})
 		row.choices["switch"] = GameSwitches.of(def).map(func(s): return {"id": s["id"], "label": s["name"]})
 		row.choices["story"] = GameStory.of(def).map(func(s): return {"id": s["id"], "label": s["name"]})
+		row.choices["cutscene"] = GameCutscenes.of(def).map(func(s): return {"id": s["id"], "label": s["name"]})
 		row.setup(rules[i], ShooterBlocks.library_for(document["definition"]), i, document["definition"]["waves"])
 		_place_rule(row, i)
 		row.changed.connect(_on_rule_changed.bind(row))
@@ -1236,6 +1247,37 @@ func _on_story_changed() -> void:
 	_on_types_changed()
 
 
+func _open_cutscene(id: String) -> void:
+	_guide.stop()
+	_stop_playtest()
+	_music_panel.stop_preview()
+	_sound_panel.stop_preview()
+	_body.visible = false
+	_cutscene_studio.visible = true
+	_cutscene_studio.open(document, id)
+	_set_status("Drag the cast to their places in each keyframe. Between two keyframes, everyone walks from one place to the next.")
+
+
+func _close_cutscene() -> void:
+	if not _cutscene_studio.visible:
+		return
+	_cutscene_studio.close()
+	_cutscene_studio.visible = false
+	_body.visible = true
+	_set_status("Back in the editor.")
+
+
+func _play_cutscene_at_start(id: String) -> void:
+	var def: Dictionary = document["definition"]
+	var rule := {"event": ShooterBlocks.EVENT_LEVEL_START, "actions": [{"block": "play_cutscene", "params": {"cutscene": id}}]}
+	if GameLevels.has_levels(def):
+		rule["level_only"] = true
+	def["rules"].append(rule)
+	_rebuild_rules()
+	_on_changed()
+	_set_status("Added the rule \"Level begins: Play cutscene\".")
+
+
 func _use_select_tool() -> void:
 	_canvas.tool = "select"
 	_select_button.button_pressed = true
@@ -1307,6 +1349,11 @@ func _build_ui() -> void:
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(body)
+	_body = body
+	_cutscene_studio = CutsceneStudio.new()
+	_cutscene_studio.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_cutscene_studio.visible = false
+	root.add_child(_cutscene_studio)
 	var left_scroll := ScrollContainer.new()
 	left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	left_scroll.add_child(_margin(_build_left_panel(), 8))
@@ -1479,6 +1526,11 @@ func _build_left_panel() -> Control:
 		if _canvas.tool == "story" and _canvas.story == id:
 			_use_select_tool())
 	panel.add_child(_story)
+	_cutscenes = CutscenePanel.new()
+	_cutscenes.scenes_changed.connect(_on_story_changed)
+	_cutscenes.edit_requested.connect(_open_cutscene)
+	_walk_only.append(_cutscenes)
+	panel.add_child(_cutscenes)
 	_npcs = NpcPanel.new()
 	_npcs.tool_group = group
 	_npcs.changed.connect(_on_changed)
@@ -1516,6 +1568,15 @@ func _build_left_panel() -> Control:
 	_npcs.store_sprite = _sprite_panel.store
 	_items.sprites_provider = _sprite_panel.small_sprites
 	_items.store_sprite = _sprite_panel.store
+	_cutscene_studio.sprites_provider = _sprite_panel.small_sprites
+	_cutscene_studio.stages_provider = _sprite_panel.stages
+	_cutscene_studio.store_sprite = _sprite_panel.store
+	_cutscene_studio.switches_provider = func(): return _switches.test_on
+	_cutscene_studio.play_at_start = _play_cutscene_at_start
+	_cutscene_studio.changed.connect(_on_changed)
+	_cutscene_studio.parts_changed.connect(_on_story_changed)
+	_cutscene_studio.close_requested.connect(_close_cutscene)
+	_cutscene_studio.status.connect(_set_status)
 	_sprite_panel.tool_group = group
 	_sprite_panel.changed.connect(_on_types_changed)
 	_sprite_panel.tool_picked.connect(_on_own_tool)
@@ -1987,6 +2048,8 @@ func studio_shown() -> void:
 	updated.append_array(_sound_panel.update_from_library())
 	_sound_panel.refresh()
 	_rebuild_rules()  # sound blocks list the saved sounds
+	if _cutscene_studio.visible:
+		_cutscene_studio.refresh()
 	if not updated.is_empty():
 		_set_status("Updated to your latest version: %s." % ", ".join(updated))
 

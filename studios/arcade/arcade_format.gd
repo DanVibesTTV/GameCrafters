@@ -62,6 +62,8 @@ extends RefCounted
 ##      switches decide what is in a level (see [GameSwitches]), and players of a
 ##      beat 'em up can walk back ("walk_back", see [BrawlerFormat]). All of that
 ##      is optional, so games with one level are unchanged.
+##  17  Cutscenes in beat 'em ups: "cutscenes" (see [GameCutscenes]) with "Play
+##      cutscene", "Cutscene finished" and "Cutscene is". Optional as well.
 ##
 ## To change the format: bump CURRENT_VERSION, add a _migrate_vN_to_vN+1
 ## function, register it in MIGRATIONS, and add a fixture test. Never edit an
@@ -74,7 +76,7 @@ const GENRE_SURVIVAL := "arcade.survival"
 ## Beat 'em ups: walk along a stage of segments and fight the waves in each.
 const GENRE_BRAWLER := "arcade.brawler"
 const GENRES := [GENRE, GENRE_SURVIVAL, GENRE_BRAWLER]
-const CURRENT_VERSION := 16
+const CURRENT_VERSION := 17
 const MAX_WAVES := 64
 const MAX_BLOCKS := 4000
 const MAX_SECTIONS := 64
@@ -91,7 +93,7 @@ const MAX_GROUP_COUNT := 100
 
 
 static func migrations() -> Dictionary:
-	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10, 10: _migrate_v10_to_v11, 11: _migrate_v11_to_v12, 12: _migrate_v12_to_v13, 13: _migrate_v13_to_v14, 14: _migrate_v14_to_v15, 15: _migrate_v15_to_v16}
+	return {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4, 4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7, 7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9, 9: _migrate_v9_to_v10, 10: _migrate_v10_to_v11, 11: _migrate_v11_to_v12, 12: _migrate_v12_to_v13, 13: _migrate_v13_to_v14, 14: _migrate_v14_to_v15, 15: _migrate_v15_to_v16, 16: _migrate_v16_to_v17}
 
 
 ## [param scroll]: ScrollFrame.UP, ScrollFrame.RIGHT for a side-scroller,
@@ -213,6 +215,8 @@ static func prepare(document: Dictionary) -> FormatMigrator.Result:
 	if result.ok():
 		result.errors.append_array(GameLevels.check_exits(result.document["definition"]))
 		result.errors.append_array(_check_music(result.document))
+		if result.ok():
+			result.errors.append_array(GameCutscenes.check_music(result.document))
 		result.errors.append_array(AssetChecks.check_sprites(result.document, sprite_uses(result.document["definition"]), "Remove it in My sprites and add it again."))
 		result.errors.append_array(AssetChecks.check_sounds(result.document, sound_uses(result.document["definition"])))
 	return result
@@ -267,6 +271,7 @@ static func sprite_uses(definition: Dictionary) -> Array:
 		uses.append({"name": "\"%s\"" % t["name"], "sprite": t["sprite"]})
 	uses.append_array(GameStory.sprite_uses(definition))
 	uses.append_array(GameNpcs.sprite_uses(definition))
+	uses.append_array(GameCutscenes.sprite_uses(definition))
 	for i in GameItems.of(definition):
 		if i["sprite"] != "":
 			uses.append({"name": "\"%s\"" % i["name"], "sprite": i["sprite"]})
@@ -301,6 +306,10 @@ static func sound_uses(definition: Dictionary) -> Array:
 		uses.append({"name": "The moving player", "sound": sounds["ship"], "loop": true})
 	for type in sounds["enemies"]:
 		uses.append({"name": "The movement of an enemy", "sound": sounds["enemies"][type], "loop": true})
+	for b in GameCutscenes.boxes(definition):
+		for a in b["box"]["actions"]:
+			if a["block"] == "play_sound":
+				uses.append({"name": b["where"], "sound": String(a.get("params", {}).get("sound", "")), "loop": false})
 	var rules: Array = definition["rules"]
 	var lib := ShooterBlocks.library_for(definition)
 	for i in rules.size():
@@ -665,6 +674,7 @@ static func hints(definition: Dictionary) -> PackedStringArray:
 	out.append_array(GameStory.hints(GameLevels.all(definition)))
 	out.append_array(GameNpcs.hints(GameLevels.all(definition)))
 	out.append_array(GameSwitches.hints(GameLevels.all(definition)))
+	out.append_array(GameCutscenes.hints(GameLevels.all(definition)))
 	return out
 
 
@@ -707,6 +717,11 @@ static func _level_hints(definition: Dictionary) -> PackedStringArray:
 
 
 # --- Migrations ---------------------------------------------------------------
+
+## v17 adds cutscenes. Older games have none.
+static func _migrate_v16_to_v17(doc: Dictionary) -> Dictionary:
+	return doc
+
 
 ## v16 adds games with several levels. Games with one level stay as they are.
 static func _migrate_v15_to_v16(doc: Dictionary) -> Dictionary:

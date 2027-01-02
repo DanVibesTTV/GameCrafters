@@ -237,6 +237,10 @@ static func check(definition: Dictionary, enemy_types: Dictionary) -> PackedStri
 	var back = definition.get("walk_back", {})
 	if typeof(back) != TYPE_DICTIONARY or typeof(back.get("start", false)) != TYPE_BOOL or typeof(back.get("enemies", false)) != TYPE_BOOL:
 		errors.append("The settings for walking back are broken.")
+	var broken_scenes := GameCutscenes.check_shape(definition)
+	if not broken_scenes.is_empty():
+		return errors + broken_scenes
+	errors.append_array(GameCutscenes.check(definition))
 	errors.append_array(GameItems.check_placed(definition))
 	errors.append_array(GameStory.check_spots(definition))
 	errors.append_array(GameNpcs.check_placed(definition))
@@ -251,8 +255,8 @@ static func check(definition: Dictionary, enemy_types: Dictionary) -> PackedStri
 	errors.append_array(compiled.errors)
 	if compiled.ok():
 		errors.append_array(AssetChecks.check_names(definition["rules"], lib,
-			{"wave": wave_names, "segment": segment_names, "enemy_type": enemy_types, "exit": LevelExits.names(definition), "item": GameItems.names(definition), "story": GameStory.names(definition), "npc": GameNpcs.names(definition), "switch": GameSwitches.names(definition)},
-			{"wave": "a wave", "segment": "a segment", "enemy_type": "an enemy", "exit": "an exit", "item": "an item", "story": "a story text", "npc": "an NPC", "switch": "a story switch"}))
+			{"wave": wave_names, "segment": segment_names, "enemy_type": enemy_types, "exit": LevelExits.names(definition), "item": GameItems.names(definition), "story": GameStory.names(definition), "npc": GameNpcs.names(definition), "switch": GameSwitches.names(definition), "cutscene": GameCutscenes.names(definition)},
+			{"wave": "a wave", "segment": "a segment", "enemy_type": "an enemy", "exit": "an exit", "item": "an item", "story": "a story text", "npc": "an NPC", "switch": "a story switch", "cutscene": "a cutscene"}))
 	return errors
 
 
