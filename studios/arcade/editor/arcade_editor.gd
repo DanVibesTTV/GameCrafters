@@ -1318,7 +1318,7 @@ func _build_ui() -> void:
 	middle.add_theme_constant_override("separation", 0)
 	body.add_child(middle)
 	_guide = GuidedStart.new()
-	_guide.finished.connect(func(): _set_status("That's all you need to build games. Open Comet Crown or Static Hive (Open…) to see how a bigger one is made."))
+	_guide.finished.connect(func(): _set_status("That's all you need to build games. Open Comet Crown, Static Hive or OFF AIR (Open…) to see how a bigger one is made."))
 	middle.add_child(_guide)
 	_level_bar = LevelBar.new()
 	_level_bar.level_picked.connect(_open_level)
