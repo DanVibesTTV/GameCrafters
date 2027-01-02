@@ -13,7 +13,7 @@ framework/            shared by every studio, no genre code
   logic/              BlockLibrary, BlockCompiler (graph -> IR), BlockInterpreter (IR VM)
   input/              ArcadeControls (shared control actions)
   audio/              SongFormat, TrackerSynth, LiveTrackerPlayer (editor), SongRenderer +
-                      MusicPlayer (games), BuiltinSongs, SongLibrary; SoundFormat, SoundRenderer,
+                      MusicPlayer (games), BuiltinSongs, SongLibrary; SoundFormat, SoundRenderer, SoundClip,
                       SoundPlayer (games), SoundPreview (editors), BuiltinSounds, SoundLibrary
   ui/                 HelpWindow (topics on the left, text and things to try on the right), ExportDialog,
                       Edition (which release this build is: Arcade or Pinball)
@@ -308,6 +308,24 @@ A sound (`SoundFormat`) is a wave, a loop switch and 17 numbers: pitch slide, ju
 The sim stays silent and deterministic: it only sends events (`enemy_fired` and `block_hit` are new, and `explosion` names the enemy). `ShooterSounds` maps them to moments and switches the loops, and the sound blocks send `sound` events. `SoundPlayer` limits a sound to 3 voices of 12 and skips one that starts again within 3 ticks. `ArcadeFormat.prepare` refuses a loop where a one-shot belongs, because it would never end.
 
 `SoundPanel.sync_assets` copies the sounds a design names into its assets and drops the rest, after every edit.
+
+### Recordings (sound format 2)
+
+A sound with a `recording` plays audio from a file. It is otherwise an ordinary sound: same ids, same place in the package, same `SoundRenderer.render` and `SoundPlayer.play`, so the game formats did not change.
+
+| Key | Holds |
+|---|---|
+| `recording` | the audio as Base64: mono, 44.1 kHz, packed as QOA (about 18 KB a second) |
+| `start`, `end` | the seconds of it that play |
+| `shift` | semitones higher or lower, which also changes its length |
+
+`volume`, `attack`, `fade`, `vary` and `loop` mean the same as in a made sound. The other numbers are kept and do nothing.
+
+`SoundClip.import_file` opens WAV, MP3 and OGG Vorbis by their content, not their name, with the engine's own decoders, so it works the same in the browser. It leaves out the silence at both ends. Files over 60 seconds are cut off there. A recording up to 10 seconds is kept whole, so its trim can be changed later; from a longer one, saving keeps only the chosen part (`SoundClip.fit`).
+
+`SoundClip.render` lets the engine do the work on whole recordings (`mix_audio`, `AudioStreamWAV.load_from_buffer`), because a loop over every sample in GDScript is slow in a browser. The pitch is the stream's `mix_rate`.
+
+The engine trusts the sizes inside QOA data, and games come from other people. `SoundClip` therefore checks every frame header before it hands a recording to the engine. `AssetChecks.check_sounds` refuses games with more than 5 minutes of recordings.
 
 ## Teasers
 

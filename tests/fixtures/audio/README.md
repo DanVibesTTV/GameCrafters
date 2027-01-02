@@ -1,0 +1,1 @@
+Test recordings, made with ffmpeg: 0.3 s of silence, a 440 Hz tone for 0.8 s, 0.4 s of silence. `opus.ogg` is a kind of OGG the engine can't open. `tone-24-bit.wav` has the "extensible" WAV header that many programs write.
